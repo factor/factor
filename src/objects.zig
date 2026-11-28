@@ -42,6 +42,8 @@ pub const SpecialObject = enum(Cell) {
     yield_callback = 17,
     // used when Factor is embedded in a C app
     sleep_callback = 18,
+    // tag_fixnum(callback_ids.back()), cached for inline reads
+    current_callback = 19,
 
     // startup quotation
     startup_quot = 20,

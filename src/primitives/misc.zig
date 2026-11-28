@@ -29,6 +29,13 @@ pub export fn primitive_exit(vm_asm: *VMAssemblyFields) callconv(.c) void {
 // --- Nano Count ---
 
 fn machTicksToNanos(ticks: u64, numer: u64, denom: u64) u64 {
+    if (numer == denom) return ticks;
+    // Apple Silicon uses numer=125, denom=3 (24 MHz). Multiply by the exact
+    // reciprocal ceil(2^65 / 3) to avoid 64-bit hardware divisions on every tick.
+    if (denom == 3 and ticks <= std.math.maxInt(u64) / numer) {
+        const scaled = ticks * numer;
+        return @intCast((@as(u128, scaled) * 0xaaaaaaaaaaaaaaab) >> 65);
+    }
     return ticks / denom * numer + ticks % denom * numer / denom;
 }
 
@@ -73,12 +80,17 @@ pub fn nanoCountMonotonic() u64 {
 pub export fn primitive_nano_count(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     // ( -- n )
-    const now_u = nanoCountMonotonic();
+    var now_u = nanoCountMonotonic();
     // Track monotonicity
     if (now_u < vm.last_nano_count) {
-        vm.push(math.fromUnsigned64(vm, vm.last_nano_count));
+        now_u = vm.last_nano_count;
     } else {
         vm.last_nano_count = now_u;
+    }
+    const max_fixnum: u64 = @intCast(std.math.maxInt(layouts.Fixnum) >> @intCast(layouts.tag_bits));
+    if (now_u <= max_fixnum) {
+        vm.push(layouts.tagFixnum(@intCast(now_u)));
+    } else {
         vm.push(math.fromUnsigned64(vm, now_u));
     }
 }

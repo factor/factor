@@ -278,26 +278,48 @@ pub fn setGlobalVM(vm: *FactorVM) void {
 // Context Management
 // ============================================================================
 
+noinline fn appendCallbackIdSlow(parent: *FactorVM, id: i32) void {
+    parent.callback_ids.append(parent.allocator, id) catch @panic("OOM");
+}
+
 /// Called when entering Factor from C (callback entry point)
 pub export fn begin_callback(vm_asm: *VMAssemblyFields, quot: Cell) callconv(.c) Cell {
     const parent = vm_asm.getVM();
+    const ctx = parent.vm_asm.ctx;
 
-    // Root the quotation against GC - initContext allocates, which can trigger GC
-    var rooted_quot = quot;
-    parent.data_roots.appendAssumeCapacity(&rooted_quot);
-    defer _ = parent.data_roots.pop();
-
-    // Reset the current context
-    parent.vm_asm.ctx.reset();
+    // ctx was just promoted from spare_ctx, which newContext() already reset.
+    // Only callstack_top was touched by the trampoline frame entering
+    // begin_callback; reset it before initContext() can trigger GC.
+    if (ctx.datastack_seg) |seg| {
+        std.debug.assert(ctx.datastack == seg.start - @sizeOf(Cell));
+    }
+    if (ctx.retainstack_seg) |seg| {
+        std.debug.assert(ctx.retainstack == seg.start - @sizeOf(Cell));
+    }
+    ctx.callstack_top = ctx.callstack_bottom;
 
     parent.vm_asm.spare_ctx = parent.newContext() catch @panic("OOM");
 
-    // Track callback
-    parent.callback_ids.append(parent.allocator, @intCast(parent.callback_id)) catch @panic("OOM");
+    const id: i32 = @intCast(parent.callback_id);
     parent.callback_id += 1;
+    if (parent.callback_ids.items.len < parent.callback_ids.capacity) {
+        parent.callback_ids.appendAssumeCapacity(id);
+    } else {
+        appendCallbackIdSlow(parent, id);
+    }
+    parent.vm_asm.special_objects[@backingInt(@import("objects.zig").SpecialObject.current_callback)] = layouts.tagFixnum(id);
 
-    parent.initContext(parent.vm_asm.ctx);
+    // alien-callback passes 0 for quot; only c_to_factor passes a heap
+    // quotation that needs GC rooting across initContext().
+    if (layouts.isImmediate(quot)) {
+        parent.initContext(ctx);
+        return quot;
+    }
 
+    var rooted_quot = quot;
+    parent.data_roots.appendAssumeCapacity(&rooted_quot);
+    defer _ = parent.data_roots.pop();
+    parent.initContext(ctx);
     return rooted_quot;
 }
 
@@ -305,10 +327,15 @@ pub export fn begin_callback(vm_asm: *VMAssemblyFields, quot: Cell) callconv(.c)
 pub export fn end_callback(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const parent = vm_asm.getVM();
 
-    // Pop callback id
+    // Pop callback id and update cached current_callback special object
     if (parent.callback_ids.items.len > 0) {
         _ = parent.callback_ids.pop();
     }
+    const cb_slot = @backingInt(@import("objects.zig").SpecialObject.current_callback);
+    parent.vm_asm.special_objects[cb_slot] = if (parent.callback_ids.items.len > 0)
+        layouts.tagFixnum(parent.callback_ids.items[parent.callback_ids.items.len - 1])
+    else
+        layouts.false_object;
 
     // Delete current context and switch to spare
     parent.deleteContext();
@@ -604,10 +631,21 @@ fn findDlsymRelocation(block: *code_blocks.CodeBlock, return_address: Cell) Dlsy
     const entry_point = block.entryPoint();
     const entries: [*]const code_blocks.RelocationEntry = @ptrCast(@alignCast(reloc_array.data()));
 
-    // Scan relocations for the RT_DLSYM entry of THIS call site. On x86 the reloc
-    // (call immediate) sits before the return address; on arm64 the symbol pointer
-    // lives in the trailing literal pool, AFTER the call site, so pointer >=
-    // return_address. Match the dlsym reloc nearest the return address either way.
+    // Scan relocations for the RT_DLSYM entry of THIS call site. On ARM64 the
+    // call sequence is `LDR IP0, [PC, #imm19]; BLR TRAMPOLINE`, so decoding the
+    // LDR at return_address - 8 gives the exact literal pool slot for both
+    // inline and end-of-block pools.
+    var exact_arm64_pointer: Cell = 0;
+    if (builtin.cpu.arch == .aarch64 and return_address >= entry_point + 8) {
+        const ldr_insn = @as(*const u32, @ptrFromInt(return_address - 8)).*;
+        if ((ldr_insn & 0xff00001f) == 0x58000010) {
+            const raw_imm: i32 = @intCast((ldr_insn >> 5) & 0x7ffff);
+            const signed_imm: i64 = if ((raw_imm & 0x40000) != 0) @as(i64, raw_imm) - 0x80000 else @as(i64, raw_imm);
+            const ldr_pc: i64 = @intCast(return_address - 8);
+            exact_arm64_pointer = @intCast(ldr_pc + signed_imm * 4 + 8);
+        }
+    }
+
     var best_offset: Cell = 0;
     var best_dist: Cell = std.math.maxInt(Cell);
     var best_param_index: Cell = 0;
@@ -623,11 +661,19 @@ fn findDlsymRelocation(block: *code_blocks.CodeBlock, return_address: Cell) Dlsy
         if (rel_type == .dlsym) {
             const pointer = entry_point + offset;
             if (builtin.cpu.arch == .aarch64) {
-                const dist = if (pointer >= return_address) pointer - return_address else return_address - pointer;
-                if (dist < best_dist) {
-                    best_dist = dist;
-                    best_param_index = param_index;
-                    found = true;
+                if (exact_arm64_pointer != 0) {
+                    if (pointer == exact_arm64_pointer) {
+                        best_param_index = param_index;
+                        found = true;
+                        break;
+                    }
+                } else {
+                    const dist = if (pointer >= return_address) pointer - return_address else return_address - pointer;
+                    if (dist < best_dist) {
+                        best_dist = dist;
+                        best_param_index = param_index;
+                        found = true;
+                    }
                 }
             } else {
                 if (pointer < return_address and offset > best_offset) {
