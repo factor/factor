@@ -79,7 +79,12 @@ pub export fn primitive_alien_address(vm_asm: *VMAssemblyFields) callconv(.c) vo
                 // Matches C++ pinned_alien_offset: type_error(ALIEN_TYPE, obj).
                 vm.typeError(.alien, obj);
             }
-            vm.replace(math_mod.fromUnsignedCell(vm, alien.address));
+            const max_fixnum: Cell = @intCast(std.math.maxInt(Fixnum) >> @intCast(layouts.tag_bits));
+            if (alien.address <= max_fixnum) {
+                vm.replace(layouts.tagFixnum(@intCast(alien.address)));
+            } else {
+                vm.replace(math_mod.fromUnsignedCell(vm, alien.address));
+            }
         },
         .f => {
             vm.replace(layouts.tagFixnum(0));

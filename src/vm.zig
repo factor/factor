@@ -439,48 +439,66 @@ pub const FactorVM = struct {
         self.active_contexts.clearRetainingCapacity();
     }
 
-    pub fn newContext(self: *Self) !*contexts.Context {
-        var new_ctx: *contexts.Context = undefined;
+    noinline fn newContextSlow(self: *Self) !*contexts.Context {
+        const ctx_ptr = try self.allocator.create(contexts.Context);
+        errdefer self.allocator.destroy(ctx_ptr);
+        ctx_ptr.* = try contexts.Context.init(
+            self.allocator,
+            self.datastack_size,
+            self.retainstack_size,
+            self.callstack_size,
+        );
+        errdefer ctx_ptr.deinit(self.allocator);
+        try self.addActiveContext(ctx_ptr);
+        return ctx_ptr;
+    }
 
+    pub fn newContext(self: *Self) !*contexts.Context {
         if (self.unused_contexts.items.len > 0) {
             const reused_ctx = self.unused_contexts.pop().?;
             reused_ctx.reset();
-            new_ctx = reused_ctx;
-        } else {
-            const ctx_ptr = try self.allocator.create(contexts.Context);
-            errdefer self.allocator.destroy(ctx_ptr);
-            ctx_ptr.* = try contexts.Context.init(
-                self.allocator,
-                self.datastack_size,
-                self.retainstack_size,
-                self.callstack_size,
-            );
-            new_ctx = ctx_ptr;
+            if (self.active_contexts.items.len < self.active_contexts.capacity) {
+                std.debug.assert(reused_ctx.active_index == std.math.maxInt(u32));
+                reused_ctx.active_index = @intCast(self.active_contexts.items.len);
+                self.active_contexts.appendAssumeCapacity(reused_ctx);
+            } else {
+                try self.addActiveContext(reused_ctx);
+            }
+            return reused_ctx;
         }
-
-        errdefer {
-            new_ctx.deinit(self.allocator);
-            self.allocator.destroy(new_ctx);
-        }
-
-        try self.addActiveContext(new_ctx);
-
-        return new_ctx;
+        return self.newContextSlow();
     }
 
-    pub fn deleteContext(self: *Self) void {
-        const current = self.vm_asm.ctx;
-        self.removeActiveContext(current);
+    noinline fn trimUnusedContextsSlow(self: *Self) void {
+        while (self.unused_contexts.items.len > 10) {
+            var c = self.unused_contexts.orderedRemove(0);
+            c.deinit(self.allocator);
+            self.allocator.destroy(c);
+        }
+    }
+
+    noinline fn appendUnusedContextSlow(self: *Self, current: *contexts.Context) void {
         self.unused_contexts.append(self.allocator, current) catch {
             var c = current;
             c.deinit(self.allocator);
             self.allocator.destroy(c);
             return;
         };
-        while (self.unused_contexts.items.len > 10) {
-            var c = self.unused_contexts.orderedRemove(0);
-            c.deinit(self.allocator);
-            self.allocator.destroy(c);
+        if (self.unused_contexts.items.len > 10) {
+            self.trimUnusedContextsSlow();
+        }
+    }
+
+    pub fn deleteContext(self: *Self) void {
+        const current = self.vm_asm.ctx;
+        self.removeActiveContext(current);
+        if (self.unused_contexts.items.len < self.unused_contexts.capacity) {
+            self.unused_contexts.appendAssumeCapacity(current);
+            if (self.unused_contexts.items.len > 10) {
+                self.trimUnusedContextsSlow();
+            }
+        } else {
+            self.appendUnusedContextSlow(current);
         }
     }
 
@@ -760,9 +778,21 @@ pub const FactorVM = struct {
     // Callback entry/exit is c_api.begin_callback / end_callback (exported for
     // JIT/dlsym). Do not add a parallel unrooted FactorVM.beginCallback.
 
+    pub fn allotPinnedAlien(self: *Self, address: Cell) Cell {
+        if (address == 0) return layouts.false_object;
+        const tagged = self.allotObject(.alien, @sizeOf(layouts.Alien)) orelse {
+            self.memoryError();
+        };
+        const alien: *layouts.Alien = @ptrFromInt(layouts.UNTAG(tagged));
+        alien.base = layouts.false_object;
+        alien.expired = layouts.false_object;
+        alien.displacement = address;
+        alien.address = address;
+        return tagged;
+    }
+
     pub fn initContext(self: *Self, ctx: *contexts.Context) void {
-        const ctx_alien = self.allotAlien(layouts.false_object, @intFromPtr(ctx));
-        ctx.context_objects[2] = ctx_alien;
+        ctx.context_objects[2] = self.allotPinnedAlien(@intFromPtr(ctx));
     }
 
     pub fn allotUninitializedArray(self: *Self, capacity: Cell) ?Cell {
