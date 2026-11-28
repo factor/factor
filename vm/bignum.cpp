@@ -2248,30 +2248,25 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
 bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
   data_root<bignum> a(a_, this);
   data_root<bignum> b(b_, this);
-  bignum_twodigit_type x, y, q, s, t, A, B, C, D;
+  bignum_twodigit_type s, t, A, B, C, D;
   unsigned long nbits;
   int k;
   bignum_length_type size_a, size_b, size_c;
   bignum_digit_type* scan_a, *scan_b, *scan_c, *scan_d;
-  bignum_digit_type* a_end, *b_end, *c_end;
+  bignum_digit_type* a_end, *b_end;
 
   // clone the bignums so we can modify them in-place
   size_a = BIGNUM_LENGTH(a);
   data_root<bignum> c(allot_bignum(size_a, 0), this);
-  // c = allot_bignum(size_a, 0);
-  scan_a = BIGNUM_START_PTR(a);
-  a_end = scan_a + size_a;
-  scan_c = BIGNUM_START_PTR(c);
-  while (scan_a < a_end)
-    (*scan_c++) = (*scan_a++);
+  if (size_a > 0)
+    memcpy(BIGNUM_START_PTR(c), BIGNUM_START_PTR(a),
+           size_a * sizeof(bignum_digit_type));
   a = c;
   size_b = BIGNUM_LENGTH(b);
   data_root<bignum> d(allot_bignum(size_b, 0), this);
-  scan_b = BIGNUM_START_PTR(b);
-  b_end = scan_b + size_b;
-  scan_d = BIGNUM_START_PTR(d);
-  while (scan_b < b_end)
-    (*scan_d++) = (*scan_b++);
+  if (size_b > 0)
+    memcpy(BIGNUM_START_PTR(d), BIGNUM_START_PTR(b),
+           size_b * sizeof(bignum_digit_type));
   b = d;
 
   // Initial reduction: make sure that 0 <= b <= a.
@@ -2282,40 +2277,52 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
 
   while (size_a > 1) {
     nbits = log2(BIGNUM_REF(a, size_a - 1));
-    x = ((BIGNUM_REF(a, size_a - 1) << (BIGNUM_DIGIT_LENGTH - nbits)) |
-         (BIGNUM_REF(a, size_a - 2) >> nbits));
-    y = ((size_b >= size_a - 1 ? BIGNUM_REF(b, size_a - 2) >> nbits : 0) |
-         (size_b >= size_a
-              ? BIGNUM_REF(b, size_a - 1) << (BIGNUM_DIGIT_LENGTH - nbits)
-              : 0));
+    // Keep Lehmer inner-loop values in cell (u64 on 64-bit, u32 on 32-bit):
+    // 2^(W-2) <= x < 2^(W-1), 0 <= y <= x, and A, B, C, D <= x_0 < 2^(W-1),
+    // so x + (A - 1) < 2^W and hardware udiv replaces __divti3.
+    cell x_c = ((cell)BIGNUM_REF(a, size_a - 1) << (BIGNUM_DIGIT_LENGTH - nbits)) |
+               ((cell)BIGNUM_REF(a, size_a - 2) >> nbits);
+    cell y_c = ((size_b >= size_a - 1 ? (cell)BIGNUM_REF(b, size_a - 2) >> nbits : 0) |
+                (size_b >= size_a
+                     ? (cell)BIGNUM_REF(b, size_a - 1) << (BIGNUM_DIGIT_LENGTH - nbits)
+                     : 0));
 
     // inner loop of Lehmer's algorithm;
-    A = 1;
-    B = 0;
-    C = 0;
-    D = 1;
+    cell A_c = 1;
+    cell B_c = 0;
+    cell C_c = 0;
+    cell D_c = 1;
     for (k = 0;; k++) {
-      if (y - C == 0)
+      cell yc = y_c - C_c;
+      if (yc == 0)
         break;
 
-      q = (x + (A - 1)) / (y - C);
-
-      s = B + (q * D);
-      t = x - (q * y);
-
-      if (s > t)
+      cell q_c = (x_c + (A_c - 1)) / yc;
+      bignum_utwodigit_type qy = (bignum_utwodigit_type)q_c * y_c;
+      if (qy > x_c)
         break;
+      cell t_c = x_c - (cell)qy;
+      bignum_utwodigit_type s_wide =
+          (bignum_utwodigit_type)B_c + (bignum_utwodigit_type)q_c * D_c;
+      if (s_wide > t_c)
+        break;
+      cell s_c = (cell)s_wide;
 
-      x = y;
-      y = t;
+      x_c = y_c;
+      y_c = t_c;
 
-      t = A + (q * C);
+      cell t2 = (cell)((bignum_utwodigit_type)A_c +
+                       (bignum_utwodigit_type)q_c * C_c);
 
-      A = D;
-      B = C;
-      C = s;
-      D = t;
+      A_c = D_c;
+      B_c = C_c;
+      C_c = s_c;
+      D_c = t2;
     }
+    A = (bignum_twodigit_type)A_c;
+    B = (bignum_twodigit_type)B_c;
+    C = (bignum_twodigit_type)C_c;
+    D = (bignum_twodigit_type)D_c;
 
     if (k == 0) {
       // no progress; do a Euclidean step
@@ -2332,23 +2339,21 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
       // copy 'b' to 'a'
       scan_a = BIGNUM_START_PTR(a);
       scan_b = BIGNUM_START_PTR(b);
-      a_end = scan_a + size_a;
-      b_end = scan_b + size_b;
-      while (scan_b < b_end)
-        *(scan_a++) = *(scan_b++);
-      while (scan_a < a_end)
-        *(scan_a++) = 0;
+      if (size_b > 0)
+        memcpy(scan_a, scan_b, size_b * sizeof(bignum_digit_type));
+      if (size_a > size_b)
+        memset(scan_a + size_b, 0,
+               (size_a - size_b) * sizeof(bignum_digit_type));
       size_a = size_b;
 
       // copy 'c' to 'b'
-      scan_b = BIGNUM_START_PTR(b);
       scan_c = BIGNUM_START_PTR(c);
       size_c = BIGNUM_LENGTH(c);
-      c_end = scan_c + size_c;
-      while (scan_c < c_end)
-        *(scan_b++) = *(scan_c++);
-      while (scan_b < b_end)
-        *(scan_b++) = 0;
+      if (size_c > 0)
+        memcpy(scan_b, scan_c, size_c * sizeof(bignum_digit_type));
+      if (size_b > size_c)
+        memset(scan_b + size_c, 0,
+               (size_b - size_c) * sizeof(bignum_digit_type));
       size_b = size_c;
 
       continue;

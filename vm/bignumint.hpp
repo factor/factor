@@ -50,8 +50,10 @@ typedef fixnum bignum_length_type;
 #ifndef _WIN64
 #ifdef FACTOR_64
 typedef __int128_t bignum_twodigit_type;
+typedef __uint128_t bignum_utwodigit_type;
 #else
 typedef int64_t bignum_twodigit_type;
+typedef uint64_t bignum_utwodigit_type;
 #endif
 #endif
 
