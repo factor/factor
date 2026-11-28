@@ -348,14 +348,24 @@ pub fn visitLiveCallstackRoots(
         // arm64 frames are chained: *(top) is the predecessor frame top.
         const next_top: Cell = if (linked_frames) @as(*const Cell, @ptrFromInt(top)).* else 0;
 
-        const cache_slot = ((addr >> 2) ^ (addr >> 11)) & (code_heap_mod.CodeHeap.callsite_cache_size - 1);
-        const entry = &code_heap.callsite_cache[cache_slot];
+        const fib_mult: Cell = if (@bitSizeOf(Cell) == 64) 0x9e3779b97f4a7c15 else 0x9e3779b9;
+        const hash_shift: layouts.CellShift = @intCast(@bitSizeOf(Cell) - code_heap_mod.CodeHeap.callsite_cache_set_bits);
+        const set_idx: usize = @intCast(((addr >> 2) *% fib_mult) >> hash_shift);
+        const set = &code_heap.callsite_cache[set_idx];
 
         var owner: *const code_blocks.CodeBlock = undefined;
         var gc_info_opt: ?*const code_blocks.GcInfo = null;
         var callsite_opt: ?u32 = null;
 
-        if (entry.addr == addr and entry.epoch == epoch) {
+        const hit_entry: ?*const code_heap_mod.CodeHeap.CallsiteCacheEntry =
+            if (set[0].addr == addr and set[0].epoch == epoch)
+                &set[0]
+            else if (set[1].addr == addr and set[1].epoch == epoch)
+                &set[1]
+            else
+                null;
+
+        if (hit_entry) |entry| {
             owner = entry.owner orelse {
                 if (linked_frames) {
                     if (next_top <= top) break;
@@ -374,6 +384,9 @@ pub fn visitLiveCallstackRoots(
             }
             const lookup = if (lookup_opt) |*l| l else return;
             const found_owner = lookup.ownerForAddressUnsafe(addr);
+            if (set[0].epoch == epoch) {
+                set[1] = set[0];
+            }
             if (found_owner) |o| {
                 owner = o;
                 gc_info_opt = o.blockGcInfo();
@@ -384,7 +397,7 @@ pub fn visitLiveCallstackRoots(
                     lookup.cached_gc_info = null;
                     lookup.cached_callsite_index = null;
                 }
-                entry.* = .{
+                set[0] = .{
                     .addr = addr,
                     .owner = o,
                     .gc_info = gc_info_opt,
@@ -392,7 +405,7 @@ pub fn visitLiveCallstackRoots(
                     .epoch = epoch,
                 };
             } else {
-                entry.* = .{
+                set[0] = .{
                     .addr = addr,
                     .owner = null,
                     .gc_info = null,
