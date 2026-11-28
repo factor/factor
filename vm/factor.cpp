@@ -104,6 +104,9 @@ void factor_vm::init_factor(vm_parameters* p) {
 #define VALID_HANDLE(handle,mode) (handle)
 #endif
 
+  // We can GC now
+  gc_off = false;
+
   cell aliens[][2] = {
     {OBJ_STDIN,           (cell)(VALID_HANDLE (stdin ,"r"))},
     {OBJ_STDOUT,          (cell)(VALID_HANDLE (stdout,"w"))},
@@ -125,9 +128,6 @@ void factor_vm::init_factor(vm_parameters* p) {
     cell idx = aliens[n][0];
     special_objects[idx] = allot_alien(false_object, aliens[n][1]);
   }
-
-  // We can GC now
-  gc_off = false;
 
   if (!to_boolean(special_objects[OBJ_STAGE2]))
     prepare_boot_image();
