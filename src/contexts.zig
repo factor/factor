@@ -272,6 +272,10 @@ comptime {
     std.debug.assert(@offsetOf(Context, "datastack") == 2 * @sizeOf(Cell));
     std.debug.assert(@offsetOf(Context, "retainstack") == 3 * @sizeOf(Cell));
     std.debug.assert(@offsetOf(Context, "callstack_save") == 4 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Context, "datastack_seg") == 5 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Context, "retainstack_seg") == 6 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Context, "callstack_seg") == 7 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Context, "context_objects") == 8 * @sizeOf(Cell));
 }
 
 fn contextAllocationProbe(allocator: std.mem.Allocator) !void {

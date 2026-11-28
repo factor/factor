@@ -84,135 +84,166 @@ pub fn visitDataObjectSlots(comptime Fixup: type, fixup: *Fixup, address: Cell) 
     return info.size;
 }
 
-pub const CopyingDestination = struct {
-    const Self = @This();
+pub const CopierTarget = enum { bump, tenured };
 
-    source_start: Cell = 0,
-    source_end: Cell = 0,
-    bump_here: ?*Cell = null,
-    bump_end: Cell = 0,
-    bump_object_start: *@import("object_start_map.zig").ObjectStartMap = undefined,
-    allocation_failed: bool = false,
-
-    source2_start: Cell = 0,
-    source2_end: Cell = 0,
-    source3_start: Cell = 0,
-    source3_end: Cell = 0,
-    source4_start: Cell = 0,
-    source4_end: Cell = 0,
-    // Promotion target: where survivors are copied when bump_here is null (no
-    // semispace finger). A typed field, not a fn-pointer, so the copy hot path
-    // has no indirect calls.
-    tenured_target: ?*data_heap_mod.TenuredSpace = null,
-    // Cheney worklist: copied objects pushed here for later slot scanning.
-    // null for bump/semispace collectors (which use a finger) and for the
-    // full-mark copy path (which drains via its own mark phase).
-    mark_stack: ?*std.ArrayList(Cell) = null,
-    mark_stack_allocator: std.mem.Allocator = undefined,
-    code_heap: ?*code_heap_mod.CodeHeap = null,
-
-    pub fn allocate(self: *CopyingDestination, size: Cell) ?Cell {
-        if (self.bump_here) |here_ptr| {
-            const h = here_ptr.*;
-            const aligned_size = layouts.alignCell(size, layouts.data_alignment);
-            if (h + aligned_size > self.bump_end) {
-                return null;
-            }
-            here_ptr.* = h + aligned_size;
-            self.bump_object_start.recordObjectStart(h);
-            return h;
-        }
-        if (self.tenured_target) |space| return space.allocate(size);
-        return null;
-    }
-
-    fn inSourceGeneration(self: *const CopyingDestination, addr: Cell) bool {
-        if (addr >= self.source_start and addr < self.source_end) return true;
-        if (self.source2_end != 0) {
-            if (addr >= self.source2_start and addr < self.source2_end) return true;
-            if (self.source3_end != 0) {
-                if (addr >= self.source3_start and addr < self.source3_end) return true;
-                if (self.source4_end != 0 and addr >= self.source4_start and addr < self.source4_end) return true;
-            }
-        }
-        return false;
-    }
-
-    pub fn copy(self: *CopyingDestination, old_addr: Cell) Cell {
-        const original_untagged = layouts.UNTAG(old_addr);
-
-        if (!self.inSourceGeneration(original_untagged)) {
-            return old_addr;
-        }
-
-        return copyInSourceGeneration(self, old_addr, original_untagged);
-    }
-
-    noinline fn copyInSourceGeneration(
-        self: *CopyingDestination,
-        old_addr: Cell,
-        original_untagged: Cell,
-    ) Cell {
-        var obj: *Object = @ptrFromInt(original_untagged);
-
-        var untagged = original_untagged;
-        if (obj.isForwardingPointer()) {
-            while (obj.isForwardingPointer()) {
-                obj = obj.forwardingPointer();
-            }
-            untagged = @intFromPtr(obj);
-
-            if (!self.inSourceGeneration(untagged)) {
-                return untagged | layouts.TAG(old_addr);
-            }
-        }
-
-        const size = layouts.objectVisitInfoFromAddress(untagged).size;
-
-        const new_addr = self.allocate(size) orelse {
-            self.allocation_failed = true;
-            return old_addr;
-        };
-
-        if (new_addr != untagged) {
-            const src: [*]u8 = @ptrFromInt(untagged);
-            const dst: [*]u8 = @ptrFromInt(new_addr);
-            @memcpy(dst[0..size], src[0..size]);
-        } else {
-            return old_addr;
-        }
-
-        obj.forwardTo(@ptrFromInt(new_addr));
-
-        // Cheney worklist push: queue the copied object for later slot scanning.
-        if (self.mark_stack) |ms| {
-            ms.append(self.mark_stack_allocator, new_addr) catch @panic("Mark stack overflow");
-        }
-
-        return new_addr | layouts.TAG(old_addr);
-    }
+pub const CopierConfig = struct {
+    ranges: u8,
+    target: CopierTarget,
+    use_mark_stack: bool,
 };
 
-pub const CopyFixup = struct {
-    destination: *CopyingDestination,
+pub fn Copier(comptime config: CopierConfig) type {
+    return struct {
+        const Self = @This();
 
-    pub fn visitSlot(self: *@This(), slot: *Cell) void {
-        const value = slot.*;
-        if (!layouts.isImmediate(value)) {
-            const new_value = self.destination.copy(value);
-            if (new_value != value) slot.* = new_value;
+        r0_start: Cell = 0,
+        r0_size: Cell = 0,
+        r1_start: if (config.ranges >= 2) Cell else void = if (config.ranges >= 2) 0 else {},
+        r1_size: if (config.ranges >= 2) Cell else void = if (config.ranges >= 2) 0 else {},
+        r2_start: if (config.ranges >= 3) Cell else void = if (config.ranges >= 3) 0 else {},
+        r2_size: if (config.ranges >= 3) Cell else void = if (config.ranges >= 3) 0 else {},
+        r3_start: if (config.ranges >= 4) Cell else void = if (config.ranges >= 4) 0 else {},
+        r3_size: if (config.ranges >= 4) Cell else void = if (config.ranges >= 4) 0 else {},
+
+        bump_here: if (config.target == .bump) *Cell else void = if (config.target == .bump) undefined else {},
+        bump_end: if (config.target == .bump) Cell else void = if (config.target == .bump) 0 else {},
+        bump_object_start: if (config.target == .bump) *@import("object_start_map.zig").ObjectStartMap else void = if (config.target == .bump) undefined else {},
+
+        tenured_target: if (config.target == .tenured) *data_heap_mod.TenuredSpace else void = if (config.target == .tenured) undefined else {},
+
+        mark_stack: if (config.use_mark_stack) *std.ArrayList(Cell) else void = if (config.use_mark_stack) undefined else {},
+        mark_stack_allocator: if (config.use_mark_stack) std.mem.Allocator else void = if (config.use_mark_stack) undefined else {},
+
+        code_heap: ?*code_heap_mod.CodeHeap = null,
+        allocation_failed: bool = false,
+
+        pub fn allocate(self: *Self, size: Cell) ?Cell {
+            if (comptime config.target == .bump) {
+                const h = self.bump_here.*;
+                const aligned_size = layouts.alignCell(size, layouts.data_alignment);
+                if (h + aligned_size > self.bump_end) {
+                    return null;
+                }
+                self.bump_here.* = h + aligned_size;
+                self.bump_object_start.recordObjectStart(h);
+                return h;
+            } else {
+                return self.tenured_target.allocate(size);
+            }
         }
-    }
 
-    pub fn visitCallstackObject(self: *@This(), stack: *layouts.Callstack) void {
-        const code_heap = self.destination.code_heap orelse return;
-        visitCallstackObjectRoots(CopyFixup, self, code_heap, stack);
-    }
-};
+        inline fn inSourceGeneration(self: *const Self, addr: Cell) bool {
+            if ((addr -% self.r0_start) < self.r0_size) return true;
+            if (comptime config.ranges >= 2) {
+                if ((addr -% self.r1_start) < self.r1_size) return true;
+            }
+            if (comptime config.ranges >= 3) {
+                if ((addr -% self.r2_start) < self.r2_size) return true;
+            }
+            if (comptime config.ranges >= 4) {
+                if ((addr -% self.r3_start) < self.r3_size) return true;
+            }
+            return false;
+        }
 
-pub fn traceAndCopyReturnSize(address: Cell, destination: *CopyingDestination) Cell {
-    var fixup = CopyFixup{ .destination = destination };
-    return visitDataObjectSlots(CopyFixup, &fixup, address);
+        pub inline fn copy(self: *Self, old_addr: Cell) Cell {
+            const original_untagged = layouts.UNTAG(old_addr);
+
+            if (!self.inSourceGeneration(original_untagged)) {
+                return old_addr;
+            }
+
+            return copyInSourceGeneration(self, old_addr, original_untagged);
+        }
+
+        fn copyInSourceGeneration(
+            self: *Self,
+            old_addr: Cell,
+            original_untagged: Cell,
+        ) Cell {
+            var obj: *Object = @ptrFromInt(original_untagged);
+
+            var untagged = original_untagged;
+            if (obj.isForwardingPointer()) {
+                while (obj.isForwardingPointer()) {
+                    obj = obj.forwardingPointer();
+                }
+                untagged = @intFromPtr(obj);
+
+                if (!self.inSourceGeneration(untagged)) {
+                    return untagged | layouts.TAG(old_addr);
+                }
+            }
+
+            const info = layouts.objectVisitInfoFromAddress(untagged);
+            const size = info.size;
+
+            const new_addr = self.allocate(size) orelse {
+                self.allocation_failed = true;
+                return old_addr;
+            };
+
+            if (new_addr != untagged) {
+                const src: [*]u8 = @ptrFromInt(untagged);
+                const dst: [*]u8 = @ptrFromInt(new_addr);
+                @memcpy(dst[0..size], src[0..size]);
+            } else {
+                return old_addr;
+            }
+
+            obj.forwardTo(@ptrFromInt(new_addr));
+
+            if (comptime config.use_mark_stack) {
+                // Leaf objects (including ASCII strings with immediate aux and
+                // hashcode) have no outgoing heap or code-block references.
+                const is_leaf = switch (info.type) {
+                    .float, .bignum, .byte_array => true,
+                    .string => blk: {
+                        const str: *const layouts.String = @ptrFromInt(new_addr);
+                        break :blk str.aux == layouts.false_object and layouts.isImmediate(str.hashcode_field);
+                    },
+                    else => false,
+                };
+                if (!is_leaf) {
+                    self.mark_stack.append(self.mark_stack_allocator, new_addr) catch @panic("Mark stack overflow");
+                }
+            }
+
+            return new_addr | layouts.TAG(old_addr);
+        }
+    };
+}
+
+pub const NurseryCopier = Copier(.{ .ranges = 1, .target = .bump, .use_mark_stack = false });
+pub const AgingPromoteCopier = Copier(.{ .ranges = 2, .target = .tenured, .use_mark_stack = true });
+pub const AgingSemispaceCopier = Copier(.{ .ranges = 2, .target = .bump, .use_mark_stack = false });
+pub const ToTenuredCopier = Copier(.{ .ranges = 3, .target = .tenured, .use_mark_stack = true });
+pub const FullPromoteCopier = Copier(.{ .ranges = 3, .target = .tenured, .use_mark_stack = false });
+pub const GrowHeapCopier = Copier(.{ .ranges = 4, .target = .bump, .use_mark_stack = false });
+
+pub fn CopyFixup(comptime DestPtr: type) type {
+    return struct {
+        destination: DestPtr,
+
+        pub fn visitSlot(self: *@This(), slot: *Cell) void {
+            const value = slot.*;
+            if (!layouts.isImmediate(value)) {
+                const new_value = self.destination.copy(value);
+                if (new_value != value) slot.* = new_value;
+            }
+        }
+
+        pub fn visitCallstackObject(self: *@This(), stack: *layouts.Callstack) void {
+            const code_heap = self.destination.code_heap orelse return;
+            visitCallstackObjectRoots(@This(), self, code_heap, stack);
+        }
+    };
+}
+
+pub fn traceAndCopyReturnSize(address: Cell, destination: anytype) Cell {
+    const Fixup = CopyFixup(@TypeOf(destination));
+    var fixup = Fixup{ .destination = destination };
+    return visitDataObjectSlots(Fixup, &fixup, address);
 }
 
 /// Walk a *callstack object's* frames and apply `fixup.visitSlot(*Cell)` to
@@ -299,14 +330,15 @@ pub fn visitLiveCallstackRoots(
     callstack_top: Cell,
     callstack_bottom: Cell,
 ) void {
-    var lookup = callstack_lookup.Lookup.init(code_heap) orelse return;
-
     var top = callstack_top;
     const bottom = callstack_bottom;
     if (top == 0 or bottom == 0 or top >= bottom) return;
 
     const LEAF_FRAME_SIZE: Cell = code_blocks.CodeBlock.LEAF_FRAME_SIZE;
     const linked_frames = builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32;
+    const epoch = code_heap.callsite_cache_epoch;
+    var lookup_opt: ?callstack_lookup.Lookup = null;
+    var lookup_initialized = false;
 
     while (top < bottom) {
         // Return address: frame_top+0 on x86-64, frame_top+8 on arm64.
@@ -316,15 +348,66 @@ pub fn visitLiveCallstackRoots(
         // arm64 frames are chained: *(top) is the predecessor frame top.
         const next_top: Cell = if (linked_frames) @as(*const Cell, @ptrFromInt(top)).* else 0;
 
-        const owner = lookup.ownerForAddressUnsafe(addr) orelse {
-            if (linked_frames) {
-                if (next_top <= top) break;
-                top = next_top;
-            } else {
-                top += LEAF_FRAME_SIZE;
+        const cache_slot = ((addr >> 2) ^ (addr >> 11)) & (code_heap_mod.CodeHeap.callsite_cache_size - 1);
+        const entry = &code_heap.callsite_cache[cache_slot];
+
+        var owner: *const code_blocks.CodeBlock = undefined;
+        var gc_info_opt: ?*const code_blocks.GcInfo = null;
+        var callsite_opt: ?u32 = null;
+
+        if (entry.addr == addr and entry.epoch == epoch) {
+            owner = entry.owner orelse {
+                if (linked_frames) {
+                    if (next_top <= top) break;
+                    top = next_top;
+                } else {
+                    top += LEAF_FRAME_SIZE;
+                }
+                continue;
+            };
+            gc_info_opt = entry.gc_info;
+            callsite_opt = if (entry.callsite == code_heap_mod.CodeHeap.CallsiteCacheEntry.no_callsite) null else entry.callsite;
+        } else {
+            if (!lookup_initialized) {
+                lookup_opt = callstack_lookup.Lookup.init(code_heap);
+                lookup_initialized = true;
             }
-            continue;
-        };
+            const lookup = if (lookup_opt) |*l| l else return;
+            const found_owner = lookup.ownerForAddressUnsafe(addr);
+            if (found_owner) |o| {
+                owner = o;
+                gc_info_opt = o.blockGcInfo();
+                if (gc_info_opt) |gi| {
+                    const return_address_offset: u32 = @intCast(o.offset(addr));
+                    callsite_opt = lookup.callsiteIndex(gi, return_address_offset);
+                } else {
+                    lookup.cached_gc_info = null;
+                    lookup.cached_callsite_index = null;
+                }
+                entry.* = .{
+                    .addr = addr,
+                    .owner = o,
+                    .gc_info = gc_info_opt,
+                    .callsite = callsite_opt orelse code_heap_mod.CodeHeap.CallsiteCacheEntry.no_callsite,
+                    .epoch = epoch,
+                };
+            } else {
+                entry.* = .{
+                    .addr = addr,
+                    .owner = null,
+                    .gc_info = null,
+                    .callsite = code_heap_mod.CodeHeap.CallsiteCacheEntry.no_callsite,
+                    .epoch = epoch,
+                };
+                if (linked_frames) {
+                    if (next_top <= top) break;
+                    top = next_top;
+                } else {
+                    top += LEAF_FRAME_SIZE;
+                }
+                continue;
+            }
+        }
 
         // Full-mark GC needs the frame's code block kept live (return addresses
         // alone are not heap roots). Optional so become/copy paths can omit it.
@@ -332,9 +415,8 @@ pub fn visitLiveCallstackRoots(
             fixup.visitCodeBlockOwner(owner);
         }
 
-        if (owner.blockGcInfo()) |gc_info| {
-            const return_address_offset: u32 = @intCast(owner.offset(addr));
-            if (lookup.callsiteIndex(gc_info, return_address_offset)) |callsite| {
+        if (gc_info_opt) |gc_info| {
+            if (callsite_opt) |callsite| {
                 const stack_pointer: [*]Cell = @ptrFromInt(top);
                 const Visit = struct {
                     fn slot(slot_ptr: *Cell, fx: *Fixup) void {
@@ -343,9 +425,6 @@ pub fn visitLiveCallstackRoots(
                 };
                 spill_slots.visit(*Fixup, stack_pointer, gc_info, callsite, fixup, Visit.slot);
             }
-        } else {
-            lookup.cached_gc_info = null;
-            lookup.cached_callsite_index = null;
         }
 
         if (linked_frames) {

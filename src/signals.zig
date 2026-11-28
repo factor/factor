@@ -472,7 +472,7 @@ fn memorySignalHandler(sig: std.posix.SIG, siginfo: *const SiginfoType, ucontext
         fatalError("Memory protection fault during low-level debugger", fault_addr);
     }
 
-    if (vm.current_gc_p) {
+    if (vm.current_gc_p.load(.monotonic)) {
         fatalError("Memory protection fault during gc", fault_addr);
     }
 
@@ -711,7 +711,7 @@ fn sampleSignalHandler(sig: std.posix.SIG, siginfo: *const SiginfoType, ucontext
         return;
     };
 
-    if (vm.sampling_profiler_p) {
+    if (safepoints.sampling_profiler_p.load(.monotonic)) {
         const ucontext = ucontext_ptr orelse {
             enqueueSignalHandler(sig, siginfo, ucontext_ptr);
             return;
@@ -739,7 +739,7 @@ pub fn setMemoryProtectionError(vm: *vm_mod.FactorVM, fault_addr: Cell, fault_pc
     if (vm.fep_p) {
         fatalError("Memory protection fault during low-level debugger", fault_addr);
     }
-    if (vm.current_gc_p) {
+    if (vm.current_gc_p.load(.monotonic)) {
         fatalError("Memory protection fault during gc", fault_addr);
     }
     vm.signal_fault_addr = fault_addr;
@@ -1023,7 +1023,7 @@ pub fn generalError(vm: *vm_mod.FactorVM, error_type: VMError, arg1: Cell, arg2:
     // Check if error handler is set and we're not in GC
     const error_handler_quot = vm.vm_asm.special_objects[@backingInt(objects.SpecialObject.error_handler_quot)];
 
-    if (!vm.current_gc_p and error_handler_quot != layouts.false_object) {
+    if (!vm.current_gc_p.load(.monotonic) and error_handler_quot != layouts.false_object) {
         // Root arg1 and arg2 against GC - allotUninitializedArray can trigger GC
         var rooted_arg1 = arg1;
         var rooted_arg2 = arg2;

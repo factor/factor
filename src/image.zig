@@ -12,6 +12,7 @@ const data_heap = @import("data_heap.zig");
 const free_list = @import("free_list.zig");
 const gc_mod = @import("gc.zig");
 const io_mod = @import("io.zig");
+const jit_protect = @import("jit_protect.zig");
 const layouts = @import("layouts.zig");
 const object_start_map = @import("object_start_map.zig");
 const objects = @import("objects.zig");
@@ -265,6 +266,7 @@ pub const ImageLoader = struct {
 
     // Cache for dlsym lookups during image fixup (avoids redundant dlsym calls)
     dlsym_cache: std.AutoHashMapUnmanaged(DlsymKey, Cell) = .empty,
+    code_writable_open: bool = false,
 
     pub fn init(vm: *vm_mod.FactorVM, io: Io, params: VMParameters) Self {
         return Self{
@@ -378,34 +380,13 @@ pub const ImageLoader = struct {
         try self.initDataHeapAllocators();
         try self.initCodeHeapAllocators();
 
-        if (self.vm.code) |code| {
-            code.initializeAllBlocksSet() catch @panic("OOM");
-        }
-
-        // Fix up pointers (relocation)
+        // Fix up pointers (relocation). Fuses tenured object_start_map build into
+        // fixupDataHeap and code scan_literals/scan_code_ptrs into fixupCodeHeap.
         // Use wrapping subtraction since new address may be lower than original
         const data_offset = @intFromPtr(self.data_region.?.ptr) -% self.header.data_relocation_base;
         const code_offset = if (self.code_region) |cr| @intFromPtr(cr.ptr) -% self.header.code_relocation_base else 0;
 
         self.fixupHeaps(data_offset, code_offset);
-
-        // CRITICAL: Rebuild the object_start map for all objects loaded from the image
-        // Must be done AFTER fixupHeaps since object headers need to be valid first.
-        // Without this, card scanning during GC can't find objects in dirty cards,
-        // leading to stale nursery pointers not being updated.
-        // Only scan the OCCUPIED portion of tenured space, not the free block area.
-        if (self.vm.data) |heap| {
-            const tenured_start = heap.tenured.start;
-            const tenured_occupied_end = tenured_start + self.header.data_size;
-            heap.tenured.object_start.rebuild(tenured_start, tenured_occupied_end);
-        }
-
-        // Rebuild code heap scan flags for all boot image code blocks.
-        // Without this, blockHasCodePointers/blockHasLiterals return false
-        // for boot image blocks, causing GC to miss marking PIC code blocks.
-        if (self.vm.code) |code| {
-            code.rebuildScanFlags(self.vm.allocator);
-        }
 
         // Now make code heap executable
         self.makeCodeExecutable();
@@ -584,37 +565,36 @@ pub const ImageLoader = struct {
         const code_start = region_bytes + page_size;
 
         // On Apple Silicon (ARM64), MAP_JIT memory is write-protected by default.
-        // We need to disable write protection before writing to it.
-        // IMPORTANT: This must be done BEFORE any writes, including when code_size == 0,
-        // because initCodeHeapAllocators will write free blocks to the code heap later.
-        if (is_arm64 and (builtin.os.tag == .macos or builtin.os.tag == .ios)) {
-            const pthread_jit_write_protect_np = struct {
-                extern "c" fn pthread_jit_write_protect_np(enabled: c_int) void;
-            }.pthread_jit_write_protect_np;
-            pthread_jit_write_protect_np(0); // Disable write protection (allow writes)
+        // Route through jit_protect so bookkeeping stays in sync with hardware.
+        if (jit_protect.is_arm64_macos) {
+            jit_protect.jitWritable();
+            self.code_writable_open = true;
         }
+        errdefer if (self.code_writable_open) {
+            jit_protect.jitExecutable();
+            self.code_writable_open = false;
+        };
 
         if (code_size > 0) {
             self.code_region = code_start[0..code_size];
 
             // Read code heap contents
-            if (comptime builtin.cpu.arch == .aarch64) {
-                // On macOS ARM64 with MAP_JIT, the kernel may not allow direct
-                // read() into JIT memory. Use a temporary buffer and copy.
-                const temp_buffer = self.vm.allocator.alloc(u8, code_size) catch {
-                    return ImageError.OutOfMemory;
-                };
-                defer self.vm.allocator.free(temp_buffer);
-
-                const bytes_read = try io_mod.safeFread(@ptrCast(temp_buffer.ptr), 1, code_size, file);
-
-                if (bytes_read != code_size) {
-                    return ImageError.ReadError;
+            if (comptime jit_protect.is_arm64_macos) {
+                // On macOS ARM64 with MAP_JIT, stream through a cache-resident chunk
+                // buffer instead of allocating a full code_size temporary buffer.
+                var chunk_buf: [64 * 1024]u8 = undefined;
+                var offset: usize = 0;
+                while (offset < code_size) {
+                    const to_read = @min(chunk_buf.len, code_size - offset);
+                    const bytes_read = try io_mod.safeFread(@ptrCast(&chunk_buf), 1, to_read, file);
+                    if (bytes_read != to_read) {
+                        return ImageError.ReadError;
+                    }
+                    @memcpy(self.code_region.?[offset .. offset + to_read], chunk_buf[0..to_read]);
+                    offset += to_read;
                 }
-
-                @memcpy(self.code_region.?, temp_buffer);
             } else {
-                // On x86_64, read directly into the code region
+                // On x86_64 and Linux ARM64, read directly into the code region
                 const bytes_read = try io_mod.safeFread(@ptrCast(self.code_region.?.ptr), 1, code_size, file);
 
                 if (bytes_read != code_size) {
@@ -657,15 +637,11 @@ pub const ImageLoader = struct {
             const full_heap_size = if (self.vm.code) |code| code.code_size else cr.len;
             const aligned_code_size = layouts.alignCell(full_heap_size, std.heap.page_size_min);
 
-            const is_arm64 = builtin.cpu.arch == .aarch64;
-            if (is_arm64 and (builtin.os.tag == .macos or builtin.os.tag == .ios)) {
-                // On ARM64 macOS with MAP_JIT, use pthread_jit_write_protect_np to switch
-                // from write mode to execute mode. The memory is already mapped RWX,
-                // but JIT write protection controls which mode is active.
-                const pthread_jit_write_protect_np = struct {
-                    extern "c" fn pthread_jit_write_protect_np(enabled: c_int) void;
-                }.pthread_jit_write_protect_np;
-                pthread_jit_write_protect_np(1); // Enable write protection (allow execution)
+            if (comptime jit_protect.is_arm64_macos) {
+                if (self.code_writable_open) {
+                    jit_protect.jitExecutable();
+                    self.code_writable_open = false;
+                }
             } else {
                 // The mmap already requested RWX, but call mprotect to be sure
                 const code_page_ptr: *align(std.heap.page_size_min) anyopaque = @ptrCast(@alignCast(cr.ptr));
@@ -722,12 +698,18 @@ pub const ImageLoader = struct {
     }
 
     fn fixupDataHeap(self: *Self, data_offset: Cell, code_offset: Cell) void {
-        // Walk through all objects in the data heap and fix up their slot pointers
+        // Walk through all objects in the data heap, fix up their slot pointers,
+        // and simultaneously populate tenured.object_start in a single pass.
         const data_start = @intFromPtr(self.data_region.?.ptr);
         const data_end = data_start + self.header.data_size;
+        const osm = if (self.vm.data) |heap| blk: {
+            heap.tenured.object_start.clear();
+            break :blk &heap.tenured.object_start;
+        } else null;
 
         var current = data_start;
         while (current < data_end) {
+            if (osm) |m| m.recordObjectStart(current);
             const obj: *layouts.Object = @ptrFromInt(current);
 
             if (obj.isFree()) {
@@ -938,8 +920,15 @@ pub const ImageLoader = struct {
     }
 
     fn fixupCodeHeap(self: *Self, data_offset: Cell, code_offset: Cell) void {
-        // Walk through code blocks and fix up their embedded pointers
+        // Walk through code blocks, fix up embedded pointers, and populate
+        // scan_literals / scan_code_ptrs in the same pass (skipping rebuildScanFlags).
         if (self.code_region == null) return;
+
+        const code_heap = self.vm.code;
+        if (code_heap) |code| {
+            code.ensureScanFlags(self.vm.allocator) catch {};
+            code.clearScanFlags();
+        }
 
         const code_start = @intFromPtr(self.code_region.?.ptr);
         const code_end = code_start + self.header.code_size;
@@ -972,36 +961,46 @@ pub const ImageLoader = struct {
             // Process relocation entries to fix embedded pointers in code
             // The relocation base is where the code WAS before loading
             const rel_base = block.entryPoint() -% code_offset;
-            _ = self.fixupInstructionOperands(block, rel_base, data_offset, code_offset);
+            const scan_flags = self.fixupInstructionOperands(block, rel_base, data_offset, code_offset);
+            if (code_heap) |code| {
+                const idx: usize = @intCast((current - code.code_start) / layouts.data_alignment);
+                if (scan_flags.has_literals) {
+                    if (code.scan_literals) |*set| set.set(idx);
+                }
+                if (scan_flags.has_code_ptrs) {
+                    if (code.scan_code_ptrs) |*set| set.set(idx);
+                }
+            }
 
             current += block_size;
         }
     }
 
-    fn fixupInstructionOperands(self: *Self, block: *CodeBlock, rel_base: Cell, data_offset: Cell, code_offset: Cell) usize {
+    fn fixupInstructionOperands(self: *Self, block: *CodeBlock, rel_base: Cell, data_offset: Cell, code_offset: Cell) code_blocks_mod.CodeBlockScanFlags {
         if (self.vm.code) |code| {
             if (code.isBlockUninitialized(block)) {
-                return 0;
+                return .{ .has_literals = false, .has_code_ptrs = false };
             }
         }
 
         // Skip if no relocation data
-        if (block.relocation == layouts.false_object) return 0;
+        if (block.relocation == layouts.false_object) return .{ .has_literals = false, .has_code_ptrs = false };
 
         // Get the relocation byte array (already fixed up)
         const relocation_ptr = layouts.UNTAG(block.relocation);
-        if (relocation_ptr == 0) return 0;
+        if (relocation_ptr == 0) return .{ .has_literals = false, .has_code_ptrs = false };
 
         const rel_array: *layouts.ByteArray = @ptrFromInt(relocation_ptr);
         const rel_capacity = layouts.untagFixnumUnsigned(rel_array.capacity);
         const entry_count = rel_capacity / @sizeOf(RelocationEntry);
 
-        if (entry_count == 0) return 0;
+        if (entry_count == 0) return .{ .has_literals = false, .has_code_ptrs = false };
 
         const entries: [*]RelocationEntry = @ptrCast(@alignCast(rel_array.data()));
 
         var param_index: Cell = 0;
-        var safepoint_count: usize = 0;
+        var has_literals = false;
+        var has_code_ptrs = false;
 
         for (0..entry_count) |i| {
             const entry = entries[i];
@@ -1017,13 +1016,20 @@ pub const ImageLoader = struct {
 
             const new_value: Cell = switch (rel_type) {
                 .literal => blk: {
+                    has_literals = true;
                     // Data heap literal - fix if non-immediate
                     if (!layouts.isImmediate(old_value)) {
                         break :blk self.fixupPointer(old_value, data_offset, code_offset);
                     }
                     break :blk old_value;
                 },
-                .entry_point, .entry_point_pic, .entry_point_pic_tail, .here => blk: {
+                .entry_point, .entry_point_pic, .entry_point_pic_tail => blk: {
+                    has_code_ptrs = true;
+                    const tag = layouts.TAG(old_value);
+                    const code_addr = layouts.UNTAG(old_value);
+                    break :blk layouts.RETAG(code_addr +% code_offset, tag);
+                },
+                .here => blk: {
                     // Code block references - the value encodes a code address
                     // with the offset from entry point in the tag bits
                     const tag = layouts.TAG(old_value);
@@ -1065,11 +1071,7 @@ pub const ImageLoader = struct {
                 .cards_offset => @bitCast(self.vm.vm_asm.cards_offset),
                 .decks_offset => @bitCast(self.vm.vm_asm.decks_offset),
                 .inline_cache_miss => @intFromPtr(&c_api.inline_cache_miss),
-                .safepoint => blk: {
-                    const safepoint_addr = if (self.vm.code) |code| code.safepoint_page else unreachable;
-                    safepoint_count += 1;
-                    break :blk safepoint_addr;
-                },
+                .safepoint => if (self.vm.code) |code| code.safepoint_page else unreachable,
             };
 
             // Bounds check: ensure the write stays within the code block
@@ -1091,7 +1093,7 @@ pub const ImageLoader = struct {
             param_index += entry.numberOfParameters();
         }
 
-        return safepoint_count;
+        return .{ .has_literals = has_literals, .has_code_ptrs = has_code_ptrs };
     }
 
     // Initialize data heap allocators after image load.
@@ -1125,24 +1127,14 @@ pub const ImageLoader = struct {
                 return ImageError.OutOfMemory;
             };
             // Initialize with empty free list (we'll scan for free blocks below)
-            alloc_ptr.* = free_list.FreeListAllocator{
-                .start = code.code_start,
-                .end = code.code_start + total_heap_size,
-                .size = total_heap_size,
-                .small_blocks = undefined,
-                .large_blocks = .empty,
-                .free_block_count = 0,
-                .free_space = 0,
-                .non_empty_mask = 0,
-                .allocator = self.vm.allocator,
-            };
-            for (&alloc_ptr.small_blocks) |*bucket| {
-                bucket.* = .empty;
-            }
+            alloc_ptr.* = free_list.FreeListAllocator.initEmpty(self.vm.allocator, code.code_start, total_heap_size);
             // Store in code heap
             code.free_list = alloc_ptr;
 
-            // Scan the loaded code for free blocks
+            // Scan the loaded code once: record free blocks AND populate all_blocks_sorted
+            // in ascending address order (eliminating initializeAllBlocksSet's two extra walks).
+            code.pending_blocks.clearRetainingCapacity();
+            code.all_blocks_sorted.clearRetainingCapacity();
             var scan_addr = code.code_start;
             const loaded_end = code.code_start + loaded_code_size;
 
@@ -1152,7 +1144,9 @@ pub const ImageLoader = struct {
                 if (block_size == 0) break;
 
                 if (block.isFree()) {
-                    alloc_ptr.addFreeBlock(scan_addr, block_size);
+                    alloc_ptr.addFreeBlockUnsorted(scan_addr, block_size);
+                } else {
+                    code.all_blocks_sorted.append(self.vm.allocator, scan_addr) catch return ImageError.OutOfMemory;
                 }
 
                 scan_addr += block_size;
@@ -1161,8 +1155,10 @@ pub const ImageLoader = struct {
             // Add the remaining heap space (after loaded code) as a single large free block
             const remaining_space = total_heap_size - loaded_code_size;
             if (remaining_space >= free_list.min_block_size) {
-                alloc_ptr.addFreeBlock(loaded_end, remaining_space);
+                alloc_ptr.addFreeBlockUnsorted(loaded_end, remaining_space);
             }
+            alloc_ptr.sortLargeBlocks();
+            code.verifyAllBlocksSet();
 
             // Validate free list integrity after initialization
             alloc_ptr.validateFreeList();
@@ -1182,6 +1178,11 @@ pub const ImageLoader = struct {
             code.deinit();
             self.vm.allocator.destroy(code);
             self.vm.code = null;
+        }
+
+        if (self.code_writable_open) {
+            jit_protect.jitExecutable();
+            self.code_writable_open = false;
         }
 
         if (self.vm.gc) |gc_inst| {

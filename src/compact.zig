@@ -32,13 +32,17 @@ pub const CompactionFixup = struct {
     code_marks: ?*mark_bits.MarkBits,
     data_finger: *Cell,
     code_finger: *Cell,
+    first_free_data: Cell,
+    first_free_code: Cell,
 
     fn fixupData(self: *CompactionFixup, addr: Cell) Cell {
+        if (addr < self.first_free_data) return addr;
         return self.data_marks.forwardBlock(addr);
     }
 
     fn fixupCode(self: *CompactionFixup, addr: Cell) Cell {
         if (self.code_marks) |marks| {
+            if (addr < self.first_free_code) return addr;
             return marks.forwardBlock(addr);
         }
         return addr;
@@ -604,6 +608,9 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
         }
     }
 
+    const first_free_data = tenured.marks.nextUnmarkedBlockAfter(tenured.start);
+    const first_free_code = if (code_marks) |marks| marks.nextUnmarkedBlockAfter(code_start) else code_end;
+
     var data_finger: Cell = tenured.start;
     var code_finger: Cell = code_start;
     var fixup = CompactionFixup{
@@ -611,6 +618,8 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
         .code_marks = code_marks,
         .data_finger = &data_finger,
         .code_finger = &code_finger,
+        .first_free_data = first_free_data,
+        .first_free_code = first_free_code,
     };
 
     // Flush any pending code block addresses into the sorted list.
@@ -664,20 +673,23 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
     resetFreeListForCompaction(tenured.free_list, data_dest, tenured.end);
 
     // Compact code heap if present
+    var compacted_code_end: Cell = code_start;
     if (gc.vm.code) |code| {
         if (code_marks) |marks| {
             var code_dest: Cell = code_start;
             var code_scan: Cell = code_start;
+            const has_uninitialized = code.uninitialized_blocks.count() != 0;
 
             while (code_scan < code_end) {
-                const size = if (marks.isMarked(code_scan))
+                const is_marked = marks.isMarkedUnchecked(code_scan);
+                const size = if (is_marked)
                     (@as(*code_blocks.CodeBlock, @ptrFromInt(code_scan))).size()
                 else
                     marks.unmarkedBlockSize(code_scan);
 
                 if (size == 0) break;
 
-                if (marks.isMarked(code_scan)) {
+                if (is_marked) {
                     code_finger = code_scan + size;
                     if (code_dest != code_scan) {
                         memmoveBytes(code_dest, code_scan, size);
@@ -692,7 +704,7 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
                     new_block.relocation = fixupSlotValue(&fixup, new_block.relocation);
 
                     // Fix embedded literals and code pointers unless uninitialized
-                    if (!code.isUninitializedAddress(@intFromPtr(new_block))) {
+                    if (!has_uninitialized or !code.isUninitializedAddress(@intFromPtr(new_block))) {
                         _ = updateInstructionOperandsForCompaction(gc, new_block, old_entry_point, &fixup);
                     }
 
@@ -701,6 +713,7 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
 
                 code_scan += size;
             }
+            compacted_code_end = code_dest;
 
             if (code.free_list) |alloc| {
                 resetFreeListForCompaction(alloc, code_dest, code_end);
@@ -769,6 +782,11 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
 
     for (gc.vm.data_roots.items) |root_ptr| {
         fixupSlot(&fixup, root_ptr);
+    }
+    for (gc.vm.data_root_slices.items) |slice| {
+        for (slice) |*slot| {
+            fixupSlot(&fixup, slot);
+        }
     }
 
     // Profiler sample threads (see gc.visitAllRoots).
@@ -847,11 +865,13 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
     // Clear cards/decks after compaction
     sweep_mod.resetTenuredCards(gc);
 
-    // Flush instruction cache after code compaction.
-    // Data-only compaction flushes only blocks whose instruction operands changed.
+    // Flush only the compacted code range instead of the entire reserved segment.
     if (compact_code_heap) {
         if (gc.vm.code) |code| {
-            icache.flushICache(code.code_start, code.code_size);
+            const flush_len = compacted_code_end - code.code_start;
+            if (flush_len > 0) {
+                icache.flushICache(code.code_start, flush_len);
+            }
         }
     }
 }

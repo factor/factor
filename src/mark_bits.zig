@@ -100,9 +100,8 @@ pub const MarkBits = struct {
         } else {
             self.marked[start_cell] |= ~start_mask;
 
-            var index = start_cell + 1;
-            while (index < end_cell) : (index += 1) {
-                self.marked[index] = ~@as(Cell, 0);
+            if (end_cell > start_cell + 1) {
+                @memset(self.marked[start_cell + 1 .. end_cell], ~@as(Cell, 0));
             }
 
             if (end_mask != 0 and end_cell < self.bits_size) {

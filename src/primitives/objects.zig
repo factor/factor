@@ -22,7 +22,15 @@ const array_size_max: Cell = @as(Cell, 1) << (@bitSizeOf(Cell) - layouts.tag_bit
 // Validate and unbox an array size from a cell value.
 // For bignums that don't fit in fixnum, throws out_of_fixnum_range.
 // For values out of array size range, throws array_size.
-fn unboxArraySize(vm: *FactorVM, obj: Cell) ?Cell {
+inline fn unboxArraySize(vm: *FactorVM, obj: Cell) Cell {
+    if ((obj & layouts.tag_mask) == 0) {
+        const u = obj >> @intCast(layouts.tag_bits);
+        if (u < array_size_max) return u;
+    }
+    return unboxArraySizeSlow(vm, obj);
+}
+
+noinline fn unboxArraySizeSlow(vm: *FactorVM, obj: Cell) Cell {
     var n: Fixnum = undefined;
 
     const tag = layouts.typeTag(obj);
@@ -283,9 +291,15 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const BecomeMap = std.AutoHashMap(Cell, Cell);
     var become_map = BecomeMap.init(vm.allocator);
     defer become_map.deinit();
+    become_map.ensureTotalCapacity(@intCast(capacity)) catch {
+        vm.criticalError("become: failed to pre-size forwarding map", 0);
+        return;
+    };
 
     const old_data = old_arr.data();
     const new_data = new_arr.data();
+    var min_old: Cell = std.math.maxInt(Cell);
+    var max_old: Cell = 0;
 
     for (0..capacity) |i| {
         const old_ptr = old_data[i];
@@ -293,29 +307,39 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
         if (old_ptr != new_ptr) {
             // Map the untagged addresses
             const old_untagged = layouts.UNTAG(old_ptr);
-            become_map.put(old_untagged, new_ptr) catch {
-                vm.criticalError("become: failed to build forwarding map", 0);
-                return;
-            };
+            if (old_untagged < min_old) min_old = old_untagged;
+            if (old_untagged > max_old) max_old = old_untagged;
+            become_map.putAssumeCapacity(old_untagged, new_ptr);
         }
     }
 
-    // Fixup for become: substitutes old references with new ones via the become map.
+    if (become_map.count() == 0) return;
+
+    // Fixup for become: substitutes old references with new ones via [min, max] filter + map.
     const BecomeFixup = struct {
         map: *BecomeMap,
+        min_old: Cell,
+        max_old: Cell,
+        modified: bool = false,
 
         pub fn visitSlot(self: *@This(), slot: *Cell) void {
             const value = slot.*;
             if (!layouts.isImmediate(value)) {
                 const untagged = layouts.UNTAG(value);
+                if (untagged < self.min_old or untagged > self.max_old) return;
                 if (self.map.get(untagged)) |new_value| {
                     slot.* = new_value;
+                    self.modified = true;
                 }
             }
         }
     };
 
-    var become_fixup = BecomeFixup{ .map = &become_map };
+    var become_fixup = BecomeFixup{
+        .map = &become_map,
+        .min_old = min_old,
+        .max_old = max_old,
+    };
 
     // Visit all roots
     // 1. Special objects
@@ -363,6 +387,11 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
     // 5. Data roots
     for (vm.data_roots.items) |root| {
         become_fixup.visitSlot(root);
+    }
+    for (vm.data_root_slices.items) |slice| {
+        for (slice) |*slot| {
+            become_fixup.visitSlot(slot);
+        }
     }
 
     // 6. Callback stubs (owners are GC roots)
@@ -437,38 +466,44 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
         // Aging space
         var aging_iter = slot_visitor.ObjectIterator.init(data_heap.aging.start, data_heap.aging.here);
         while (aging_iter.next()) |addr| {
-            _ = slot_visitor.visitDataObjectSlots(BecomeFixup, &become_fixup, addr);
+            become_fixup.modified = false;
+            const size = slot_visitor.visitDataObjectSlots(BecomeFixup, &become_fixup, addr);
+            if (become_fixup.modified) {
+                vm.writeBarrierRange(addr, size);
+            }
         }
 
         // Tenured space
         var tenured_iter = slot_visitor.ObjectIterator.init(data_heap.tenured.start, data_heap.tenured.end);
         while (tenured_iter.next()) |addr| {
-            _ = slot_visitor.visitDataObjectSlots(BecomeFixup, &become_fixup, addr);
+            become_fixup.modified = false;
+            const size = slot_visitor.visitDataObjectSlots(BecomeFixup, &become_fixup, addr);
+            if (become_fixup.modified) {
+                vm.writeBarrierRange(addr, size);
+            }
         }
     }
 
     // Visit all code blocks and update embedded literals
     if (vm.code) |code| {
-        // op.storeValue and the block-header visitSlot writes below mutate
-        // executable MAP_JIT memory. On Apple Silicon (W^X) that write faults
-        // (SIGBUS) unless the page is made writable first; the fault is not
-        // resumable, so the handler loops forever re-executing the store. Open
-        // a W^X writable scope for the duration (matches gc()'s jit_protect.Scope).
         var jit_scope = jit_protect.Scope.init();
         defer jit_scope.deinit();
 
         code.flushPending();
+        const has_uninitialized = code.uninitialized_blocks.count() != 0;
         for (code.all_blocks_sorted.items) |addr| {
             const block: *CodeBlock = @ptrFromInt(addr);
             if (block.isFree()) continue;
 
             // Update header pointers
+            become_fixup.modified = false;
             become_fixup.visitSlot(@ptrCast(&block.owner));
             become_fixup.visitSlot(@ptrCast(&block.parameters));
             become_fixup.visitSlot(@ptrCast(&block.relocation));
+            var block_modified = become_fixup.modified;
 
-            // Update embedded literals (skip uninitialized blocks)
-            if (!code.isUninitializedAddress(addr)) {
+            // Update embedded literals (skip blocks without literals or uninitialized blocks)
+            if (code.blockHasLiterals(block) and (!has_uninitialized or !code.isUninitializedAddress(addr))) {
                 if (block.relocation != layouts.false_object and
                     layouts.hasTag(block.relocation, .byte_array))
                 {
@@ -477,39 +512,38 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
                     if (reloc_cap > 0) {
                         const reloc_data = reloc_ba.data();
                         const reloc_count = reloc_cap / @sizeOf(code_blocks.RelocationEntry);
-                        var param_index: Cell = 0;
                         var modified = false;
                         for (0..reloc_count) |i| {
                             const entry_ptr: *const code_blocks.RelocationEntry =
                                 @ptrCast(@alignCast(reloc_data + i * @sizeOf(code_blocks.RelocationEntry)));
                             if (entry_ptr.getType() == .literal) {
-                                var op = code_blocks.InstructionOperand.init(entry_ptr.*, block, param_index);
+                                var op = code_blocks.InstructionOperand.init(entry_ptr.*, block, 0);
                                 const value = op.loadValue();
                                 const value_unsigned: Cell = @bitCast(value);
                                 if (!layouts.isImmediate(value_unsigned)) {
                                     const untagged = layouts.UNTAG(value_unsigned);
-                                    if (become_map.get(untagged)) |new_value| {
-                                        op.storeValue(@bitCast(new_value));
-                                        modified = true;
+                                    if (untagged >= min_old and untagged <= max_old) {
+                                        if (become_map.get(untagged)) |new_value| {
+                                            op.storeValue(@bitCast(new_value));
+                                            modified = true;
+                                        }
                                     }
                                 }
                             }
-                            param_index += entry_ptr.numberOfParameters();
                         }
                         if (modified) {
                             block.flushIcache();
+                            block_modified = true;
                         }
                     }
                 }
             }
 
-            // Add to remembered set (may have introduced old->young refs)
-            code.writeBarrier(block) catch @panic("OOM");
+            if (block_modified) {
+                code.writeBarrier(block) catch @panic("OOM");
+            }
         }
     }
-
-    // Mark all cards dirty since we may have introduced old->new references
-    vm.markAllCards();
 }
 
 // --- Array Primitives ---
@@ -517,19 +551,12 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
 pub export fn primitive_array(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     // ( capacity fill -- array )
-    var fill = vm.pop();
+    const fill = vm.pop();
     const capacity_cell = vm.pop();
 
-    const capacity = unboxArraySize(vm, capacity_cell) orelse return;
+    const capacity = unboxArraySize(vm, capacity_cell);
 
-    // Only root fill if it's a heap object — immediates (fixnums, f) can't be
-    // moved by GC, so skip the root push/pop overhead for the common case.
-    const needs_root = !layouts.isImmediate(fill);
-    if (needs_root) vm.data_roots.appendAssumeCapacity(&fill);
-    defer if (needs_root) {
-        _ = vm.data_roots.pop();
-    };
-
+    // allotArray handles rooting fill when !isImmediate(fill).
     vm.push(vm.allotArray(capacity, fill) orelse vm.memoryError());
 }
 
@@ -539,7 +566,7 @@ pub export fn primitive_resize_array(vm_asm: *VMAssemblyFields) callconv(.c) voi
     const arr = vm.pop();
     const capacity_cell = vm.pop();
 
-    const new_capacity = unboxArraySize(vm, capacity_cell) orelse return;
+    const new_capacity = unboxArraySize(vm, capacity_cell);
 
     if (!layouts.hasTag(arr, .array)) {
         vm.push(layouts.false_object);
@@ -559,20 +586,19 @@ pub export fn primitive_resize_array(vm_asm: *VMAssemblyFields) callconv(.c) voi
 pub export fn primitive_byte_array(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     // ( size -- byte-array )
-    const size_cell = vm.pop();
-    const size = unboxArraySize(vm, size_cell) orelse return;
+    const ctx = vm_asm.ctx;
+    const size = unboxArraySize(vm, ctx.peek());
 
-    const result = vm.allotByteArray(size);
-    vm.push(result);
+    ctx.replace(vm.allotByteArray(size));
 }
 
 pub export fn primitive_uninitialized_byte_array(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     // ( size -- byte-array )
-    const size_cell = vm.pop();
-    const size = unboxArraySize(vm, size_cell) orelse return;
+    const ctx = vm_asm.ctx;
+    const size = unboxArraySize(vm, ctx.peek());
 
-    vm.push(vm.allotUninitializedByteArray(size));
+    ctx.replace(vm.allotUninitializedByteArray(size));
 }
 
 pub export fn primitive_resize_byte_array(vm_asm: *VMAssemblyFields) callconv(.c) void {
@@ -585,7 +611,7 @@ pub export fn primitive_resize_byte_array(vm_asm: *VMAssemblyFields) callconv(.c
         vm.push(layouts.false_object);
         return;
     }
-    const new_size = unboxArraySize(vm, size_cell) orelse return;
+    const new_size = unboxArraySize(vm, size_cell);
 
     const old_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(ba_cell));
     const old_size = layouts.untagFixnumUnsigned(old_ba.capacity);
@@ -633,7 +659,7 @@ pub export fn primitive_string(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const fill_cell = vm.pop();
     const length_cell = vm.pop();
 
-    const length = unboxArraySize(vm, length_cell) orelse return;
+    const length = unboxArraySize(vm, length_cell);
     const fill = layouts.untagFixnumUnsigned(fill_cell);
 
     // Use allotObject which routes large objects to tenured space
@@ -692,7 +718,7 @@ pub export fn primitive_resize_string(vm_asm: *VMAssemblyFields) callconv(.c) vo
         vm.typeError(.string, str_cell);
     }
 
-    const new_length = unboxArraySize(vm, length_cell) orelse return;
+    const new_length = unboxArraySize(vm, length_cell);
 
     var old_str: *const layouts.String = @ptrFromInt(layouts.UNTAG(str_cell));
     const old_length = layouts.untagFixnumUnsigned(old_str.length);

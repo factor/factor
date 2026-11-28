@@ -3,7 +3,6 @@ const builtin = @import("builtin");
 
 const code_blocks = @import("code_blocks.zig");
 const cpu = @import("cpu.zig");
-const growable = @import("growable.zig");
 const jit_protect = @import("jit_protect.zig");
 const layouts = @import("layouts.zig");
 const objects = @import("objects.zig");
@@ -316,13 +315,14 @@ test "JIT initialization roots its owner before nursery collection" {
     }
 
     // The owner is the only live reference; leave too little nursery space
-    // for initialization's two backing arrays so it must move during init.
+    // for the first literal array allocation so it must move during literal().
     const payload_size = heap.nursery.size - @sizeOf(layouts.ByteArray) - layouts.data_alignment;
     const old_owner = vm.allotByteArray(payload_size);
     layouts.untag(layouts.ByteArray, old_owner).data()[0] = 42;
     var compiler = Jit.init(vm, old_owner);
     compiler.registerRoot();
     defer compiler.deinit();
+    try compiler.literal(layouts.tagFixnum(7));
 
     try std.testing.expectEqual(@as(Cell, 1), heap.nursery_collections);
     try std.testing.expect(compiler.owner != old_owner);
@@ -337,9 +337,10 @@ pub const Jit = struct {
     owner: Cell, // Tagged pointer to word or quotation
     code: *std.ArrayList(u8),
     relocation: *std.ArrayList(u8),
-    parameters: growable.GrowableArray,
-    literals: growable.GrowableArray,
-    label_manager: LabelManager,
+    parameters_elements: Cell,
+    parameters_count: Cell,
+    literals_elements: Cell,
+    literals_count: Cell,
 
     // For offset computation (debugging/source mapping)
     computing_offset_p: bool,
@@ -349,45 +350,23 @@ pub const Jit = struct {
     const Self = @This();
 
     pub fn init(vm: *FactorVM, owner: Cell) Self {
-        // Initialization can collect before the returned Jit is in its final
-        // location. Root the local owner now and reserve its final root slots.
+        // Reserve final root slots upfront; no Factor-heap allocation occurs
+        // here because parameters and literals are allocated lazily on first use.
         vm.data_roots.ensureUnusedCapacity(vm.allocator, 4) catch vm.memoryError();
-        var rooted_owner = owner;
-        vm.data_roots.appendAssumeCapacity(&rooted_owner);
-        defer _ = vm.data_roots.pop();
 
         std.debug.assert(vm.current_jit_count >= 0);
         const buffers = borrowBuffers(vm, @intCast(vm.current_jit_count));
         vm.current_jit_count += 1;
 
-        // Pre-ensure nursery space for BOTH GrowableArray backing arrays.
-        // Without this, the second allotUninitializedArray could trigger GC,
-        // moving the first array before it can be rooted (the struct is
-        // returned by value, so registerRoot() happens only after init).
-        const array_size = layouts.alignCell(
-            layouts.arraySize(layouts.Array, 10),
-            layouts.data_alignment,
-        );
-        if (!vm.ensureNurserySpace(array_size * 2)) vm.memoryError();
-
-        const parameters = growable.GrowableArray.init(vm, 10) orelse {
-            @panic("JIT.init: failed to allocate parameters growable array");
-        };
-        const literals = growable.GrowableArray.init(vm, 10) orelse {
-            @panic("JIT.init: failed to allocate literals growable array");
-        };
-
-        // Returning Self by value copies the struct, so its fields cannot stay
-        // registered here. The caller MUST call registerRoot() once the Jit
-        // is in its final location, replacing the temporary owner root.
         return Self{
             .vm = vm,
-            .owner = rooted_owner,
+            .owner = owner,
             .code = &buffers.code,
             .relocation = &buffers.relocation,
-            .parameters = parameters,
-            .literals = literals,
-            .label_manager = LabelManager.init(vm.allocator),
+            .parameters_elements = layouts.false_object,
+            .parameters_count = 0,
+            .literals_elements = layouts.false_object,
+            .literals_count = 0,
             .computing_offset_p = false,
             .position = 0,
             .offset = 0,
@@ -398,8 +377,8 @@ pub const Jit = struct {
     /// struct is in its final location (not before return-by-value copy).
     pub fn registerRoot(self: *Self) void {
         self.vm.data_roots.appendAssumeCapacity(&self.owner);
-        self.vm.data_roots.appendAssumeCapacity(&self.literals.elements);
-        self.vm.data_roots.appendAssumeCapacity(&self.parameters.elements);
+        self.vm.data_roots.appendAssumeCapacity(&self.literals_elements);
+        self.vm.data_roots.appendAssumeCapacity(&self.parameters_elements);
     }
 
     pub fn deinit(self: *Self) void {
@@ -407,8 +386,6 @@ pub const Jit = struct {
         _ = self.vm.data_roots.pop();
         _ = self.vm.data_roots.pop();
         _ = self.vm.data_roots.pop();
-
-        self.label_manager.deinit();
 
         std.debug.assert(self.vm.current_jit_count >= 1);
         self.vm.current_jit_count -= 1;
@@ -511,44 +488,87 @@ pub const Jit = struct {
         try self.emitWithLiteral(.push_literal, value);
     }
 
+    fn addToLazyArray(self: *Self, elements_ptr: *Cell, count_ptr: *Cell, value_in: Cell) !void {
+        var val = value_in;
+        self.vm.data_roots.appendAssumeCapacity(&val);
+        defer _ = self.vm.data_roots.pop();
+
+        if (elements_ptr.* == layouts.false_object) {
+            elements_ptr.* = self.vm.allotArray(10, layouts.false_object) orelse return error.OutOfMemory;
+        } else {
+            const arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(elements_ptr.*));
+            const cap = layouts.untagFixnumUnsigned(arr.capacity);
+            if (count_ptr.* == cap) {
+                elements_ptr.* = self.vm.reallotArray(elements_ptr.*, cap * 2) orelse return error.OutOfMemory;
+            }
+        }
+        const arr: *layouts.Array = @ptrFromInt(layouts.UNTAG(elements_ptr.*));
+        const idx = count_ptr.*;
+        arr.data()[idx] = val;
+        if (!self.vm.vm_asm.nursery.contains(@ptrCast(arr))) {
+            self.vm.writeBarrier(&arr.data()[idx]);
+        }
+        count_ptr.* = idx + 1;
+    }
+
+    fn appendToLazyArray(self: *Self, elements_ptr: *Cell, count_ptr: *Cell, arr_cell: Cell) !void {
+        if (arr_cell == layouts.false_object) return;
+        std.debug.assert(layouts.hasTag(arr_cell, .array));
+        const src_pre: *const layouts.Array = @ptrFromInt(layouts.UNTAG(arr_cell));
+        const src_cap = layouts.untagFixnumUnsigned(src_pre.capacity);
+        if (src_cap == 0) return;
+
+        var root = arr_cell;
+        self.vm.data_roots.appendAssumeCapacity(&root);
+        defer _ = self.vm.data_roots.pop();
+
+        const needed = count_ptr.* + src_cap;
+        if (elements_ptr.* == layouts.false_object) {
+            elements_ptr.* = self.vm.allotArray(@max(@as(Cell, 10), needed), layouts.false_object) orelse return error.OutOfMemory;
+        } else {
+            const arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(elements_ptr.*));
+            const cap = layouts.untagFixnumUnsigned(arr.capacity);
+            if (needed > cap) {
+                elements_ptr.* = self.vm.reallotArray(elements_ptr.*, @max(cap * 2, needed)) orelse return error.OutOfMemory;
+            }
+        }
+        const dest: *layouts.Array = @ptrFromInt(layouts.UNTAG(elements_ptr.*));
+        const src: *const layouts.Array = @ptrFromInt(layouts.UNTAG(root));
+        const base = count_ptr.*;
+        @memcpy(dest.data()[base .. base + src_cap], src.data()[0..src_cap]);
+        if (!self.vm.vm_asm.nursery.contains(@ptrCast(dest))) {
+            self.vm.writeBarrierRange(@intFromPtr(&dest.data()[base]), src_cap * @sizeOf(Cell));
+        }
+        count_ptr.* = needed;
+    }
+
+    fn trimLazyArray(self: *Self, elements_ptr: *Cell, count: Cell) Cell {
+        if (count == 0 or elements_ptr.* == layouts.false_object) return layouts.false_object;
+        const arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(elements_ptr.*));
+        if (layouts.untagFixnumUnsigned(arr.capacity) != count) {
+            elements_ptr.* = self.vm.reallotArray(elements_ptr.*, count) orelse @panic("OOM trimming JIT array");
+        }
+        return elements_ptr.*;
+    }
+
     // Add a literal for relocation
     pub fn literal(self: *Self, value: Cell) !void {
-        if (!self.literals.add(value)) {
-            return error.OutOfMemory;
-        }
+        try self.addToLazyArray(&self.literals_elements, &self.literals_count, value);
     }
 
     // Add a parameter for relocation
     pub fn parameter(self: *Self, value: Cell) !void {
-        if (!self.parameters.add(value)) {
-            return error.OutOfMemory;
-        }
+        try self.addToLazyArray(&self.parameters_elements, &self.parameters_count, value);
     }
 
     // Append values from a Factor array to parameters
     pub fn appendParameters(self: *Self, arr_cell: Cell) !void {
-        var root = arr_cell;
-        self.vm.data_roots.appendAssumeCapacity(&root);
-        defer _ = self.vm.data_roots.pop();
-
-        if (root == layouts.false_object) return;
-        std.debug.assert(layouts.hasTag(root, .array));
-        if (!self.parameters.append(root)) {
-            return error.OutOfMemory;
-        }
+        try self.appendToLazyArray(&self.parameters_elements, &self.parameters_count, arr_cell);
     }
 
     // Append values from a Factor array to literals
     pub fn appendLiterals(self: *Self, arr_cell: Cell) !void {
-        var root = arr_cell;
-        self.vm.data_roots.appendAssumeCapacity(&root);
-        defer _ = self.vm.data_roots.pop();
-
-        if (root == layouts.false_object) return;
-        std.debug.assert(layouts.hasTag(root, .array));
-        if (!self.literals.append(root)) {
-            return error.OutOfMemory;
-        }
+        try self.appendToLazyArray(&self.literals_elements, &self.literals_count, arr_cell);
     }
 
     // Emit a subprimitive (word with subprimitive slot containing template)
@@ -700,26 +720,11 @@ pub const Jit = struct {
         self.offset = offset_;
     }
 
-    // =============================================================================
-    // Label manipulation methods
-    // =============================================================================
-
-    pub fn makeLabel(self: *Self) !usize {
-        return try self.label_manager.makeLabel();
-    }
-
-    pub fn defineLabel(self: *Self, label_id: usize) !void {
-        const current_pos = self.code.items.len;
-        try self.label_manager.defineLabel(label_id, current_pos);
-    }
-
-    pub fn fixupLabels(self: *Self) !std.ArrayList(Cell) {
-        return try self.label_manager.fixupLabels(self.code.items);
-    }
-
-    // Compile to a code block
-    // frame_size: Stack frame size (must be multiple of 16)
-    pub fn toCodeBlock(self: *Self, block_type: code_blocks.CodeBlockType, frame_size: Cell) !?*code_blocks.CodeBlock {
+    // Compile to a code block.
+    // frame_size: Stack frame size (must be multiple of 16).
+    // relocate: If true, initialize relocations directly inside this Scope
+    // without touching uninitialized_blocks or flipping W^X a second time.
+    pub fn toCodeBlock(self: *Self, block_type: code_blocks.CodeBlockType, frame_size: Cell, relocate: bool) !?*code_blocks.CodeBlock {
         // Add GC info padding (dummy for non-optimizing compiler)
         const alignment = layouts.data_alignment;
         const padding = layouts.alignCell(self.code.items.len + 4, alignment) - self.code.items.len - 4;
@@ -730,8 +735,8 @@ pub const Jit = struct {
         try self.code.appendSlice(self.vm.allocator, &[_]u8{ 0, 0, 0, 0 });
         if (self.code.items.len > code_blocks.code_length_max) return error.CodeTooLarge;
 
-        if (!self.parameters.trim()) @panic("OOM trimming parameters");
-        if (!self.literals.trim()) @panic("OOM trimming literals");
+        _ = self.trimLazyArray(&self.parameters_elements, self.parameters_count);
+        _ = self.trimLazyArray(&self.literals_elements, self.literals_count);
 
         // Calculate total size needed
         const header_size = @sizeOf(code_blocks.CodeBlock);
@@ -741,14 +746,7 @@ pub const Jit = struct {
         var jit_scope = jit_protect.Scope.init();
         defer jit_scope.deinit();
 
-        // Allocate the relocation byte array BEFORE the code block. The code
-        // block is not reachable by any GC root (nor in uninitialized_blocks)
-        // until putUninitializedBlock below, so a data-heap allocation issued
-        // after allotCodeBlock — as this once was — can trigger a full GC that
-        // sweeps or compacts the code heap and frees/moves the half-built block
-        // under us. Do every Factor-heap allocation first (rooted), matching the
-        // C++ VM, which performs none after allot_code_block. relocation.items
-        // is a plain Zig buffer, so this is safe to hoist.
+        // Allocate the relocation byte array BEFORE the code block.
         var reloc_cell: Cell = layouts.false_object;
         if (self.relocation.items.len > 0) {
             reloc_cell = self.vm.allotUninitializedByteArray(self.relocation.items.len);
@@ -766,23 +764,20 @@ pub const Jit = struct {
         // Initialize the code block header.
         block.initialize(block_type, total_size, frame_size);
 
-        // Re-derive every stored pointer: allotCodeBlock's compaction may have
-        // moved these data-heap objects (owner and the parameter/literal arrays
-        // via the JIT's registered roots; reloc_cell via the root above).
+        // Re-derive every stored pointer after potential GC in allotCodeBlock.
         block.owner = self.owner;
         block.relocation = reloc_cell;
-        block.parameters = self.parameters.toArray();
-        const literals_cell = self.literals.toArray();
+        block.parameters = if (self.parameters_count > 0) self.parameters_elements else layouts.false_object;
+        const literals_cell = if (self.literals_count > 0) self.literals_elements else layouts.false_object;
 
         // Copy machine code
         const code_dest = block.codeStart();
         @memcpy(code_dest[0..code_size], self.code.items);
 
-        // The caller (jitCompileQuotationWithOwner, inline cache, etc.) decides whether
-        // to initialize immediately (relocate=true) or defer to updateCodeHeapWords.
-        if (self.vm.code) |ch| {
+        if (relocate) {
+            self.vm.initializeCodeBlock(@ptrCast(block), literals_cell);
+        } else if (self.vm.code) |ch| {
             ch.putUninitializedBlock(self.vm.allocator, @intFromPtr(block), literals_cell) catch {
-                // Fallback: initialize immediately if map insertion fails
                 self.vm.initializeCodeBlock(@ptrCast(block), literals_cell);
             };
         } else {
@@ -824,11 +819,11 @@ pub const QuotationJit = struct {
     /// Register the owner as a GC root. MUST be called after init() when the
     /// struct is in its final location.
     pub fn registerRoot(self: *Self) void {
-        // 4 roots: owner, literals.elements, parameters.elements, elements.
+        // 4 roots: owner, literals_elements, parameters_elements, elements.
         // Capacity is reserved by Jit.init().
         self.jit.vm.data_roots.appendAssumeCapacity(&self.jit.owner);
-        self.jit.vm.data_roots.appendAssumeCapacity(&self.jit.literals.elements);
-        self.jit.vm.data_roots.appendAssumeCapacity(&self.jit.parameters.elements);
+        self.jit.vm.data_roots.appendAssumeCapacity(&self.jit.literals_elements);
+        self.jit.vm.data_roots.appendAssumeCapacity(&self.jit.parameters_elements);
         self.jit.vm.data_roots.appendAssumeCapacity(&self.elements);
     }
 
@@ -1173,8 +1168,8 @@ pub const QuotationJit = struct {
     }
 
     // Compile to code block
-    pub fn toCodeBlock(self: *Self, frame_size: Cell) !?*code_blocks.CodeBlock {
-        return try self.jit.toCodeBlock(.unoptimized, frame_size);
+    pub fn toCodeBlock(self: *Self, frame_size: Cell, relocate: bool) !?*code_blocks.CodeBlock {
+        return try self.jit.toCodeBlock(.unoptimized, frame_size, relocate);
     }
 
     // Get compiled code size

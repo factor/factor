@@ -202,6 +202,7 @@ pub fn sweepCodePhase(gc: *GC, code: *vm_mod.CodeHeap, marks: *mark_bits.MarkBit
         if (has_uninit) _ = code.removeUninitializedBlock(block_addr);
     }
     code.all_blocks_sorted.items.len = write_idx;
+    code.invalidateCallsiteCache();
     code.clearRememberedSets();
 }
 

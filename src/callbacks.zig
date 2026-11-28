@@ -33,6 +33,9 @@ pub const CallbackHeap = struct {
         seg.* = try segments.Segment.init(size, true);
         errdefer seg.deinit();
 
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
+
         return Self{
             .segment = seg,
             .free_list = .init(allocator, seg.start, seg.size),

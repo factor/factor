@@ -306,15 +306,55 @@ noinline fn binaryBignumCmpSlow(vm: *FactorVM, a_cell: Cell, b_cell: Cell) bignu
     return bignum.compare(a, b);
 }
 
+inline fn tryBignumAddSubFixnum(a: *const bignum.Bignum, b: *const bignum.Bignum, negate_b: bool) ?Cell {
+    const la = a.length();
+    const lb = b.length();
+    if (la > 1 or lb > 1) return null;
+
+    const da: Cell = if (la != 0) a.getDigit(0) else 0;
+    const db: Cell = if (lb != 0) b.getDigit(0) else 0;
+    const na = la != 0 and a.isNegative();
+    const nb = lb != 0 and (b.isNegative() != negate_b);
+
+    var mag: Cell = undefined;
+    var neg: bool = undefined;
+    if (na == nb) {
+        mag = da + db;
+        neg = na;
+    } else if (da >= db) {
+        mag = da - db;
+        neg = na;
+    } else {
+        mag = db - da;
+        neg = nb;
+    }
+
+    const max_fixnum: Cell = @intCast(fixnum.fixnum_max);
+    if (!neg) {
+        if (mag <= max_fixnum) return layouts.tagFixnum(@intCast(mag));
+    } else {
+        if (mag <= max_fixnum + 1) return layouts.tagFixnum(@bitCast(0 -% mag));
+    }
+    return null;
+}
+
 pub export fn primitive_bignum_add(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     const ctx = vm_asm.ctx;
     const b_cell = ctx.pop();
     const a_cell = ctx.peek();
-    const result = if (layouts.typeTag(a_cell) == .bignum and layouts.typeTag(b_cell) == .bignum)
-        bignum.add(vm, @ptrFromInt(layouts.UNTAG(a_cell)), @ptrFromInt(layouts.UNTAG(b_cell))) catch vm.memoryError()
-    else
-        binaryBignumSlow(vm, a_cell, b_cell, bignum.add);
+    if (layouts.typeTag(a_cell) == .bignum and layouts.typeTag(b_cell) == .bignum) {
+        const a: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(a_cell));
+        const b: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(b_cell));
+        if (tryBignumAddSubFixnum(a, b, false)) |fast| {
+            ctx.replace(fast);
+            return;
+        }
+        const result = bignum.add(vm, a, b) catch vm.memoryError();
+        ctx.replace(bignum.maybeToFixnum(result));
+        return;
+    }
+    const result = binaryBignumSlow(vm, a_cell, b_cell, bignum.add);
     ctx.replace(bignum.maybeToFixnum(result));
 }
 
@@ -323,10 +363,18 @@ pub export fn primitive_bignum_subtract(vm_asm: *VMAssemblyFields) callconv(.c) 
     const ctx = vm_asm.ctx;
     const b_cell = ctx.pop();
     const a_cell = ctx.peek();
-    const result = if (layouts.typeTag(a_cell) == .bignum and layouts.typeTag(b_cell) == .bignum)
-        bignum.subtract(vm, @ptrFromInt(layouts.UNTAG(a_cell)), @ptrFromInt(layouts.UNTAG(b_cell))) catch vm.memoryError()
-    else
-        binaryBignumSlow(vm, a_cell, b_cell, bignum.subtract);
+    if (layouts.typeTag(a_cell) == .bignum and layouts.typeTag(b_cell) == .bignum) {
+        const a: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(a_cell));
+        const b: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(b_cell));
+        if (tryBignumAddSubFixnum(a, b, true)) |fast| {
+            ctx.replace(fast);
+            return;
+        }
+        const result = bignum.subtract(vm, a, b) catch vm.memoryError();
+        ctx.replace(bignum.maybeToFixnum(result));
+        return;
+    }
+    const result = binaryBignumSlow(vm, a_cell, b_cell, bignum.subtract);
     ctx.replace(bignum.maybeToFixnum(result));
 }
 
@@ -798,6 +846,7 @@ pub export fn primitive_float_eq(vm_asm: *VMAssemblyFields) callconv(.c) void {
 // platform's printf-family conversion — round-half-to-even, "e+08"-style
 // exponents). Going through libc directly guarantees byte-for-byte parity.
 extern "c" fn snprintf(buf: [*c]u8, size: usize, fmt: [*c]const u8, ...) c_int;
+extern "c" fn snprintf_l(buf: [*c]u8, size: usize, loc: ?*anyopaque, fmt: [*c]const u8, ...) c_int;
 extern "c" fn newlocale(category_mask: c_int, locale: [*c]const u8, base: ?*anyopaque) ?*anyopaque;
 extern "c" fn uselocale(loc: ?*anyopaque) ?*anyopaque;
 extern "c" fn freelocale(loc: ?*anyopaque) c_int;
@@ -814,6 +863,36 @@ fn freeLocale(loc: *anyopaque) void {
     if (builtin.os.tag == .windows) _free_locale(loc) else {
         _ = freelocale(loc);
     }
+}
+
+threadlocal var cached_c_locale: ?*anyopaque = null;
+threadlocal var cached_locale_name: [64]u8 = undefined;
+threadlocal var cached_locale_len: usize = 0;
+threadlocal var cached_locale_handle: ?*anyopaque = null;
+
+fn getCachedLocale(name_ptr: [*c]const u8) ?struct { handle: *anyopaque, owned: bool } {
+    const name = std.mem.span(name_ptr);
+    if (std.mem.eql(u8, name, "C") or std.mem.eql(u8, name, "POSIX")) {
+        if (cached_c_locale) |h| return .{ .handle = h, .owned = false };
+        const h = createLocale("C") orelse return null;
+        cached_c_locale = h;
+        return .{ .handle = h, .owned = false };
+    }
+    if (name.len <= cached_locale_name.len) {
+        if (cached_locale_handle) |h| {
+            if (name.len == cached_locale_len and std.mem.eql(u8, cached_locale_name[0..cached_locale_len], name)) {
+                return .{ .handle = h, .owned = false };
+            }
+        }
+        const h = createLocale(name_ptr) orelse return null;
+        if (cached_locale_handle) |old| freeLocale(old);
+        @memcpy(cached_locale_name[0..name.len], name);
+        cached_locale_len = name.len;
+        cached_locale_handle = h;
+        return .{ .handle = h, .owned = false };
+    }
+    const h = createLocale(name_ptr) orelse return null;
+    return .{ .handle = h, .owned = true };
 }
 
 pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) void {
@@ -843,11 +922,12 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
         ctx.replace(vm.allotByteArray(0));
         return;
     });
-    const loc = createLocale(locale_ptr) orelse {
+    const loc_entry = getCachedLocale(locale_ptr) orelse {
         ctx.replace(vm.allotByteArray(0));
         return;
     };
-    defer freeLocale(loc);
+    defer if (loc_entry.owned) freeLocale(loc_entry.handle);
+    const loc = loc_entry.handle;
 
     // Map the format char to a printf conversion, mirroring vm/math.cpp:
     //   'f' -> std::fixed       -> %f   (precision = digits after the point)
@@ -873,6 +953,8 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
     var buf: [256]u8 = undefined;
     const written = if (builtin.os.tag == .windows)
         factor_windows_format_float(&buf, buf.len, &fmt_buf, loc, prec_arg, value)
+    else if (builtin.os.tag == .macos or builtin.os.tag == .freebsd)
+        snprintf_l(&buf, buf.len, loc, &fmt_buf, prec_arg, value)
     else blk: {
         const old_loc = uselocale(loc);
         defer _ = uselocale(old_loc);

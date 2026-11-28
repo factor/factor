@@ -941,7 +941,9 @@ pub fn factorbug(vm: *FactorVM) void {
         } else if (std.mem.eql(u8, cmd, "gc")) {
             if (vm.gc) |gc_inst| {
                 std.debug.print("Running full GC...\n", .{});
-                gc_inst.collectFull(false);
+                gc_inst.gc(.collect_full) catch |err| {
+                    std.debug.print("GC failed: {}\n", .{err});
+                };
                 std.debug.print("GC complete.\n", .{});
             } else {
                 std.debug.print("GC not available.\n", .{});
@@ -949,7 +951,9 @@ pub fn factorbug(vm: *FactorVM) void {
         } else if (std.mem.eql(u8, cmd, "compact-gc")) {
             if (vm.gc) |gc_inst| {
                 std.debug.print("Running compacting GC...\n", .{});
-                gc_inst.collectFull(true);
+                gc_inst.gc(.collect_compact) catch |err| {
+                    std.debug.print("Compacting GC failed: {}\n", .{err});
+                };
                 std.debug.print("Compacting GC complete.\n", .{});
             } else {
                 std.debug.print("GC not available.\n", .{});

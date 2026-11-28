@@ -73,14 +73,6 @@ pub const Segment = struct {
         );
         if (ptr == platform.MAP_FAILED) return error.OutOfMemory;
 
-        // On ARM64 macOS with MAP_JIT, need to disable write protection for initial writes
-        if (executable and is_arm64_macos) {
-            const pthread_jit_write_protect_np = struct {
-                extern "c" fn pthread_jit_write_protect_np(enabled: c_int) void;
-            }.pthread_jit_write_protect_np;
-            pthread_jit_write_protect_np(0); // Disable write protection (allow writes)
-        }
-
         const alloc_base = @intFromPtr(ptr);
 
         // Usable memory starts after low guard pages
