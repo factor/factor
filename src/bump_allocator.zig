@@ -35,8 +35,8 @@ pub const BumpAllocator = extern struct {
 
     pub fn flush(self: *BumpAllocator) void {
         self.here = self.start;
-        // In debug mode, fill with pattern to catch stale references
-        if (std.debug.runtime_safety) {
+        // In debug mode only (not ReleaseSafe), fill with pattern to catch stale references
+        if (comptime @import("builtin").mode == .debug) {
             const ptr: [*]u8 = @ptrFromInt(self.start);
             @memset(ptr[0..self.size], 0xBA);
         }

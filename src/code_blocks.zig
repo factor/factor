@@ -215,20 +215,194 @@ pub const CodeBlock = extern struct {
         return layouts.tagFixnum(quotCodeOffsetToScan(vm, ptr, ofs));
     }
 
-    // Map a code offset to a quotation array index by replaying JIT compilation
+    // Map a code offset to a quotation array index without heap allocations,
+    // stopping as soon as the target offset is reached.
     fn quotCodeOffsetToScan(vm: *@import("vm.zig").FactorVM, quot_cell: Cell, offset_val: Cell) layouts.Fixnum {
-        const jit_mod = @import("jit.zig");
+        const objects_mod = @import("objects.zig");
+        if (!layouts.hasTag(quot_cell, .quotation)) return -1;
+        const quot: *const layouts.Quotation = @ptrFromInt(layouts.UNTAG(quot_cell));
+        if (quot.array == layouts.false_object or !layouts.hasTag(quot.array, .array)) return -1;
+        const arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(quot.array));
+        const len = layouts.untagFixnumUnsigned(arr.capacity);
+        const elems = arr.data();
+        const special = &vm.vm_asm.special_objects;
 
-        var compiler = jit_mod.QuotationJit.init(vm, quot_cell, false, false);
-        compiler.registerRoot();
-        defer compiler.deinit();
-        // init() may collect; its rooted owner is the live quotation.
-        compiler.initQuotation(compiler.jit.owner);
-        compiler.jit.computePosition(offset_val);
-        compiler.iterateQuotation() catch {
-            return 0;
+        const jit_if_word = special[@backingInt(objects_mod.SpecialObject.jit_if_word)];
+        const jit_primitive_word = special[@backingInt(objects_mod.SpecialObject.jit_primitive_word)];
+        const jit_dip_word = special[@backingInt(objects_mod.SpecialObject.jit_dip_word)];
+        const jit_2dip_word = special[@backingInt(objects_mod.SpecialObject.jit_2dip_word)];
+        const jit_3dip_word = special[@backingInt(objects_mod.SpecialObject.jit_3dip_word)];
+        const jit_declare_word = special[@backingInt(objects_mod.SpecialObject.jit_declare_word)];
+        const mega_lookup_word = special[@backingInt(objects_mod.SpecialObject.mega_lookup_word)];
+        const sig_word = special[@backingInt(objects_mod.SpecialObject.signal_handler_word)];
+        const leaf_sig_word = special[@backingInt(objects_mod.SpecialObject.leaf_signal_handler_word)];
+        const unwind_word = special[@backingInt(objects_mod.SpecialObject.unwind_native_frames_word)];
+        const pic_miss_word = special[@backingInt(objects_mod.SpecialObject.pic_miss_resume_word)];
+
+        var stack_frame = true;
+        for (0..len) |k| {
+            const obj = elems[k];
+            const tag = layouts.typeTag(obj);
+            if (tag == .word and (obj == sig_word or obj == leaf_sig_word or obj == unwind_word or obj == pic_miss_word)) {
+                stack_frame = false;
+                break;
+            }
+            if (tag == .array and (k + 4) <= len and
+                layouts.hasTag(elems[k + 1], .fixnum) and
+                layouts.hasTag(elems[k + 2], .array) and
+                elems[k + 3] == mega_lookup_word)
+            {
+                stack_frame = false;
+                break;
+            }
+        }
+
+        const Stepper = struct {
+            offset: u64,
+            position: i64 = 0,
+
+            inline fn advanceTemplate(self: *@This(), tmpl_cell: Cell) bool {
+                if (tmpl_cell == layouts.false_object) return false;
+                const tmpl: *const layouts.Array = @ptrFromInt(layouts.UNTAG(tmpl_cell));
+                if (layouts.untagFixnumUnsigned(tmpl.capacity) < 2) return false;
+                const code_cell = tmpl.data()[1];
+                if (code_cell == layouts.false_object or !layouts.hasTag(code_cell, .byte_array)) return false;
+                const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(code_cell));
+                const tmpl_size = layouts.untagFixnumUnsigned(ba.capacity);
+                if (self.offset == 0) {
+                    self.position -= 1;
+                    return true;
+                }
+                if (self.offset < tmpl_size) {
+                    self.position += 1;
+                    return true;
+                }
+                self.offset -= tmpl_size;
+                return false;
+            }
         };
-        return @intCast(compiler.jit.getPosition());
+
+        var st = Stepper{ .offset = offset_val };
+        const tmpl_safepoint = special[@backingInt(objects_mod.SpecialObject.jit_safepoint)];
+        const tmpl_prolog = special[@backingInt(objects_mod.SpecialObject.jit_prolog)];
+        const tmpl_epilog = special[@backingInt(objects_mod.SpecialObject.jit_epilog)];
+        const tmpl_push = special[@backingInt(objects_mod.SpecialObject.jit_push_literal)];
+
+        if (stack_frame) {
+            if (st.advanceTemplate(tmpl_safepoint) or st.advanceTemplate(tmpl_prolog))
+                return @intCast(st.position);
+        }
+
+        var tail_call = false;
+        var i: Cell = 0;
+        while (i < len) : (i += 1) {
+            st.position = @intCast(i);
+            const obj = elems[i];
+            switch (layouts.typeTag(obj)) {
+                .word => {
+                    const word: *const layouts.Word = @ptrFromInt(layouts.UNTAG(obj));
+                    if (word.subprimitive != layouts.false_object) {
+                        const ct: *const layouts.Array = @ptrFromInt(layouts.UNTAG(word.subprimitive));
+                        const cap = layouts.untagFixnumUnsigned(ct.capacity);
+                        if (cap >= 3) {
+                            const ct_data = ct.data();
+                            if (st.advanceTemplate(ct_data[2])) return @intCast(st.position);
+                            if (cap == 5) {
+                                if (i == len - 1) {
+                                    if (stack_frame and st.advanceTemplate(tmpl_epilog)) return @intCast(st.position);
+                                    if (st.advanceTemplate(ct_data[4])) return @intCast(st.position);
+                                    tail_call = true;
+                                } else {
+                                    if (st.advanceTemplate(ct_data[3])) return @intCast(st.position);
+                                }
+                            }
+                        }
+                    } else if (i == len - 1) {
+                        if (stack_frame and (st.advanceTemplate(tmpl_safepoint) or st.advanceTemplate(tmpl_epilog)))
+                            return @intCast(st.position);
+                        tail_call = true;
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_word_jump)]))
+                            return @intCast(st.position);
+                    } else {
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_word_call)]))
+                            return @intCast(st.position);
+                    }
+                },
+                .wrapper => {
+                    if (st.advanceTemplate(tmpl_push)) return @intCast(st.position);
+                },
+                .byte_array => {
+                    if ((i + 2) <= len and elems[i + 1] == jit_primitive_word) {
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_primitive)]))
+                            return @intCast(st.position);
+                        i += 1;
+                    } else {
+                        if (st.advanceTemplate(tmpl_push)) return @intCast(st.position);
+                    }
+                },
+                .quotation => {
+                    if ((i + 3) == len and layouts.hasTag(elems[i + 1], .quotation) and elems[i + 2] == jit_if_word) {
+                        if (stack_frame and (st.advanceTemplate(tmpl_safepoint) or st.advanceTemplate(tmpl_epilog)))
+                            return @intCast(st.position);
+                        tail_call = true;
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_if)]))
+                            return @intCast(st.position);
+                        i += 2;
+                    } else if ((i + 2) <= len and elems[i + 1] == jit_dip_word) {
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_dip)]))
+                            return @intCast(st.position);
+                        i += 1;
+                    } else if ((i + 2) <= len and elems[i + 1] == jit_2dip_word) {
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_2dip)]))
+                            return @intCast(st.position);
+                        i += 1;
+                    } else if ((i + 2) <= len and elems[i + 1] == jit_3dip_word) {
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_3dip)]))
+                            return @intCast(st.position);
+                        i += 1;
+                    } else {
+                        if (st.advanceTemplate(tmpl_push)) return @intCast(st.position);
+                    }
+                },
+                .array => {
+                    if ((i + 4) <= len and
+                        layouts.hasTag(elems[i + 1], .fixnum) and
+                        layouts.hasTag(elems[i + 2], .array) and
+                        elems[i + 3] == mega_lookup_word)
+                    {
+                        tail_call = true;
+                        if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.pic_load)]) or
+                            st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.mega_lookup)]) or
+                            st.advanceTemplate(tmpl_prolog) or
+                            st.advanceTemplate(tmpl_push) or
+                            st.advanceTemplate(tmpl_push) or
+                            st.advanceTemplate(tmpl_push) or
+                            st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_word_call)]) or
+                            st.advanceTemplate(tmpl_epilog) or
+                            st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_execute)]))
+                            return @intCast(st.position);
+                        i += 3;
+                    } else if ((i + 2) <= len and elems[i + 1] == jit_declare_word) {
+                        i += 1;
+                    } else {
+                        if (st.advanceTemplate(tmpl_push)) return @intCast(st.position);
+                    }
+                },
+                else => {
+                    if (st.advanceTemplate(tmpl_push)) return @intCast(st.position);
+                },
+            }
+        }
+
+        if (!tail_call) {
+            st.position = @intCast(len);
+            if (stack_frame and (st.advanceTemplate(tmpl_safepoint) or st.advanceTemplate(tmpl_epilog)))
+                return @intCast(st.position);
+            if (st.advanceTemplate(special[@backingInt(objects_mod.SpecialObject.jit_return)]))
+                return @intCast(st.position);
+        }
+
+        return @intCast(st.position);
     }
 
     pub fn fromAddress(addr: Cell) *Self {
@@ -621,9 +795,15 @@ fn requireParameters(ctx: *const RelocationContext, param_index: Cell, needed: C
     return params;
 }
 
-pub fn applyRelocations(block: *CodeBlock, ctx: *const RelocationContext) void {
-    if (block.relocation == layouts.false_object) return;
-    if (!layouts.hasTag(block.relocation, .byte_array)) return;
+pub const ApplyRelocFlags = struct {
+    has_literals: bool = false,
+    has_code_ptrs: bool = false,
+};
+
+pub fn applyRelocations(block: *CodeBlock, ctx: *const RelocationContext) ApplyRelocFlags {
+    var flags = ApplyRelocFlags{};
+    if (block.relocation == layouts.false_object) return flags;
+    if (!layouts.hasTag(block.relocation, .byte_array)) return flags;
 
     const reloc_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(block.relocation));
     const reloc_data = reloc_ba.data();
@@ -635,10 +815,15 @@ pub fn applyRelocations(block: *CodeBlock, ctx: *const RelocationContext) void {
     for (0..reloc_count) |i| {
         const entry_ptr: *const RelocationEntry = @ptrCast(@alignCast(reloc_data + i * @sizeOf(RelocationEntry)));
         var op = InstructionOperand.init(entry_ptr.*, block, param_index);
+        const rel_type = entry_ptr.getType();
 
-        const value: layouts.Fixnum = switch (entry_ptr.getType()) {
-            .literal => @bitCast(requireLiterals(ctx, &literal_index)),
+        const value: layouts.Fixnum = switch (rel_type) {
+            .literal => blk: {
+                flags.has_literals = true;
+                break :blk @bitCast(requireLiterals(ctx, &literal_index));
+            },
             .entry_point => blk: {
+                flags.has_code_ptrs = true;
                 const lit = requireLiterals(ctx, &literal_index);
                 const tag = layouts.typeTag(lit);
                 std.debug.assert(tag == .word or tag == .quotation);
@@ -653,11 +838,13 @@ pub fn applyRelocations(block: *CodeBlock, ctx: *const RelocationContext) void {
                 break :blk @bitCast(ep);
             },
             .entry_point_pic => blk: {
+                flags.has_code_ptrs = true;
                 const lit = requireLiterals(ctx, &literal_index);
                 std.debug.assert(layouts.hasTag(lit, .word));
                 break :blk @bitCast(computeEntryPointPicAddress(lit, ctx.max_pic_size, ctx.lazy_jit_compile_ep));
             },
             .entry_point_pic_tail => blk: {
+                flags.has_code_ptrs = true;
                 const lit = requireLiterals(ctx, &literal_index);
                 std.debug.assert(layouts.hasTag(lit, .word));
                 break :blk @bitCast(computeEntryPointPicTailAddress(lit, ctx.max_pic_size, ctx.lazy_jit_compile_ep));
@@ -701,6 +888,7 @@ pub fn applyRelocations(block: *CodeBlock, ctx: *const RelocationContext) void {
         op.storeValue(value);
         param_index += entry_ptr.numberOfParameters();
     }
+    return flags;
 }
 
 fn codeBlockOwner(block: *const CodeBlock) Cell {
@@ -937,11 +1125,16 @@ pub fn picReferencesWords(block: *CodeBlock, words: *const std.AutoHashMapUnmana
     return false;
 }
 
-// When selective is set, stale PICs were already freed by updateCodeHeapWords,
-// so a call site is reset exactly when its target PIC is gone; sites of
-// surviving PICs are left alone. A freed block's header holds its size, so
-// isFree() must be checked before isPic().
-pub fn updateWordReferences(block: *CodeBlock, reset_inline_caches: bool, selective: bool, max_pic_size: Cell, lazy_jit_ep: Cell) void {
+// When stale_pics is non-null (selective invalidation), a call site is reset
+// when its target PIC is in stale_pics (or is not a PIC). Invalidated PICs
+// are freed only after this pass completes so dest.owner is always read live.
+pub fn updateWordReferences(
+    block: *CodeBlock,
+    reset_inline_caches: bool,
+    stale_pics: ?*const std.AutoHashMapUnmanaged(*const CodeBlock, void),
+    max_pic_size: Cell,
+    lazy_jit_ep: Cell,
+) void {
     if (block.relocation == layouts.false_object) return;
     if (!layouts.hasTag(block.relocation, .byte_array)) return;
 
@@ -962,25 +1155,15 @@ pub fn updateWordReferences(block: *CodeBlock, reset_inline_caches: bool, select
         switch (rel_type) {
             .entry_point => {
                 var op = InstructionOperand.init(entry_ptr.*, block, literal_index);
-                if (op.loadCodeBlock()) |dest| {
+                const old_val = op.loadValue();
+                const old_ep: Cell = @bitCast(old_val);
+                if (old_ep > @sizeOf(CodeBlock)) {
+                    const dest: *CodeBlock = @ptrFromInt(old_ep - @sizeOf(CodeBlock));
                     const owner = dest.owner;
                     if (owner != layouts.false_object) {
                         const new_ep = computeEntryPoint(owner);
-                        if (comptime builtin.mode == .debug) {
-                            if (new_ep == lazy_jit_ep) {
-                                const S = struct {
-                                    var count: u64 = 0;
-                                };
-                                S.count += 1;
-                                if (S.count <= 5) {
-                                    std.debug.print("[updateWordRefs STUCK] #{} block=0x{x} block_owner=0x{x} dest_owner=0x{x} tag={}\n", .{
-                                        S.count, @intFromPtr(block), block.owner, owner, @backingInt(layouts.typeTag(owner)),
-                                    });
-                                }
-                            }
-                        }
                         const new_ep_value: layouts.Fixnum = @bitCast(new_ep);
-                        if (op.loadValue() != new_ep_value) {
+                        if (old_val != new_ep_value) {
                             op.storeValue(new_ep_value);
                             modified = true;
                         }
@@ -990,16 +1173,19 @@ pub fn updateWordReferences(block: *CodeBlock, reset_inline_caches: bool, select
             },
             .entry_point_pic => {
                 var op = InstructionOperand.init(entry_ptr.*, block, literal_index);
-                if (op.loadCodeBlock()) |dest| {
-                    const reset_site = if (selective)
-                        dest.isFree() or !dest.isPic()
+                const old_val = op.loadValue();
+                const old_ep: Cell = @bitCast(old_val);
+                if (old_ep > @sizeOf(CodeBlock)) {
+                    const dest: *CodeBlock = @ptrFromInt(old_ep - @sizeOf(CodeBlock));
+                    const reset_site = if (stale_pics) |sp|
+                        sp.contains(dest) or !dest.isPic()
                     else
                         reset_inline_caches or !dest.isPic();
                     if (reset_site) {
                         const owner = codeBlockOwner(dest);
                         if (owner != layouts.false_object) {
                             const new_ep_value: layouts.Fixnum = @bitCast(computeEntryPointPicAddress(owner, max_pic_size, lazy_jit_ep));
-                            if (op.loadValue() != new_ep_value) {
+                            if (old_val != new_ep_value) {
                                 op.storeValue(new_ep_value);
                                 modified = true;
                             }
@@ -1010,16 +1196,19 @@ pub fn updateWordReferences(block: *CodeBlock, reset_inline_caches: bool, select
             },
             .entry_point_pic_tail => {
                 var op = InstructionOperand.init(entry_ptr.*, block, literal_index);
-                if (op.loadCodeBlock()) |dest| {
-                    const reset_site = if (selective)
-                        dest.isFree() or !dest.isPic()
+                const old_val = op.loadValue();
+                const old_ep: Cell = @bitCast(old_val);
+                if (old_ep > @sizeOf(CodeBlock)) {
+                    const dest: *CodeBlock = @ptrFromInt(old_ep - @sizeOf(CodeBlock));
+                    const reset_site = if (stale_pics) |sp|
+                        sp.contains(dest) or !dest.isPic()
                     else
                         reset_inline_caches or !dest.isPic();
                     if (reset_site) {
                         const owner = codeBlockOwner(dest);
                         if (owner != layouts.false_object) {
                             const new_ep_value: layouts.Fixnum = @bitCast(computeEntryPointPicTailAddress(owner, max_pic_size, lazy_jit_ep));
-                            if (op.loadValue() != new_ep_value) {
+                            if (old_val != new_ep_value) {
                                 op.storeValue(new_ep_value);
                                 modified = true;
                             }
@@ -1040,14 +1229,16 @@ pub fn updateWordReferences(block: *CodeBlock, reset_inline_caches: bool, select
 
 // Compile-time verification
 comptime {
-    // Verify CodeBlock size
+    // Verify CodeBlock, GcInfo, and RelocationEntry ABI layouts
     std.debug.assert(@sizeOf(CodeBlock) == 4 * @sizeOf(Cell));
-
-    // Verify field order
+    std.debug.assert(@sizeOf(CodeBlock) % layouts.data_alignment == 0);
     std.debug.assert(@offsetOf(CodeBlock, "header") == 0);
     std.debug.assert(@offsetOf(CodeBlock, "owner") == @sizeOf(Cell));
     std.debug.assert(@offsetOf(CodeBlock, "parameters") == 2 * @sizeOf(Cell));
     std.debug.assert(@offsetOf(CodeBlock, "relocation") == 3 * @sizeOf(Cell));
+    std.debug.assert(@sizeOf(GcInfo) == 12);
+    std.debug.assert(@offsetOf(GcInfo, "return_address_count") == 8);
+    std.debug.assert(@sizeOf(RelocationEntry) == @sizeOf(u32));
 }
 
 // Tests
@@ -1080,9 +1271,9 @@ test "quotation source mapping survives collection during JIT initialization" {
     const remaining = vm.vm_asm.nursery.end - vm.vm_asm.nursery.here;
     _ = vm.allotByteArray(remaining - @sizeOf(layouts.ByteArray) - layouts.data_alignment);
 
-    // No templates are installed, so replay reaches the quotation's end.
+    // No templates are installed, so replay reaches the quotation's end with zero heap allocations.
     try std.testing.expectEqual(@as(layouts.Fixnum, 1), CodeBlock.quotCodeOffsetToScan(vm, quot_cell, 0));
-    try std.testing.expectEqual(@as(Cell, 1), heap.nursery_collections);
+    try std.testing.expectEqual(@as(Cell, 0), heap.nursery_collections);
 }
 
 test "code block header encoding" {

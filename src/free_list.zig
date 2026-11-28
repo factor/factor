@@ -7,13 +7,19 @@ const Allocator = std.mem.Allocator;
 pub const free_list_count: usize = 32;
 pub const block_granularity: Cell = layouts.data_alignment; // 16 bytes
 pub const allocation_page_size: Cell = 1024;
-
-// Minimum allocatable block size
-// Free block pointers are stored externally in ArrayLists.
+pub const small_block_max_size: Cell = free_list_count * block_granularity; // 512 bytes
 pub const min_block_size: Cell = block_granularity; // 16 bytes
 
-// Free block header - stored in-place in free memory
-// Only 8 bytes! The free list pointers are stored externally in ArrayLists.
+// TLSF constants for large blocks (> 512 bytes, so floor(log2(size)) >= 9)
+const tlsf_fl_min: usize = 9;
+const tlsf_sl_bits: usize = 5;
+const tlsf_sl_count: usize = 1 << tlsf_sl_bits; // 32 linear subdivisions per power of 2
+const tlsf_fl_count: usize = if (@sizeOf(Cell) == 8) 40 else 23;
+
+// Free block header - stored in-place in free memory.
+// Intrusive links are stored directly in the free payload after `header`:
+//   Small free blocks (>= 16B): `next` at offset @sizeOf(Cell).
+//   Large free blocks (>= 528B): `prev` at @sizeOf(Cell), `next` at 2*@sizeOf(Cell).
 pub const FreeBlock = struct {
     const Self = @This();
 
@@ -33,140 +39,125 @@ pub const FreeBlock = struct {
         std.debug.assert(s > 0);
         return s;
     }
+
+    inline fn smallNextPtr(addr: Cell) *Cell {
+        return @ptrFromInt(addr + @sizeOf(Cell));
+    }
+
+    inline fn largePrevPtr(addr: Cell) *Cell {
+        return @ptrFromInt(addr + @sizeOf(Cell));
+    }
+
+    inline fn largeNextPtr(addr: Cell) *Cell {
+        return @ptrFromInt(addr + 2 * @sizeOf(Cell));
+    }
 };
 
-// Free list allocator with size-segregated buckets
+// O(1) segregated intrusive free-list allocator:
+// - Exact-size intrusive singly-linked lists for 16B..512B small blocks.
+// - Two-Level Segregated Fit (TLSF) intrusive doubly-linked lists for > 512B large blocks.
+// Zero external heap allocations during sweep, free, or allocation.
 pub const FreeListAllocator = struct {
-    // Region of memory managed
     start: Cell,
     end: Cell,
     size: Cell,
 
-    // Size-segregated free lists - external storage for pointers
-    // Bucket i contains blocks of size (i+1) * block_granularity
-    // Bucket 0: 16 bytes, Bucket 1: 32 bytes, etc.
-    // Using ArrayList(Cell) to store block addresses
-    small_blocks: [free_list_count]std.ArrayList(Cell),
+    // Small blocks: bucket i holds free blocks of exact size (i+1) * block_granularity.
+    // Value is head block address, or 0 if empty.
+    small_blocks: [free_list_count]Cell,
+    non_empty_mask: u32,
 
-    // Large blocks (size > free_list_count * block_granularity)
-    // Stored as (address, size) pairs, sorted by size descending
-    large_blocks: std.ArrayList(LargeBlock),
+    // TLSF large blocks (> 512B): 2-level bitmap + doubly-linked intrusive lists.
+    fl_bitmap: u64,
+    sl_bitmap: [tlsf_fl_count]u32,
+    large_blocks: [tlsf_fl_count][tlsf_sl_count]Cell,
 
     free_block_count: Cell,
     free_space: Cell,
-
-    // Bitmask: bit i set iff small_blocks[i] is non-empty.
-    // Enables O(1) find-first-non-empty via @ctz instead of
-    // scanning 32 ArrayList lengths across scattered cache lines.
-    non_empty_mask: u32,
 
     allocator: Allocator,
 
     const Self = @This();
 
-    const LargeBlock = struct {
-        addr: Cell,
-        size: Cell,
-    };
-
-    pub fn init(allocator: Allocator, start: Cell, region_size: Cell) Self {
-        var self = Self{
+    pub fn initEmpty(allocator: Allocator, start: Cell, region_size: Cell) Self {
+        return Self{
             .start = start,
             .end = start + region_size,
             .size = region_size,
-            .small_blocks = undefined,
-            .large_blocks = .empty,
+            .small_blocks = @splat(0),
+            .non_empty_mask = 0,
+            .fl_bitmap = 0,
+            .sl_bitmap = @splat(0),
+            .large_blocks = @splat(@splat(0)),
             .free_block_count = 0,
             .free_space = 0,
-            .non_empty_mask = 0,
             .allocator = allocator,
         };
+    }
 
-        for (&self.small_blocks) |*bucket| {
-            bucket.* = .empty;
-        }
-
+    pub fn init(allocator: Allocator, start: Cell, region_size: Cell) Self {
+        var self = initEmpty(allocator, start, region_size);
         if (region_size >= min_block_size) {
             self.addFreeBlock(start, region_size);
         }
-
         return self;
     }
 
     /// Initialize allocator for image loading - creates a free block AFTER the occupied bytes
     pub fn initForImageLoad(allocator: Allocator, start: Cell, total_size: Cell, occupied: Cell) Self {
-        var self = Self{
-            .start = start,
-            .end = start + total_size,
-            .size = total_size,
-            .small_blocks = undefined,
-            .large_blocks = .empty,
-            .free_block_count = 0,
-            .free_space = 0,
-            .non_empty_mask = 0,
-            .allocator = allocator,
-        };
-
-        for (&self.small_blocks) |*bucket| {
-            bucket.* = .empty;
-        }
-
-        // Create a free block AFTER the occupied data
+        var self = initEmpty(allocator, start, total_size);
         const free_start = start + occupied;
         const free_size = total_size - occupied;
         if (free_size >= min_block_size) {
             self.addFreeBlock(free_start, free_size);
         }
-
         return self;
     }
 
     pub fn deinit(self: *Self) void {
-        for (&self.small_blocks) |*bucket| {
-            bucket.deinit(self.allocator);
-        }
-        self.large_blocks.deinit(self.allocator);
+        _ = self;
     }
 
-    fn sizeToIndex(size: Cell) ?usize {
-        if (size < min_block_size) return null;
-        const index = (size / block_granularity) - 1;
-        if (index < free_list_count) {
-            return index;
+    inline fn sizeToIndex(size: Cell) ?usize {
+        if (size < min_block_size or size > small_block_max_size) return null;
+        return @intCast((size / block_granularity) - 1);
+    }
+
+    const TlsfPos = struct {
+        fl: usize,
+        sl: usize,
+    };
+
+    inline fn tlsfMapping(block_size: Cell) TlsfPos {
+        std.debug.assert(block_size > small_block_max_size);
+        const fl_raw: usize = (@bitSizeOf(Cell) - 1) - @clz(block_size);
+        const fl = fl_raw - tlsf_fl_min;
+        std.debug.assert(fl < tlsf_fl_count);
+        const shift: layouts.CellShift = @intCast(fl_raw - tlsf_sl_bits);
+        const sl: usize = @intCast((block_size >> shift) & (tlsf_sl_count - 1));
+        return .{ .fl = fl, .sl = sl };
+    }
+
+    inline fn unlinkLargeBlock(self: *Self, addr: Cell, fl: usize, sl: usize) void {
+        const prev = FreeBlock.largePrevPtr(addr).*;
+        const next = FreeBlock.largeNextPtr(addr).*;
+        if (prev != 0) {
+            FreeBlock.largeNextPtr(prev).* = next;
+        } else {
+            self.large_blocks[fl][sl] = next;
+            if (next == 0) {
+                self.sl_bitmap[fl] &= ~(@as(u32, 1) << @intCast(sl));
+                if (self.sl_bitmap[fl] == 0) {
+                    self.fl_bitmap &= ~(@as(u64, 1) << @intCast(fl));
+                }
+            }
         }
-        return null; // Large block
+        if (next != 0) {
+            FreeBlock.largePrevPtr(next).* = prev;
+        }
     }
 
     pub fn addFreeBlock(self: *Self, address: Cell, block_size: Cell) void {
-        if (block_size < min_block_size) {
-            return; // Too small to track
-        }
-
-        std.debug.assert(address >= self.start and address + block_size <= self.end);
-
-        const block: *FreeBlock = @ptrFromInt(address);
-        block.init(block_size);
-
-        self.free_block_count += 1;
-        self.free_space += block_size;
-
-        if (sizeToIndex(block_size)) |index| {
-            self.small_blocks[index].append(self.allocator, address) catch
-                @panic("addFreeBlock: OOM");
-            self.non_empty_mask |= @as(u32, 1) << @intCast(index);
-        } else {
-            // Large block - insert sorted by size ascending (best-fit order).
-            // Use binary search for O(log n) position finding.
-            const new_block = LargeBlock{ .addr = address, .size = block_size };
-            const insert_idx = self.largeBlockInsertionPoint(block_size);
-            self.large_blocks.insert(self.allocator, insert_idx, new_block) catch
-                @panic("addFreeBlock: OOM");
-        }
-    }
-
-    // Unsorted variant for sweep: appends without maintaining sort order.
-    // Call sortLargeBlocks() after all blocks are added.
-    pub fn addFreeBlockUnsorted(self: *Self, address: Cell, block_size: Cell) void {
         if (block_size < min_block_size) return;
         std.debug.assert(address >= self.start and address + block_size <= self.end);
 
@@ -177,172 +168,183 @@ pub const FreeListAllocator = struct {
         self.free_space += block_size;
 
         if (sizeToIndex(block_size)) |index| {
-            self.small_blocks[index].append(self.allocator, address) catch
-                @panic("addFreeBlockUnsorted: OOM");
+            FreeBlock.smallNextPtr(address).* = self.small_blocks[index];
+            self.small_blocks[index] = address;
             self.non_empty_mask |= @as(u32, 1) << @intCast(index);
         } else {
-            self.large_blocks.append(self.allocator, .{ .addr = address, .size = block_size }) catch
-                @panic("addFreeBlockUnsorted: OOM");
+            const pos = tlsfMapping(block_size);
+            const head = self.large_blocks[pos.fl][pos.sl];
+            FreeBlock.largePrevPtr(address).* = 0;
+            FreeBlock.largeNextPtr(address).* = head;
+            if (head != 0) {
+                FreeBlock.largePrevPtr(head).* = address;
+            }
+            self.large_blocks[pos.fl][pos.sl] = address;
+            self.sl_bitmap[pos.fl] |= @as(u32, 1) << @intCast(pos.sl);
+            self.fl_bitmap |= @as(u64, 1) << @intCast(pos.fl);
         }
+    }
+
+    // With O(1) TLSF insertion, unsorted sweep addition is identical to addFreeBlock
+    // and sortLargeBlocks is a no-op.
+    pub fn addFreeBlockUnsorted(self: *Self, address: Cell, block_size: Cell) void {
+        self.addFreeBlock(address, block_size);
     }
 
     pub fn sortLargeBlocks(self: *Self) void {
-        std.mem.sort(LargeBlock, self.large_blocks.items, {}, struct {
-            fn cmp(_: void, a: LargeBlock, b: LargeBlock) bool {
-                return a.size < b.size;
-            }
-        }.cmp);
+        _ = self;
     }
 
-    fn orderLargeBlockSize(context: Cell, item: LargeBlock) std.math.Order {
-        return std.math.order(context, item.size);
-    }
-
-    // Find insertion point in large_blocks (sorted ascending by size).
-    fn largeBlockInsertionPoint(self: *Self, block_size: Cell) usize {
-        return std.sort.lowerBound(LargeBlock, self.large_blocks.items, block_size, orderLargeBlockSize);
-    }
-
-    // Find the first large block with size >= requested, or null if none.
-    fn findLargeBlock(self: *Self, size: Cell) ?usize {
-        const idx = std.sort.lowerBound(LargeBlock, self.large_blocks.items, size, orderLargeBlockSize);
-        if (idx < self.large_blocks.items.len) return idx;
-        return null;
-    }
-
-    // Allocate a block of at least 'size' bytes
+    // Allocate a block of at least 'requested_size' bytes.
     pub fn allocate(self: *Self, requested_size: Cell) ?Cell {
-        // Round up to block granularity
-        const size = layouts.alignCell(requested_size, block_granularity);
+        const size = @max(layouts.alignCell(requested_size, block_granularity), min_block_size);
 
         if (sizeToIndex(size)) |index| {
-            if (self.small_blocks[index].items.len == 0) {
-                // Page promotion: exact bucket empty. Grab a large block,
-                // split into uniform small blocks, populate the bucket.
-                // larger buckets, which would create odd-sized remainders
-                // and cascade into fragmentation.
-                const page_size = ((allocation_page_size + size - 1) / size) * size;
-                if (self.allocateLargeBlock(page_size)) |page_addr| {
-                    const num_blocks = page_size / size;
-                    self.small_blocks[index].ensureUnusedCapacity(self.allocator, num_blocks) catch {
-                        @panic("allocate: OOM during page promotion");
-                    };
-                    var offset: Cell = 0;
-                    while (offset + size <= page_size) : (offset += size) {
-                        const small_addr = page_addr + offset;
-                        const small_block: *FreeBlock = @ptrFromInt(small_addr);
-                        small_block.init(size);
-                        self.free_block_count += 1;
-                        self.free_space += size;
-                        self.small_blocks[index].appendAssumeCapacity(small_addr);
-                    }
-                    self.non_empty_mask |= @as(u32, 1) << @intCast(index);
-                } else {
-                    // Page promotion failed. Try direct large block allocation
-                    // as fallback (handles case where large block exists >= size
-                    // but < page_size).
-                    return self.allocateLargeBlock(size);
+            const head = self.small_blocks[index];
+            if (head != 0) {
+                const next = FreeBlock.smallNextPtr(head).*;
+                self.small_blocks[index] = next;
+                if (next == 0) {
+                    self.non_empty_mask &= ~(@as(u32, 1) << @intCast(index));
                 }
+                self.free_block_count -= 1;
+                self.free_space -= size;
+                return head;
             }
 
-            // Pop from exact bucket
-            const addr = self.small_blocks[index].pop().?;
-            if (self.small_blocks[index].items.len == 0) {
-                self.non_empty_mask &= ~(@as(u32, 1) << @intCast(index));
+            // Page promotion: grab a large block, slice into exact small blocks,
+            // return the first directly and chain the rest into small_blocks[index].
+            const page_size = ((allocation_page_size + size - 1) / size) * size;
+            if (self.allocateLargeBlock(page_size)) |page_addr| {
+                const num_blocks = page_size / size;
+                if (num_blocks > 1) {
+                    const first_rest = page_addr + size;
+                    var cur = first_rest;
+                    var i: Cell = 1;
+                    while (i + 1 < num_blocks) : (i += 1) {
+                        const next_addr = cur + size;
+                        const sb: *FreeBlock = @ptrFromInt(cur);
+                        sb.init(size);
+                        FreeBlock.smallNextPtr(cur).* = next_addr;
+                        cur = next_addr;
+                    }
+                    const last_sb: *FreeBlock = @ptrFromInt(cur);
+                    last_sb.init(size);
+                    FreeBlock.smallNextPtr(cur).* = 0;
+
+                    self.small_blocks[index] = first_rest;
+                    self.non_empty_mask |= @as(u32, 1) << @intCast(index);
+                    self.free_block_count += num_blocks - 1;
+                    self.free_space += (num_blocks - 1) * size;
+                }
+                return page_addr;
             }
 
-            // Block size is determined by the bucket: all blocks in bucket i
-            // have size (i+1)*granularity. Avoids dereferencing the block header.
-            const block_size = (@as(Cell, index) + 1) * block_granularity;
-
-            self.free_block_count -= 1;
-            self.free_space -= block_size;
-
-            // After page promotion, blocks are exact-fit — skip split check
-            if (block_size == size) return addr;
-            return self.splitAndReturn(addr, block_size, size);
+            // Fallback: try any large block >= size (handles 528..1008B large blocks).
+            return self.allocateLargeBlock(size);
         }
 
-        // Allocate directly from large blocks
         return self.allocateLargeBlock(size);
     }
 
-    // Find and remove a large block of at least 'size' bytes.
-    // Uses binary search O(log n) to find, then fuses remove+split to avoid
-    // two O(n) memmoves. When the remainder is also a large block, we update
-    // the entry in-place and bubble it left — typically O(1) since nearby
-    // entries have similar sizes.
+    // O(1) TLSF large-block search, unlink, and split.
     fn allocateLargeBlock(self: *Self, size: Cell) ?Cell {
-        const idx = self.findLargeBlock(size) orelse return null;
-        const item = self.large_blocks.items[idx];
+        if (self.fl_bitmap == 0) return null;
 
-        self.free_block_count -= 1;
-        self.free_space -= item.size;
+        const search_size = @max(size, small_block_max_size + block_granularity);
+        const pos = tlsfMapping(search_size);
 
-        const remaining = item.size - size;
+        var chosen_addr: Cell = 0;
+        var chosen_size: Cell = 0;
+        var chosen_fl: usize = pos.fl;
+        var chosen_sl: usize = pos.sl;
 
-        if (remaining >= min_block_size) {
-            const remainder_addr = item.addr + size;
-            const rem_block: *FreeBlock = @ptrFromInt(remainder_addr);
-            rem_block.init(remaining);
-
-            if (sizeToIndex(remaining)) |rem_index| {
-                // Remainder fits in small_blocks — remove from large, add to small
-                _ = self.large_blocks.orderedRemove(idx);
-                self.small_blocks[rem_index].append(self.allocator, remainder_addr) catch
-                    @panic("allocateLargeBlock: OOM");
-                self.non_empty_mask |= @as(u32, 1) << @intCast(rem_index);
-                self.free_block_count += 1;
-                self.free_space += remaining;
-            } else {
-                // Remainder is also a large block — update in-place and bubble left.
-                // The remainder is smaller than the original, so it can only move
-                // toward the front of the sorted array.
-                self.large_blocks.items[idx] = .{ .addr = remainder_addr, .size = remaining };
-                self.bubbleLeft(idx);
-                self.free_block_count += 1;
-                self.free_space += remaining;
+        // 1. Probe exact (fl, sl) bucket (bounded to 8 entries for O(1) tight fit).
+        const exact_head = self.large_blocks[pos.fl][pos.sl];
+        if (exact_head != 0) {
+            var best_addr: Cell = 0;
+            var best_size: Cell = std.math.maxInt(Cell);
+            var cur = exact_head;
+            var probes: usize = 0;
+            while (cur != 0 and probes < 8) : (probes += 1) {
+                const b: *const FreeBlock = @ptrFromInt(cur);
+                const s = b.size();
+                if (s >= size and s < best_size) {
+                    best_addr = cur;
+                    best_size = s;
+                    if (s == size) break;
+                }
+                cur = FreeBlock.largeNextPtr(cur).*;
             }
-        } else {
-            _ = self.large_blocks.orderedRemove(idx);
+            if (best_addr != 0) {
+                chosen_addr = best_addr;
+                chosen_size = best_size;
+            }
         }
 
-        // Clear free bit - now allocated (caller will write object header)
-        const block: *FreeBlock = @ptrFromInt(item.addr);
-        block.header = 0;
+        // 2. Otherwise pop head of the next strictly larger non-empty (fl, sl) bucket.
+        if (chosen_addr == 0) {
+            const sl_mask: u32 = if (pos.sl + 1 < tlsf_sl_count)
+                self.sl_bitmap[pos.fl] & (~@as(u32, 0) << @intCast(pos.sl + 1))
+            else
+                0;
 
-        return item.addr;
-    }
+            if (sl_mask != 0) {
+                chosen_fl = pos.fl;
+                chosen_sl = @ctz(sl_mask);
+                chosen_addr = self.large_blocks[chosen_fl][chosen_sl];
+                chosen_size = @as(*const FreeBlock, @ptrFromInt(chosen_addr)).size();
+            } else {
+                const fl_mask: u64 = if (pos.fl + 1 < tlsf_fl_count)
+                    self.fl_bitmap & (~@as(u64, 0) << @intCast(pos.fl + 1))
+                else
+                    0;
 
-    // Bubble an element leftward to restore sort order after its size decreased.
-    fn bubbleLeft(self: *Self, start_idx: usize) void {
-        const items = self.large_blocks.items;
-        var i = start_idx;
-        while (i > 0 and items[i].size < items[i - 1].size) {
-            const tmp = items[i];
-            items[i] = items[i - 1];
-            items[i - 1] = tmp;
-            i -= 1;
+                if (fl_mask == 0) {
+                    // No larger bucket exists: finish scanning the exact bucket if > 8 entries.
+                    if (exact_head != 0) {
+                        var cur = exact_head;
+                        var skip: usize = 0;
+                        while (cur != 0 and skip < 8) : (skip += 1) {
+                            cur = FreeBlock.largeNextPtr(cur).*;
+                        }
+                        while (cur != 0) {
+                            const s = @as(*const FreeBlock, @ptrFromInt(cur)).size();
+                            if (s >= size) {
+                                chosen_addr = cur;
+                                chosen_size = s;
+                                chosen_fl = pos.fl;
+                                chosen_sl = pos.sl;
+                                break;
+                            }
+                            cur = FreeBlock.largeNextPtr(cur).*;
+                        }
+                    }
+                    if (chosen_addr == 0) return null;
+                } else {
+                    chosen_fl = @ctz(fl_mask);
+                    chosen_sl = @ctz(self.sl_bitmap[chosen_fl]);
+                    chosen_addr = self.large_blocks[chosen_fl][chosen_sl];
+                    chosen_size = @as(*const FreeBlock, @ptrFromInt(chosen_addr)).size();
+                }
+            }
         }
-    }
 
-    // Split a block if there's leftover space (used by small-block allocation path)
-    fn splitAndReturn(self: *Self, address: Cell, block_size: Cell, alloc_size: Cell) Cell {
-        const remaining = block_size - alloc_size;
+        std.debug.assert(chosen_addr != 0 and chosen_size >= size);
+        self.unlinkLargeBlock(chosen_addr, chosen_fl, chosen_sl);
+        self.free_block_count -= 1;
+        self.free_space -= chosen_size;
 
+        const remaining = chosen_size - size;
         if (remaining >= min_block_size) {
-            // Split: add remainder back to free list
-            self.addFreeBlock(address + alloc_size, remaining);
+            self.addFreeBlock(chosen_addr + size, remaining);
         }
 
-        // Clear free bit - now allocated (caller will write object header)
-        const block: *FreeBlock = @ptrFromInt(address);
+        const block: *FreeBlock = @ptrFromInt(chosen_addr);
         block.header = 0;
-
-        return address;
+        return chosen_addr;
     }
 
-    // Free a block (add it back to free list)
     pub fn free(self: *Self, address: Cell, block_size: Cell) void {
         self.addFreeBlock(address, block_size);
     }
@@ -360,14 +362,22 @@ pub const FreeListAllocator = struct {
     }
 
     pub fn largestFreeBlock(self: *const Self) Cell {
-        // Check large blocks first (sorted ascending by size, largest is last)
-        if (self.large_blocks.items.len > 0) {
-            return self.large_blocks.items[self.large_blocks.items.len - 1].size;
+        if (self.fl_bitmap != 0) {
+            const top_fl: usize = 63 - @clz(self.fl_bitmap);
+            const top_sl: usize = 31 - @clz(self.sl_bitmap[top_fl]);
+            var max_size: Cell = 0;
+            var cur = self.large_blocks[top_fl][top_sl];
+            while (cur != 0) {
+                const s = @as(*const FreeBlock, @ptrFromInt(cur)).size();
+                if (s > max_size) max_size = s;
+                if (top_fl == 0) break; // fl == 0 buckets have exact 16-byte width
+                cur = FreeBlock.largeNextPtr(cur).*;
+            }
+            return max_size;
         }
 
-        // Use bitmask to find highest non-empty bucket in O(1)
         if (self.non_empty_mask != 0) {
-            const highest_bit = 31 - @clz(self.non_empty_mask);
+            const highest_bit: usize = 31 - @clz(self.non_empty_mask);
             return (@as(Cell, highest_bit) + 1) * block_granularity;
         }
 
@@ -379,16 +389,26 @@ pub const FreeListAllocator = struct {
         return self.largestFreeBlock() >= min_size;
     }
 
-    // Clear all free lists, resetting to empty state.
-    // Must be called before repopulating (sweep, compaction, etc.).
     pub fn reset(self: *Self) void {
-        for (&self.small_blocks) |*bucket| {
-            bucket.clearRetainingCapacity();
+        @memset(&self.small_blocks, 0);
+        self.non_empty_mask = 0;
+        if (self.fl_bitmap != 0) {
+            var fm = self.fl_bitmap;
+            while (fm != 0) {
+                const fl: usize = @ctz(fm);
+                fm &= fm - 1;
+                var sm = self.sl_bitmap[fl];
+                while (sm != 0) {
+                    const sl: usize = @ctz(sm);
+                    sm &= sm - 1;
+                    self.large_blocks[fl][sl] = 0;
+                }
+                self.sl_bitmap[fl] = 0;
+            }
+            self.fl_bitmap = 0;
         }
-        self.large_blocks.clearRetainingCapacity();
         self.free_block_count = 0;
         self.free_space = 0;
-        self.non_empty_mask = 0;
     }
 
     pub fn initialFreeList(self: *Self, occupied: Cell) void {
@@ -409,24 +429,43 @@ pub const FreeListAllocator = struct {
         var total_free: Cell = 0;
         var block_count: Cell = 0;
 
-        for (self.small_blocks, 0..) |bucket, bucket_idx| {
-            for (bucket.items) |addr| {
-                const block: *const FreeBlock = @ptrFromInt(addr);
+        for (self.small_blocks, 0..) |head, bucket_idx| {
+            const bit_set = (self.non_empty_mask & (@as(u32, 1) << @intCast(bucket_idx))) != 0;
+            std.debug.assert(bit_set == (head != 0));
+            const expected_size = (@as(Cell, bucket_idx) + 1) * block_granularity;
+            var cur = head;
+            while (cur != 0) {
+                const block: *const FreeBlock = @ptrFromInt(cur);
                 std.debug.assert(block.isFree());
-                const expected_size = (bucket_idx + 1) * block_granularity;
-                const actual_size = block.size();
-                std.debug.assert(actual_size >= expected_size and actual_size < expected_size + block_granularity);
-                total_free += actual_size;
+                std.debug.assert(block.size() == expected_size);
+                total_free += expected_size;
                 block_count += 1;
+                cur = FreeBlock.smallNextPtr(cur).*;
             }
         }
 
-        for (self.large_blocks.items) |item| {
-            const block: *const FreeBlock = @ptrFromInt(item.addr);
-            std.debug.assert(block.isFree());
-            std.debug.assert(block.size() == item.size);
-            total_free += item.size;
-            block_count += 1;
+        for (0..tlsf_fl_count) |fl| {
+            const fl_set = (self.fl_bitmap & (@as(u64, 1) << @intCast(fl))) != 0;
+            std.debug.assert(fl_set == (self.sl_bitmap[fl] != 0));
+            for (0..tlsf_sl_count) |sl| {
+                const sl_set = (self.sl_bitmap[fl] & (@as(u32, 1) << @intCast(sl))) != 0;
+                const head = self.large_blocks[fl][sl];
+                std.debug.assert(sl_set == (head != 0));
+                var prev: Cell = 0;
+                var cur = head;
+                while (cur != 0) {
+                    const block: *const FreeBlock = @ptrFromInt(cur);
+                    std.debug.assert(block.isFree());
+                    const s = block.size();
+                    const mapped = tlsfMapping(s);
+                    std.debug.assert(mapped.fl == fl and mapped.sl == sl);
+                    std.debug.assert(FreeBlock.largePrevPtr(cur).* == prev);
+                    total_free += s;
+                    block_count += 1;
+                    prev = cur;
+                    cur = FreeBlock.largeNextPtr(cur).*;
+                }
+            }
         }
 
         std.debug.assert(total_free == self.free_space);
@@ -460,6 +499,7 @@ test "free_list basic allocation" {
     try std.testing.expect(block2.? != block1.?);
 
     try std.testing.expect(allocator.freeBytes() < size);
+    allocator.validateFreeList();
 }
 
 test "free_list 16-byte allocation" {
@@ -471,12 +511,42 @@ test "free_list 16-byte allocation" {
     var allocator = FreeListAllocator.init(std.testing.allocator, start, size);
     defer allocator.deinit();
 
-    // Allocate exactly 16 bytes
     const block = allocator.allocate(16);
     try std.testing.expect(block != null);
 
-    // Another 16 bytes
     const block2 = allocator.allocate(16);
     try std.testing.expect(block2 != null);
     try std.testing.expect(block2.? != block.?);
+    allocator.validateFreeList();
+}
+
+test "free_list TLSF fragmented large and small blocks" {
+    const size: Cell = 0x100000;
+    const mem = try std.testing.allocator.alignedAlloc(u8, .@"16", size);
+    defer std.testing.allocator.free(mem);
+
+    const start: Cell = @intFromPtr(mem.ptr);
+    var fl = FreeListAllocator.init(std.testing.allocator, start, size);
+    defer fl.deinit();
+
+    fl.reset();
+    // Populate fragmented blocks of sizes spanning small (16..512) and large (528..4096)
+    var offset: Cell = 0;
+    var step: Cell = 16;
+    while (offset + step <= size) {
+        fl.addFreeBlock(start + offset, step);
+        offset += step;
+        step += 16;
+        if (step > 4096) step = 528;
+    }
+    fl.validateFreeList();
+    try std.testing.expectEqual(@as(Cell, 4096), fl.largestFreeBlock());
+
+    // Allocate across exact, non-exact, and page-promoted sizes
+    const requests = [_]Cell{ 16, 48, 512, 528, 704, 1024, 1504, 2048, 3008, 4096 };
+    for (requests) |req| {
+        const ptr = fl.allocate(req);
+        try std.testing.expect(ptr != null);
+        fl.validateFreeList();
+    }
 }

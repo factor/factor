@@ -78,14 +78,13 @@ pub const GarbageCollector = struct {
 
         // Guard transitions may fault on a nearly full native stack. They
         // must happen outside the active-GC interval so overflow can recover.
-        self.vm.current_gc_p = true;
-        defer self.vm.current_gc_p = false;
+        self.vm.current_gc_p.store(true, .release);
+        defer self.vm.current_gc_p.store(false, .release);
 
-        // Both collection and its nursery retry can relocate code/callback
-        // pointers in MAP_JIT pages. Restore execution before relocking guards.
-        var jit_scope = jit_protect.Scope.init();
-        defer jit_scope.deinit();
-
+        // Ordinary nursery GCs rarely touch MAP_JIT (callbacks and
+        // points_to_nursery are usually empty), so collectNursery opens
+        // jit_protect.Scope lazily only when it actually writes MAP_JIT.
+        // Higher-generation collectors open jit_protect.Scope up front.
         self.gcImpl(op) catch |err| {
             // Preserve the nursery-failure fallback while its native stack
             // headroom and active-GC state are still in scope.
@@ -207,20 +206,20 @@ pub const GarbageCollector = struct {
 
         const scan_start = aging.here;
 
-        var destination = slot_visitor.CopyingDestination{
+        var destination = slot_visitor.NurseryCopier{
             .bump_here = &aging.here,
             .bump_end = aging.end,
             .bump_object_start = &aging.object_start,
-            .source_start = nursery.start,
-            .source_end = nursery.end,
+            .r0_start = nursery.start,
+            .r0_size = nursery.end - nursery.start,
             .code_heap = self.vm.code,
         };
 
         self.visitAllRoots(&destination);
 
         if (self.current_event) |event| event.resetTimer();
-        card_scan.scanCards(self, &self.heap.tenured, write_barrier.card_points_to_nursery, write_barrier.card_points_to_nursery, &destination, aging.start, aging.end);
-        card_scan.scanCardsGeneration(self, self.heap.aging.start, scan_start, &self.heap.aging.object_start, write_barrier.card_points_to_nursery, 0xff, &destination, 0, 0);
+        card_scan.scanCards(true, self, &self.heap.tenured, write_barrier.card_points_to_nursery, write_barrier.card_points_to_nursery, &destination, aging.start, aging.end);
+        card_scan.scanCardsGenerationBounded(false, self, self.heap.aging.start, scan_start, self.heap.aging.end, &self.heap.aging.object_start, write_barrier.card_points_to_nursery, 0xff, &destination, 0, 0);
 
         if (self.current_event) |event| event.endedPhase(.card_scan);
 
@@ -228,7 +227,7 @@ pub const GarbageCollector = struct {
         card_scan.scanCodeHeapRoots(self, &destination, .nursery);
         if (self.current_event) |event| event.endedPhase(.code_scan);
 
-        cheneyAlgorithm(aging, scan_start, &destination);
+        cheneyAlgorithm(&aging.here, scan_start, &destination);
         if (destination.allocation_failed) {
             return false;
         }
@@ -251,6 +250,9 @@ pub const GarbageCollector = struct {
     }
 
     fn collectAging(self: *Self) bool {
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
+
         self.mark_stack.clearRetainingCapacity();
 
         self.heap.nursery.here = self.vm.vm_asm.nursery.here;
@@ -258,19 +260,19 @@ pub const GarbageCollector = struct {
         const aging = &self.heap.aging;
         const aging_used: Cell = aging.here - aging.start;
 
-        var promote_destination = slot_visitor.CopyingDestination{
+        var promote_destination = slot_visitor.AgingPromoteCopier{
             .tenured_target = &self.heap.tenured,
             .mark_stack = &self.mark_stack,
             .mark_stack_allocator = self.allocator,
-            .source_start = nursery.start,
-            .source_end = nursery.end,
-            .source2_start = aging.start,
-            .source2_end = aging.end,
+            .r0_start = nursery.start,
+            .r0_size = nursery.end - nursery.start,
+            .r1_start = aging.start,
+            .r1_size = aging.end - aging.start,
             .code_heap = self.vm.code,
         };
 
         if (self.current_event) |event| event.resetTimer();
-        card_scan.scanCards(self, &self.heap.tenured, write_barrier.card_points_to_aging, 0xff, &promote_destination, 0, 0);
+        card_scan.scanCards(false, self, &self.heap.tenured, write_barrier.card_points_to_aging, 0xff, &promote_destination, 0, 0);
         if (self.current_event) |event| event.endedPhase(.card_scan);
 
         if (self.current_event) |event| event.resetTimer();
@@ -298,14 +300,14 @@ pub const GarbageCollector = struct {
         const target = &self.heap.aging;
         const scan_start = target.here;
 
-        var destination = slot_visitor.CopyingDestination{
+        var destination = slot_visitor.AgingSemispaceCopier{
             .bump_here = &target.here,
             .bump_end = target.end,
             .bump_object_start = &target.object_start,
-            .source_start = old_nursery_start,
-            .source_end = old_nursery_end,
-            .source2_start = old_aging_start,
-            .source2_end = old_aging_end,
+            .r0_start = old_nursery_start,
+            .r0_size = old_nursery_end - old_nursery_start,
+            .r1_start = old_aging_start,
+            .r1_size = old_aging_end - old_aging_start,
             .code_heap = self.vm.code,
         };
 
@@ -314,7 +316,7 @@ pub const GarbageCollector = struct {
         if (self.current_event) |event| event.endedPhase(.code_sweep);
 
         if (self.current_event) |event| event.resetTimer();
-        cheneyAlgorithm(target, scan_start, &destination);
+        cheneyAlgorithm(&target.here, scan_start, &destination);
         if (self.current_event) |event| event.endedPhase(.data_sweep);
 
         if (destination.allocation_failed) {
@@ -337,6 +339,9 @@ pub const GarbageCollector = struct {
     }
 
     fn collectToTenured(self: *Self) bool {
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
+
         self.mark_stack.clearRetainingCapacity();
 
         self.heap.nursery.here = self.vm.vm_asm.nursery.here;
@@ -344,23 +349,23 @@ pub const GarbageCollector = struct {
         const aging = &self.heap.aging;
         const aging_semi = &self.heap.aging_semispace;
 
-        var destination = slot_visitor.CopyingDestination{
+        var destination = slot_visitor.ToTenuredCopier{
             .tenured_target = &self.heap.tenured,
             .mark_stack = &self.mark_stack,
             .mark_stack_allocator = self.allocator,
-            .source_start = nursery.start,
-            .source_end = nursery.end,
-            .source2_start = aging.start,
-            .source2_end = aging.end,
-            .source3_start = aging_semi.start,
-            .source3_end = aging_semi.end,
+            .r0_start = nursery.start,
+            .r0_size = nursery.end - nursery.start,
+            .r1_start = aging.start,
+            .r1_size = aging.end - aging.start,
+            .r2_start = aging_semi.start,
+            .r2_size = aging_semi.end - aging_semi.start,
             .code_heap = self.vm.code,
         };
 
         self.visitAllRoots(&destination);
 
         if (self.current_event) |event| event.resetTimer();
-        card_scan.scanCards(self, &self.heap.tenured, write_barrier.card_points_to_aging, 0xff, &destination, 0, 0);
+        card_scan.scanCards(false, self, &self.heap.tenured, write_barrier.card_points_to_aging, 0xff, &destination, 0, 0);
         if (self.current_event) |event| event.endedPhase(.card_scan);
 
         if (self.current_event) |event| event.resetTimer();
@@ -385,6 +390,9 @@ pub const GarbageCollector = struct {
     }
 
     pub fn collectFull(self: *Self, compact_p: bool) void {
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
+
         if (self.current_event) |event| event.resetTimer();
         const ok = self.markPhaseFull_();
         if (self.current_event) |event| event.endedPhase(.marking);
@@ -428,15 +436,14 @@ pub const GarbageCollector = struct {
         const nursery = &self.vm.vm_asm.nursery;
         const aging = &self.heap.aging;
         const aging_semi = &self.heap.aging_semispace;
-        var destination = slot_visitor.CopyingDestination{
+        var destination = slot_visitor.FullPromoteCopier{
             .tenured_target = &self.heap.tenured,
-            .mark_stack = null,
-            .source_start = nursery.start,
-            .source_end = nursery.end,
-            .source2_start = aging.start,
-            .source2_end = aging.end,
-            .source3_start = aging_semi.start,
-            .source3_end = aging_semi.end,
+            .r0_start = nursery.start,
+            .r0_size = nursery.end - nursery.start,
+            .r1_start = aging.start,
+            .r1_size = aging.end - aging.start,
+            .r2_start = aging_semi.start,
+            .r2_size = aging_semi.end - aging_semi.start,
             .code_heap = self.vm.code,
         };
 
@@ -465,6 +472,9 @@ pub const GarbageCollector = struct {
     }
 
     fn collectCompact(self: *Self) void {
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
+
         if (self.current_event) |event| event.resetTimer();
         const ok = self.markPhaseFull_();
         if (self.current_event) |event| event.endedPhase(.marking);
@@ -508,32 +518,39 @@ pub const GarbageCollector = struct {
         self.vm.setDataHeap(new_heap);
         self.heap = new_heap;
 
-        self.mark_stack.clearRetainingCapacity();
+        // Bump-copy all live objects sequentially into the empty new tenured
+        // space with Cheney scanning (zero free-list churn, zero mark_stack
+        // growth, compacted output), and update code-block literals +
+        // cards_offset/decks_offset in one fused code-heap pass.
+        var tenured_here: Cell = new_heap.tenured.start;
+        new_heap.tenured.object_start.clear();
 
-        var destination = slot_visitor.CopyingDestination{
-            .tenured_target = &new_heap.tenured,
-            .mark_stack = &self.mark_stack,
-            .mark_stack_allocator = self.allocator,
-            .source_start = old_nursery_start,
-            .source_end = old_nursery_end,
-            .source2_start = old_aging_start,
-            .source2_end = old_aging_end,
-            .source3_start = old_aging_semi_start,
-            .source3_end = old_aging_semi_end,
-            .source4_start = old_tenured_start,
-            .source4_end = old_tenured_end,
+        var destination = slot_visitor.GrowHeapCopier{
+            .bump_here = &tenured_here,
+            .bump_end = new_heap.tenured.end,
+            .bump_object_start = &new_heap.tenured.object_start,
+            .r0_start = old_tenured_start,
+            .r0_size = old_tenured_end - old_tenured_start,
+            .r1_start = old_nursery_start,
+            .r1_size = old_nursery_end - old_nursery_start,
+            .r2_start = old_aging_start,
+            .r2_size = old_aging_end - old_aging_start,
+            .r3_start = old_aging_semi_start,
+            .r3_size = old_aging_semi_end - old_aging_semi_start,
             .code_heap = self.vm.code,
         };
 
         self.visitAllRoots(&destination);
 
-        card_scan.scanAllCodeBlocksForCopy(self, &destination);
+        card_scan.scanAllCodeBlocksForGrowth(self, &destination);
 
-        self.visitCopiedObjects(&destination);
+        cheneyAlgorithm(&tenured_here, new_heap.tenured.start, &destination);
 
         if (destination.allocation_failed) {
             return error.GCFailed;
         }
+
+        new_heap.tenured.free_list.initialFreeList(tenured_here - new_heap.tenured.start);
 
         self.vm.vm_asm.nursery.reset();
         new_heap.nursery.here = self.vm.vm_asm.nursery.here;
@@ -542,59 +559,11 @@ pub const GarbageCollector = struct {
         if (self.vm.code) |code| {
             code.remembered_sets.clear();
         }
-        self.updateCodeBlockExternalRelocations();
 
         self.freeOldHeap(old_heap);
     }
-    fn updateCodeBlockExternalRelocations(self: *Self) void {
-        const code = self.vm.code orelse return;
-        code.flushPending();
-        const cards_offset: layouts.Fixnum = @bitCast(self.vm.vm_asm.cards_offset);
-        const decks_offset: layouts.Fixnum = @bitCast(self.vm.vm_asm.decks_offset);
-        const has_uninitialized = code.uninitialized_blocks.count() != 0;
 
-        for (code.all_blocks_sorted.items) |block_addr| {
-            const block: *code_blocks.CodeBlock = @ptrFromInt(block_addr);
-            if (block.isFree()) continue;
-            if (has_uninitialized and code.isUninitializedAddress(block_addr)) continue;
-            if (block.relocation == layouts.false_object) continue;
-            if (!layouts.hasTag(block.relocation, .byte_array)) continue;
-
-            const reloc_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(block.relocation));
-            const reloc_cap = layouts.untagFixnumUnsigned(reloc_ba.capacity);
-            if (reloc_cap == 0) continue;
-
-            const reloc_data = reloc_ba.data();
-            const reloc_count = reloc_cap / @sizeOf(code_blocks.RelocationEntry);
-            var modified = false;
-
-            for (0..reloc_count) |i| {
-                const entry_ptr: *const code_blocks.RelocationEntry = @ptrCast(@alignCast(
-                    reloc_data + i * @sizeOf(code_blocks.RelocationEntry),
-                ));
-                const rel_type = entry_ptr.getType();
-                if (rel_type == .cards_offset) {
-                    var op = code_blocks.InstructionOperand.init(entry_ptr.*, block, 0);
-                    if (op.loadValue() != cards_offset) {
-                        op.storeValue(cards_offset);
-                        modified = true;
-                    }
-                } else if (rel_type == .decks_offset) {
-                    var op = code_blocks.InstructionOperand.init(entry_ptr.*, block, 0);
-                    if (op.loadValue() != decks_offset) {
-                        op.storeValue(decks_offset);
-                        modified = true;
-                    }
-                }
-            }
-
-            if (modified) {
-                block.flushIcache();
-            }
-        }
-    }
-
-    fn visitAllRoots(self: *Self, destination: *slot_visitor.CopyingDestination) void {
+    fn visitAllRoots(self: *Self, destination: anytype) void {
         for (&self.vm.vm_asm.special_objects) |*slot| {
             visitSlot(slot, destination);
         }
@@ -604,27 +573,42 @@ pub const GarbageCollector = struct {
         for (self.vm.data_roots.items) |root_ptr| {
             visitSlot(root_ptr, destination);
         }
+        for (self.vm.data_root_slices.items) |slice| {
+            for (slice) |*slot| {
+                visitSlot(slot, destination);
+            }
+        }
 
         if (self.vm.callbacks) |callback_heap| {
-            const Ctx = struct {
-                dest: *slot_visitor.CopyingDestination,
-                fn visit(slot: *Cell, ctx: @This()) void {
-                    const value = slot.*;
-                    if (!layouts.isImmediate(value)) {
-                        slot.* = ctx.dest.copy(value);
+            if (callback_heap.free_list.allocatedBytes() > 0) {
+                const DestType = @TypeOf(destination);
+                const Ctx = struct {
+                    dest: DestType,
+                    fn visit(slot: *Cell, ctx: @This()) void {
+                        const value = slot.*;
+                        if (!layouts.isImmediate(value)) {
+                            const copied = ctx.dest.copy(value);
+                            if (copied != value) {
+                                var jit_scope = jit_protect.Scope.init();
+                                defer jit_scope.deinit();
+                                slot.* = copied;
+                            }
+                        }
                     }
-                }
-            };
-            const ctx = Ctx{ .dest = destination };
-            callback_heap.iterateOwnersWithCtx(Ctx, Ctx.visit, ctx);
+                };
+                const ctx = Ctx{ .dest = destination };
+                callback_heap.iterateOwnersWithCtx(Ctx, Ctx.visit, ctx);
+            }
         }
 
         if (self.vm.code) |code| {
-            var iter = code.uninitialized_blocks.iterator();
-            while (iter.next()) |entry| {
-                const value = entry.value_ptr.*;
-                if (!layouts.isImmediate(value)) {
-                    entry.value_ptr.* = destination.copy(value);
+            if (code.uninitialized_blocks.count() > 0) {
+                var iter = code.uninitialized_blocks.iterator();
+                while (iter.next()) |entry| {
+                    const value = entry.value_ptr.*;
+                    if (!layouts.isImmediate(value)) {
+                        entry.value_ptr.* = destination.copy(value);
+                    }
                 }
             }
         }
@@ -637,7 +621,7 @@ pub const GarbageCollector = struct {
         }
     }
 
-    fn visitContexts(self: *Self, destination: *slot_visitor.CopyingDestination) void {
+    fn visitContexts(self: *Self, destination: anytype) void {
         for (self.vm.active_contexts.items) |ctx| {
             self.visitContext(ctx, destination);
         }
@@ -655,9 +639,10 @@ pub const GarbageCollector = struct {
         // nursery data (0xBA pattern) as valid objects, corrupting aging space.
     }
 
-    fn visitContext(self: *Self, ctx: *Context, destination: *slot_visitor.CopyingDestination) void {
+    fn visitContext(self: *Self, ctx: *Context, destination: anytype) void {
+        const DestType = @TypeOf(destination);
         const Visit = struct {
-            fn slot(slot_ptr: *Cell, dest: *slot_visitor.CopyingDestination) void {
+            fn slot(slot_ptr: *Cell, dest: DestType) void {
                 const value = slot_ptr.*;
                 if (layouts.isImmediate(value)) return;
                 const copied = dest.copy(value);
@@ -707,14 +692,12 @@ pub const GarbageCollector = struct {
         }
     }
 
-    fn visitCallstack(self: *Self, ctx: *Context, destination: *slot_visitor.CopyingDestination) void {
+    fn visitCallstack(self: *Self, ctx: *Context, destination: anytype) void {
         const code_heap = self.vm.code orelse return;
-        // The live-callstack frame walk is shared with primitive_become via
-        // slot_visitor.visitLiveCallstackRoots; CopyFixup.visitSlot performs the
-        // copying-collector slot update (was an inline Visit.slot here).
-        var fixup = slot_visitor.CopyFixup{ .destination = destination };
+        const Fixup = slot_visitor.CopyFixup(@TypeOf(destination));
+        var fixup = Fixup{ .destination = destination };
         slot_visitor.visitLiveCallstackRoots(
-            slot_visitor.CopyFixup,
+            Fixup,
             &fixup,
             code_heap,
             ctx.callstack_top,
@@ -759,7 +742,7 @@ pub const GarbageCollector = struct {
         }
     }
 
-    fn visitCopiedObjects(self: *Self, destination: *slot_visitor.CopyingDestination) void {
+    fn visitCopiedObjects(self: *Self, destination: anytype) void {
         while (self.mark_stack.items.len > 0) {
             const addr = self.mark_stack.pop() orelse break;
             _ = slot_visitor.traceAndCopyReturnSize(addr, destination);
@@ -825,7 +808,7 @@ pub const GarbageCollector = struct {
     }
 };
 
-fn visitSlot(slot: *Cell, destination: *slot_visitor.CopyingDestination) void {
+fn visitSlot(slot: *Cell, destination: anytype) void {
     const value = slot.*;
 
     if (layouts.isImmediate(value)) {
@@ -836,10 +819,10 @@ fn visitSlot(slot: *Cell, destination: *slot_visitor.CopyingDestination) void {
     if (new_value != value) slot.* = new_value;
 }
 
-fn cheneyAlgorithm(space: anytype, scan_start: Cell, destination: *slot_visitor.CopyingDestination) void {
+fn cheneyAlgorithm(here_ptr: *const Cell, scan_start: Cell, destination: anytype) void {
     var scan = scan_start;
 
-    while (scan < space.here) {
+    while (scan < here_ptr.*) {
         const size = slot_visitor.traceAndCopyReturnSize(scan, destination);
         if (size == 0) break;
         scan += size;
@@ -921,12 +904,12 @@ test "gc scanCardsGeneration scans aging cards for nursery references" {
 
     const old_aging_h = heap.aging.here;
 
-    var destination = slot_visitor.CopyingDestination{
+    var destination = slot_visitor.NurseryCopier{
         .bump_here = &heap.aging.here,
         .bump_end = heap.aging.end,
         .bump_object_start = &heap.aging.object_start,
-        .source_start = heap.nursery.start,
-        .source_end = heap.nursery.end,
+        .r0_start = heap.nursery.start,
+        .r0_size = heap.nursery.end - heap.nursery.start,
     };
 
     const slot_addr = @intFromPtr(slot_ptr);
@@ -937,6 +920,7 @@ test "gc scanCardsGeneration scans aging cards for nursery references" {
     try std.testing.expect((deck_ptr.* & mask) != 0);
 
     card_scan.scanCardsGeneration(
+        false,
         &gc_instance,
         heap.aging.start,
         old_aging_h,
@@ -1005,12 +989,12 @@ test "gc scanCards updates tenured slot spanning card" {
 
     vm.writeBarrier(&tenured_arr.data()[slot_index]);
 
-    var destination = slot_visitor.CopyingDestination{
+    var destination = slot_visitor.NurseryCopier{
         .bump_here = &heap.aging.here,
         .bump_end = heap.aging.end,
         .bump_object_start = &heap.aging.object_start,
-        .source_start = heap.nursery.start,
-        .source_end = heap.nursery.end,
+        .r0_start = heap.nursery.start,
+        .r0_size = heap.nursery.end - heap.nursery.start,
     };
 
     const card_ptr: *u8 = @ptrFromInt(vm.vm_asm.cards_offset +% (slot_addr >> @intCast(vm_mod.card_bits)));
@@ -1019,7 +1003,7 @@ test "gc scanCards updates tenured slot spanning card" {
     try std.testing.expect((card_ptr.* & mask) != 0);
     try std.testing.expect((deck_ptr.* & mask) != 0);
 
-    card_scan.scanCards(&gc_instance, &heap.tenured, write_barrier.card_points_to_nursery, write_barrier.card_points_to_nursery, &destination, 0, 0);
+    card_scan.scanCards(false, &gc_instance, &heap.tenured, write_barrier.card_points_to_nursery, write_barrier.card_points_to_nursery, &destination, 0, 0);
 
     try std.testing.expect((card_ptr.* & mask) == 0);
     try std.testing.expect(!destination.allocation_failed);
@@ -1053,12 +1037,12 @@ test "gc copying destination moves nursery object" {
     @memset(nursery_arr.data()[0..nursery_cap], layouts.false_object);
     const nursery_tagged = nursery_addr | @backingInt(layouts.TypeTag.array);
 
-    var destination = slot_visitor.CopyingDestination{
+    var destination = slot_visitor.NurseryCopier{
         .bump_here = &heap.aging.here,
         .bump_end = heap.aging.end,
         .bump_object_start = &heap.aging.object_start,
-        .source_start = heap.nursery.start,
-        .source_end = heap.nursery.end,
+        .r0_start = heap.nursery.start,
+        .r0_size = heap.nursery.end - heap.nursery.start,
     };
 
     const new_tagged = destination.copy(nursery_tagged);

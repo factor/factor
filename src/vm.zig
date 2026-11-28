@@ -245,7 +245,6 @@ pub const FactorVM = struct {
     c_to_factor_func: ?CToFactorFuncType,
     unused_contexts: std.ArrayList(*contexts.Context),
     active_contexts: std.ArrayListUnmanaged(*contexts.Context),
-    sampling_profiler_p: bool,
     samples_per_second: Fixnum,
     profiling_samples: std.ArrayList(safepoints.SampleRecord),
     signal_resumable: bool,
@@ -260,12 +259,13 @@ pub const FactorVM = struct {
     code: ?*CodeHeap,
     callbacks: ?*CallbackHeap,
     current_gc: ?*GCState,
-    current_gc_p: bool,
+    current_gc_p: std.atomic.Value(bool),
     current_jit_count: Fixnum,
     jit_buffers: std.ArrayList(*JitBuffers),
     gc_events: ?*std.ArrayList(GCEvent),
     gc: ?*gc.GarbageCollector,
     data_roots: DataRootStack,
+    data_root_slices: std.ArrayListUnmanaged([]Cell),
     code_roots: std.ArrayList(*CodeRoot),
     fep_p: bool,
     fep_help_was_shown: bool,
@@ -314,7 +314,6 @@ pub const FactorVM = struct {
             .c_to_factor_func = null,
             .unused_contexts = .empty,
             .active_contexts = .empty,
-            .sampling_profiler_p = false,
             .samples_per_second = 0,
             .profiling_samples = .empty,
             .signal_resumable = false,
@@ -329,12 +328,13 @@ pub const FactorVM = struct {
             .code = null,
             .callbacks = null,
             .current_gc = null,
-            .current_gc_p = false,
+            .current_gc_p = std.atomic.Value(bool).init(false),
             .current_jit_count = 0,
             .jit_buffers = .empty,
             .gc_events = null,
             .gc = null, // Initialized later when data heap is ready
             .data_roots = .empty,
+            .data_root_slices = .empty,
             .code_roots = .empty,
             .fep_p = false,
             .fep_help_was_shown = false,
@@ -387,6 +387,7 @@ pub const FactorVM = struct {
         if (self.gc) |gc_inst| gc_inst.deinit();
         self.profiling_samples.deinit(self.allocator);
         self.data_roots.deinit(self.allocator);
+        self.data_root_slices.deinit(self.allocator);
         self.code_roots.deinit(self.allocator);
         self.callback_ids.deinit(self.allocator);
         for (self.jit_buffers.items) |buffers| {
@@ -799,18 +800,15 @@ pub const FactorVM = struct {
     /// update the side buffer before it is copied. This is the Zig equivalent
     /// of the C++ VM's std_vector_to_array().
     pub fn cellsToArray(self: *Self, cells: []Cell) ?Cell {
-        const roots_base = self.data_roots.items.len;
-        self.data_roots.ensureUnusedCapacity(self.allocator, cells.len) catch return null;
-        for (cells) |*cell_ptr| {
-            self.data_roots.appendAssumeCapacity(cell_ptr);
+        if (cells.len == 0) {
+            return self.allotUninitializedArray(0);
         }
-        defer self.data_roots.shrinkRetainingCapacity(roots_base);
+        self.data_root_slices.append(self.allocator, cells) catch return null;
+        defer _ = self.data_root_slices.pop();
 
         const tagged = self.allotUninitializedArray(cells.len) orelse return null;
-        if (cells.len > 0) {
-            const array: *layouts.Array = @ptrFromInt(layouts.UNTAG(tagged));
-            @memcpy(array.data()[0..cells.len], cells);
-        }
+        const array: *layouts.Array = @ptrFromInt(layouts.UNTAG(tagged));
+        @memcpy(array.data()[0..cells.len], cells);
         return tagged;
     }
 
@@ -968,14 +966,13 @@ pub const FactorVM = struct {
     }
 
     pub fn allotObject(self: *Self, type_tag: layouts.TypeTag, size: Cell) ?Cell {
-        std.debug.assert(!self.current_gc_p);
+        std.debug.assert(!self.current_gc_p.load(.monotonic));
 
         const aligned_size = layouts.alignCell(size, layouts.data_alignment);
 
         const addr = self.vm_asm.nursery.here;
-        const new_here = addr + aligned_size;
-        if (new_here <= self.vm_asm.nursery.end) {
-            self.vm_asm.nursery.here = new_here;
+        if (aligned_size < self.vm_asm.nursery.end - addr) {
+            self.vm_asm.nursery.here = addr + aligned_size;
             const obj_ptr: *layouts.Object = @ptrFromInt(addr);
             obj_ptr.header = @as(Cell, @backingInt(type_tag)) << 2;
             return addr | @backingInt(type_tag);
@@ -1132,7 +1129,7 @@ pub const FactorVM = struct {
         };
 
         const frame_size = compiler.wordStackFrameSize(owner);
-        const compiled = compiler.toCodeBlock(frame_size) catch |err| {
+        const compiled = compiler.toCodeBlock(frame_size, relocate) catch |err| {
             if (err == error.CodeTooLarge) {
                 const code_length = compiler.jit.code.items.len;
                 compiler.deinit();
@@ -1143,12 +1140,6 @@ pub const FactorVM = struct {
             return null;
         };
 
-        if (relocate) {
-            if (compiled) |block| {
-                self.initializeCodeBlockFromMap(@ptrCast(block));
-            }
-        }
-
         return compiled;
     }
 
@@ -1156,6 +1147,7 @@ pub const FactorVM = struct {
         const c_api = @import("c_api.zig");
         var jit_scope = jit_protect.Scope.init();
         defer jit_scope.deinit();
+        if (self.code) |code| code.invalidateCallsiteCache();
 
         var ctx = code_blocks_mod.RelocationContext{
             .vm_ptr = @intFromPtr(&self.vm_asm),
@@ -1182,13 +1174,13 @@ pub const FactorVM = struct {
             ctx.parameters = @ptrFromInt(layouts.UNTAG(block.parameters));
         }
 
-        code_blocks_mod.applyRelocations(block, &ctx);
+        const flags = code_blocks_mod.applyRelocations(block, &ctx);
 
         block.flushIcache();
 
         if (self.code) |code_heap| {
             code_heap.writeBarrier(block) catch @panic("OOM");
-            code_heap.updateScanFlags(self.allocator, block);
+            code_heap.setScanFlagsDirect(self.allocator, block, flags.has_literals, flags.has_code_ptrs);
         }
     }
 

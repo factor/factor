@@ -448,13 +448,14 @@ pub fn updateCodeHeapWords(vm: *FactorVM, reset_inline_caches: bool, redefined_a
         }
     }
 
-    var has_pics = false;
+    var stale_pics: std.AutoHashMapUnmanaged(*const CodeBlock, void) = .empty;
+    defer stale_pics.deinit(vm.allocator);
+    var blanket_pics: std.ArrayListUnmanaged(*CodeBlock) = .empty;
+    defer blanket_pics.deinit(vm.allocator);
 
-    // Free stale PICs before the patch pass so their call sites observe
-    // isFree() and get reset to the miss stub, while call sites of surviving
-    // PICs are left intact. This must complete before any patching: with the
-    // interleaved single pass below, a call site patched early would keep
-    // pointing at a PIC freed later in the walk.
+    // Collect stale PICs before patching, but defer freeing until after the
+    // patch pass so codeBlockOwner() never reads from freed memory (and
+    // intrusive free-list links can safely reuse offset 8).
     if (reset_inline_caches and selective) {
         for (blocks) |block_addr| {
             const block: *CodeBlock = @ptrFromInt(block_addr);
@@ -462,29 +463,47 @@ pub fn updateCodeHeapWords(vm: *FactorVM, reset_inline_caches: bool, redefined_a
             if (block.blockType() == .pic and
                 code_blocks.picReferencesWords(block, &redefined_words))
             {
-                code_heap.freeBlockOnly(block);
-                has_pics = true;
+                stale_pics.put(vm.allocator, block, {}) catch {
+                    selective = false;
+                    stale_pics.clearRetainingCapacity();
+                    break;
+                };
             }
         }
     }
 
-    // Patch pass: update word references and, in blanket mode, mark PIC
-    // blocks for removal. PIC blocks are freed in-place (marked free + added
-    // to the free list) but their removal from all_blocks_sorted is done via
-    // a compact pass below.
+    const stale_ptr: ?*const std.AutoHashMapUnmanaged(*const CodeBlock, void) =
+        if (reset_inline_caches and selective) &stale_pics else null;
+
+    // Patch pass: update word references; in blanket mode, record PIC blocks
+    // to free after patching completes.
     for (blocks) |block_addr| {
         const block: *CodeBlock = @ptrFromInt(block_addr);
         if (block.isFree()) continue;
 
         if (reset_inline_caches and !selective and block.blockType() == .pic) {
-            code_heap.freeBlockOnly(block);
-            has_pics = true;
+            blanket_pics.append(vm.allocator, block) catch @panic("OOM");
             continue;
         }
 
         if (!code_heap.blockHasCodePointers(block)) continue;
 
-        code_blocks.updateWordReferences(block, reset_inline_caches, selective, max_pic_size, lazy_jit_ep);
+        code_blocks.updateWordReferences(block, reset_inline_caches, stale_ptr, max_pic_size, lazy_jit_ep);
+    }
+
+    // Free invalidated PICs now that all call sites have been patched.
+    var has_pics = false;
+    if (stale_ptr != null) {
+        var it = stale_pics.keyIterator();
+        while (it.next()) |pic_ptr| {
+            code_heap.freeBlockOnly(@constCast(pic_ptr.*));
+            has_pics = true;
+        }
+    } else if (blanket_pics.items.len > 0) {
+        for (blanket_pics.items) |pic| {
+            code_heap.freeBlockOnly(pic);
+        }
+        has_pics = true;
     }
 
     // Compact all_blocks_sorted to remove freed PIC entries
@@ -498,6 +517,7 @@ pub fn updateCodeHeapWords(vm: *FactorVM, reset_inline_caches: bool, redefined_a
             }
         }
         code_heap.all_blocks_sorted.items.len = write;
+        code_heap.invalidateCallsiteCache();
     }
 }
 

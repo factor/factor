@@ -341,12 +341,11 @@ fn generateInlineCache(vm: *FactorVM, index: Fixnum, generic_word_in: Cell, meth
         return 0;
     };
 
-    const code_block = ic_jit.base_jit.toCodeBlock(.pic, jit.JIT_FRAME_SIZE) catch {
+    const code_block = ic_jit.base_jit.toCodeBlock(.pic, jit.JIT_FRAME_SIZE, true) catch {
         return 0;
     };
 
     if (code_block) |block| {
-        vm.initializeCodeBlockFromMap(block);
         return block.entryPoint();
     }
 

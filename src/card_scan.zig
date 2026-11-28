@@ -11,6 +11,7 @@ const code_blocks = @import("code_blocks.zig");
 const code_heap_mod = @import("code_heap.zig");
 const data_heap_mod = @import("data_heap.zig");
 const gc_mod = @import("gc.zig");
+const jit_protect = @import("jit_protect.zig");
 const layouts = @import("layouts.zig");
 const object_start_map = @import("object_start_map.zig");
 const slot_visitor = @import("slot_visitor.zig");
@@ -25,192 +26,254 @@ const GC = gc_mod.GarbageCollector;
 // the cards/decks arrays directly. This avoids the bug where absolute
 // indices with cards_offset could address memory before the cards array
 // when the generation start isn't deck-aligned.
-pub fn scanCards(gc: *GC, tenured: *data_heap_mod.TenuredSpace, mask: u8, unmask: u8, destination: *slot_visitor.CopyingDestination, aging_start: Cell, aging_end: Cell) void {
-    scanCardsGeneration(gc, tenured.start, tenured.end, &tenured.object_start, mask, unmask, destination, aging_start, aging_end);
+pub fn scanCards(
+    comptime precise_aging: bool,
+    gc: *GC,
+    tenured: *data_heap_mod.TenuredSpace,
+    mask: u8,
+    unmask: u8,
+    destination: anytype,
+    aging_start: Cell,
+    aging_end: Cell,
+) void {
+    scanCardsGenerationBounded(precise_aging, gc, tenured.start, tenured.end, tenured.end, &tenured.object_start, mask, unmask, destination, aging_start, aging_end);
 }
 
 // Scan cards for a generation. Works with any generation (tenured or aging)
 // that has an object_start map for finding objects at card boundaries.
 pub fn scanCardsGeneration(
+    comptime precise_aging: bool,
     gc: *GC,
     gen_start: Cell,
     gen_end: Cell,
     gen_object_start: *object_start_map.ObjectStartMap,
     mask: u8,
     unmask: u8,
-    destination: *slot_visitor.CopyingDestination,
+    destination: anytype,
     aging_start: Cell,
     aging_end: Cell,
 ) void {
-    // Access deck bytes using OFFSET-BASED indexing to match the JIT write
-    // barrier (which computes: decks_offset + (addr >> deck_bits)).
-    // Array-based indexing (decks[(addr-base) >> deck_bits]) disagrees with
-    // offset-based when segment.start is not deck_size-aligned, because
-    // (addr >> k) - (base >> k) != (addr - base) >> k in general.
-    // Card access can remain array-based since base is always card_size-aligned
-    // (page_size >= card_size).
+    scanCardsGenerationBounded(precise_aging, gc, gen_start, gen_end, gen_end, gen_object_start, mask, unmask, destination, aging_start, aging_end);
+}
+
+pub fn scanCardsGenerationBounded(
+    comptime precise_aging: bool,
+    gc: *GC,
+    gen_start: Cell,
+    gen_end: Cell,
+    deck_clear_end: Cell,
+    gen_object_start: *object_start_map.ObjectStartMap,
+    mask: u8,
+    unmask: u8,
+    destination: anytype,
+    aging_start: Cell,
+    aging_end: Cell,
+) void {
+    if (gen_start >= gen_end) return;
+
     const heap_base = gc.heap.segment.start;
     const cards = gc.vm.cards_array orelse return;
-    const decks_offset = gc.vm.vm_asm.decks_offset;
+    const decks = gc.vm.decks_array orelse return;
 
-    // Align gen_start DOWN to absolute deck boundary
     const first_deck_addr = gen_start & ~@as(Cell, vm_mod.deck_size - 1);
+    const heap_first_deck_idx = heap_base >> @intCast(vm_mod.deck_bits);
+    const first_deck_idx = (first_deck_addr >> @intCast(vm_mod.deck_bits)) - heap_first_deck_idx;
+    const last_deck_idx = @min((((gen_end - 1) >> @intCast(vm_mod.deck_bits)) + 1) - heap_first_deck_idx, decks.len);
+    const aging_size: Cell = if (comptime precise_aging) aging_end - aging_start else 0;
 
-    // Precise aging mode: during nursery tenured card scan, precisely track
-    // which cards still contain aging references after copying nursery objects.
-    // This prevents stale aging bits from accumulating over ~68K nursery GCs,
-    // which otherwise cause the aging GC to scan thousands of cards that no
-    // longer contain actual aging pointers.
-    const precise_aging = aging_end != 0;
-
-    // Track last scanned object position across consecutive cards.
-    // cards within a large object (e.g. a 600K-element array), reuse the
-    // last object position instead of calling findObjectContainingCard
-    // (which does a linear backward scan and is O(N) for large objects).
+    // Cached object bounds across consecutive dirty cards (fast path for large
+    // spanning objects like arrays and tuples).
     var last_obj_start: Cell = 0;
+    var last_obj_end: Cell = 0;
+    var last_obj_slots_end: Cell = 0;
+    var last_obj_is_alien: bool = false;
+    const mask_word: u64 = @as(u64, mask) * 0x0101010101010101;
+    const cards_ptr = cards.ptr;
+    const decks_ptr = decks.ptr;
 
-    // Iterate decks by absolute address
-    var deck_addr = first_deck_addr;
-    while (deck_addr < gen_end) : (deck_addr += vm_mod.deck_size) {
-        const abs_deck_idx = deck_addr >> @intCast(vm_mod.deck_bits);
-        const deck_byte_ptr: *u8 = @ptrFromInt(decks_offset +% abs_deck_idx);
-        if ((deck_byte_ptr.* & mask) == 0) {
+    var di = first_deck_idx;
+    while (di < last_deck_idx) {
+        // Skip clean 16-deck and 8-deck chunks in the outer deck loop.
+        while (di + 16 <= last_deck_idx) {
+            const w0 = std.mem.readInt(u64, decks_ptr[di..][0..8], .little);
+            const w1 = std.mem.readInt(u64, decks_ptr[di + 8 ..][0..8], .little);
+            if (((w0 | w1) & mask_word) != 0) break;
+            di += 16;
+        }
+        if (di >= last_deck_idx) break;
+        if (di + 8 <= last_deck_idx) {
+            const w = std.mem.readInt(u64, decks_ptr[di..][0..8], .little);
+            if ((w & mask_word) == 0) {
+                di += 8;
+                continue;
+            }
+        }
+        if ((decks_ptr[di] & mask) == 0) {
+            di += 1;
             continue;
         }
 
+        const deck_addr = (heap_first_deck_idx + di) << @intCast(vm_mod.deck_bits);
+        const deck_byte_ptr: *u8 = &decks_ptr[di];
+
         if (gc.current_event) |event| event.decks_scanned += 1;
 
-        // Only clear the deck byte if the ENTIRE deck is within [gen_start, gen_end).
-        // Boundary decks (partially outside the generation) must preserve
-        // their byte for the adjacent generation's scan.
-        const deck_fully_inside = (deck_addr >= gen_start and deck_addr + vm_mod.deck_size <= gen_end);
+        const deck_fully_inside = (deck_addr >= gen_start and deck_addr + vm_mod.deck_size <= deck_clear_end);
         const saved_deck = deck_byte_ptr.*;
         if (deck_fully_inside) {
             deck_byte_ptr.* &= ~unmask;
         }
 
-        // Cards in this deck, clamped to generation range.
         const card_range_start = @max(deck_addr, gen_start);
         const card_range_end = @min(deck_addr + vm_mod.deck_size, gen_end);
         const first_card = (card_range_start - heap_base) / vm_mod.card_size;
-        const last_card = (card_range_end - heap_base + vm_mod.card_size - 1) / vm_mod.card_size;
+        const last_card = @min((card_range_end - heap_base + vm_mod.card_size - 1) / vm_mod.card_size, cards.len);
 
         var ci = first_card;
-        while (ci < last_card) : (ci += 1) {
-            if ((cards[ci] & mask) == 0) {
+        while (ci < last_card) {
+            if (ci + 8 <= last_card) {
+                const word = std.mem.readInt(u64, cards_ptr[ci..][0..8], .little);
+                if ((word & mask_word) == 0) {
+                    ci += 8;
+                    continue;
+                }
+            }
+            if ((cards_ptr[ci] & mask) == 0) {
+                ci += 1;
                 continue;
             }
             if (gc.current_event) |event| event.cards_scanned += 1;
-            const saved_card = cards[ci];
+            const saved_card = cards_ptr[ci];
 
-            // In non-precise mode, clear card mask bit before scanning.
-            // In precise mode, we set the card byte after scanning based
-            // on actual aging references found.
-            if (!precise_aging) {
-                cards[ci] &= ~unmask;
+            if (comptime !precise_aging) {
+                cards_ptr[ci] &= ~unmask;
             }
 
-            // Calculate card address range
             const card_start = heap_base + ci * vm_mod.card_size;
             const card_end = card_start + vm_mod.card_size;
 
-            // Reuse last scanned object position if it extends into this card.
-            //
-            // OSM card index: must use (card_start - gen_start) / card_size, NOT
-            // ci - gen_first_card. When gen_start is not card-aligned, the two
-            // differ by 1, causing the OSM lookup to return the wrong object and
-            // skip objects spanning the card boundary.
-            const first_obj = if (last_obj_start != 0 and last_obj_start < card_start) blk: {
-                // Use objectOrFreeSize which handles both live objects
-                const obj_size = gc_mod.objectOrFreeSize(last_obj_start);
-                if (obj_size > 0 and last_obj_start + obj_size > card_start) {
-                    break :blk last_obj_start;
+            // Spanning-object fast path: cached object covers the entire card.
+            if (last_obj_start != 0 and last_obj_start < card_start and last_obj_end >= card_end) {
+                var has_aging_ref = false;
+                if (last_obj_slots_end > card_start) {
+                    var ptr = card_start;
+                    const end = @min(last_obj_slots_end, card_end);
+                    while (ptr < end) : (ptr += @sizeOf(Cell)) {
+                        const slot: *Cell = @ptrFromInt(ptr);
+                        const value = slot.*;
+                        if (!layouts.isImmediate(value)) {
+                            const new_value = destination.copy(value);
+                            if (new_value != value) slot.* = new_value;
+                            if (comptime precise_aging) {
+                                if (!has_aging_ref) {
+                                    const untagged = layouts.UNTAG(new_value);
+                                    if ((untagged -% aging_start) < aging_size) {
+                                        has_aging_ref = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                const osm_card = if (card_start >= gen_start) (card_start - gen_start) / vm_mod.card_size else 0;
-                break :blk gen_object_start.findObjectContainingCard(osm_card);
-            } else blk: {
+                if (last_obj_is_alien) {
+                    const alien: *layouts.Alien = @ptrFromInt(last_obj_start);
+                    alien.updateAddress();
+                }
+                if (destination.allocation_failed) {
+                    cards_ptr[ci] = saved_card;
+                    break;
+                }
+                if (comptime precise_aging) {
+                    cards_ptr[ci] = if (has_aging_ref) write_barrier.card_points_to_aging else 0;
+                }
+                ci += 1;
+                continue;
+            }
+
+            const first_obj = if (last_obj_start != 0 and last_obj_start < card_start and last_obj_end > card_start)
+                last_obj_start
+            else blk: {
                 const osm_card = if (card_start >= gen_start) (card_start - gen_start) / vm_mod.card_size else 0;
                 break :blk gen_object_start.findObjectContainingCard(osm_card);
             };
 
             if (first_obj == null) {
-                if (precise_aging) cards[ci] = 0;
+                if (comptime precise_aging) cards_ptr[ci] = 0;
+                ci += 1;
                 continue;
             }
 
-            // Scan objects in this card, tracking the last object for reuse
-            const result = scanObjectsInCard(first_obj.?, card_start, card_end, gen_end, destination, aging_start, aging_end);
+            const result = scanObjectsInCard(precise_aging, first_obj.?, card_start, card_end, gen_end, destination, aging_start, aging_size);
             last_obj_start = result.last_obj;
+            last_obj_end = result.last_obj_end;
+            last_obj_slots_end = result.last_obj_slots_end;
+            last_obj_is_alien = result.last_obj_is_alien;
 
-            // If allocation failed during slot processing, restore the card
-            // mark so the next GC cycle will re-process this card. Without
-            // this, stale nursery/aging pointers survive with clean cards.
             if (destination.allocation_failed) {
-                cards[ci] = saved_card;
+                cards_ptr[ci] = saved_card;
                 break;
             }
 
-            if (precise_aging) {
-                cards[ci] = if (result.has_aging_ref) write_barrier.card_points_to_aging else 0;
+            if (comptime precise_aging) {
+                cards_ptr[ci] = if (result.has_aging_ref) write_barrier.card_points_to_aging else 0;
             }
+            ci += 1;
         }
 
-        // Restore deck byte if allocation failed during card processing
         if (destination.allocation_failed) {
             deck_byte_ptr.* = saved_deck;
             break;
         }
+        di += 1;
     }
 }
 
 const ScanResult = struct {
     last_obj: Cell,
+    last_obj_end: Cell,
+    last_obj_slots_end: Cell,
+    last_obj_is_alien: bool,
     has_aging_ref: bool,
 };
 
-// Walk objects in a dirty card and visit their slots.
-// contiguous after the header, so we use layouts.objectVisitInfoFromAddress()
-// + a single generic
-// scan loop clipped to card boundaries. This eliminates the per-type switch
-// for slot visiting.
-//
-// Optimization: objectVisitInfoFromAddress() reads the header ONCE and returns
-// both slot count and object size, eliminating the previous triple header read
-// (free check + slotCount + objectSizeFromHeader).
-//
-// When aging_end != 0 (precise mode), tracks whether any slot in the card
-// points to the aging generation after copy. This allows the caller to
-// precisely set the aging card bit instead of letting stale bits accumulate.
-//
-// Returns the address of the last object scanned and the aging ref flag.
-fn scanObjectsInCard(first_obj: Cell, card_start: Cell, card_end: Cell, tenured_end: Cell, destination: *slot_visitor.CopyingDestination, aging_start: Cell, aging_end: Cell) ScanResult {
+fn scanObjectsInCard(
+    comptime precise_aging: bool,
+    first_obj: Cell,
+    card_start: Cell,
+    card_end: Cell,
+    tenured_end: Cell,
+    destination: anytype,
+    aging_start: Cell,
+    aging_size: Cell,
+) ScanResult {
     var obj_addr = first_obj;
     var last_obj: Cell = first_obj;
+    var last_obj_end: Cell = first_obj;
+    var last_obj_slots_end: Cell = first_obj;
+    var last_obj_is_alien: bool = false;
     var has_aging_ref = false;
 
     while (obj_addr < card_end and obj_addr < tenured_end) {
         const header: Cell = @as(*const Cell, @ptrFromInt(obj_addr)).*;
 
-        // Free block: header has low bit set, size in upper bits.
-        // Track as last_obj for reuse across consecutive cards.
         if (header & 1 == 1) {
             const free_size = header & ~@as(Cell, 7);
             if (free_size == 0) break;
             last_obj = obj_addr;
+            last_obj_slots_end = obj_addr;
+            last_obj_is_alien = false;
             obj_addr += free_size;
+            last_obj_end = obj_addr;
             continue;
         }
         if (header == 0) break;
 
-        // Combined slot count + object size from single header read.
         const info = layouts.objectVisitInfoFromAddress(obj_addr);
         if (info.size == 0) break;
 
-        // clipped to [card_start, card_end). slot_count includes fixnum fields
-        // (e.g. array capacity) which are harmless no-ops for visit_handle.
+        const slots_start = obj_addr + @sizeOf(Cell);
+        const slots_end = slots_start + info.slot_count * @sizeOf(Cell);
         if (info.slot_count > 0) {
-            const slots_start = obj_addr + @sizeOf(Cell);
-            const slots_end = slots_start + info.slot_count * @sizeOf(Cell);
             var ptr = @max(slots_start, card_start);
             const end = @min(slots_end, card_end);
             while (ptr < end) : (ptr += @sizeOf(Cell)) {
@@ -219,47 +282,64 @@ fn scanObjectsInCard(first_obj: Cell, card_start: Cell, card_end: Cell, tenured_
                 if (!layouts.isImmediate(value)) {
                     const new_value = destination.copy(value);
                     if (new_value != value) slot.* = new_value;
-                    // In precise mode, check if the (possibly updated) value
-                    // points to aging. Short-circuit once found: skip the
-                    // check for remaining slots since one aging ref is enough
-                    // to set the card bit. This eliminates most overhead since
-                    // cards with nursery refs typically have aging refs after copy.
-                    if (!has_aging_ref and aging_end != 0) {
-                        const untagged = layouts.UNTAG(new_value);
-                        if (untagged >= aging_start and untagged < aging_end) {
-                            has_aging_ref = true;
+                    if (comptime precise_aging) {
+                        if (!has_aging_ref) {
+                            const untagged = layouts.UNTAG(new_value);
+                            if ((untagged -% aging_start) < aging_size) {
+                                has_aging_ref = true;
+                            }
                         }
                     }
                 }
             }
         }
+        const is_alien = info.type == .alien;
+        if (is_alien) {
+            const alien: *layouts.Alien = @ptrFromInt(obj_addr);
+            alien.updateAddress();
+        }
 
         last_obj = obj_addr;
+        last_obj_slots_end = slots_end;
+        last_obj_is_alien = is_alien;
         obj_addr += info.size;
+        last_obj_end = obj_addr;
     }
-    return .{ .last_obj = last_obj, .has_aging_ref = has_aging_ref };
+    return .{
+        .last_obj = last_obj,
+        .last_obj_end = last_obj_end,
+        .last_obj_slots_end = last_obj_slots_end,
+        .last_obj_is_alien = last_obj_is_alien,
+        .has_aging_ref = has_aging_ref,
+    };
 }
 
-// Scan code heap for nursery/aging references using the remembered set.
-// Only code blocks that had their literals modified (via write barrier)
 pub const CodeRootScanMode = enum { nursery, aging, both };
 
-pub fn scanCodeHeapRoots(gc: *GC, destination: *slot_visitor.CopyingDestination, mode: CodeRootScanMode) void {
+pub fn scanCodeHeapRoots(gc: *GC, destination: anytype, mode: CodeRootScanMode) void {
     const code = gc.vm.code orelse return;
-    if (!code.remembered_sets.hasAny()) return;
+    const has_work = switch (mode) {
+        .nursery => code.remembered_sets.nursery_has_any,
+        .aging => code.remembered_sets.aging_has_any,
+        .both => code.remembered_sets.hasAny(),
+    };
+    if (!has_work) return;
+
+    var jit_scope = jit_protect.Scope.init();
+    defer jit_scope.deinit();
+
     const has_uninitialized = code.uninitialized_blocks.count() != 0;
     const nursery_set: ?*const std.DynamicBitSet = if (code.remembered_sets.points_to_nursery) |*set| set else null;
     const aging_set: ?*const std.DynamicBitSet = if (code.remembered_sets.points_to_aging) |*set| set else null;
 
-    // Iterate dirty block list: O(m) where m = dirty count, vs O(N) bitset scan.
-    // Entries are validated against the active bitset and then filtered by isFree().
+    const DestType = @TypeOf(destination);
     const scanDirtyBlocks = struct {
         fn scan(
             gc2: *GC,
             code2: *CodeHeap,
             indices: []const usize,
             active_set: ?*const std.DynamicBitSet,
-            dest: *slot_visitor.CopyingDestination,
+            dest: DestType,
             has_uninit: bool,
         ) void {
             for (indices) |index| {
@@ -287,13 +367,10 @@ pub fn scanCodeHeapRoots(gc: *GC, destination: *slot_visitor.CopyingDestination,
             }
         },
         .both => {
-            // Scan nursery first.
             if (code.remembered_sets.nursery_has_any) {
                 scanDirtyBlocks(gc, code, code.remembered_sets.nurseryDirtyBlocks(), nursery_set, destination, has_uninitialized);
             }
 
-            // Then scan aging, skipping blocks already present in nursery set.
-            // Uses nursery bitset for O(1) cross-check per block.
             if (code.remembered_sets.aging_has_any) {
                 for (code.remembered_sets.agingDirtyBlocks()) |index| {
                     if (aging_set) |set| {
@@ -313,56 +390,106 @@ pub fn scanCodeHeapRoots(gc: *GC, destination: *slot_visitor.CopyingDestination,
     }
 }
 
-// Scan all code blocks (used when growing the data heap).
-pub fn scanAllCodeBlocksForCopy(gc: *GC, destination: *slot_visitor.CopyingDestination) void {
+// Single-pass code-heap scan for data-heap growth: copies header slots and
+// embedded literals into the new tenured space AND updates cards_offset /
+// decks_offset relocations in one walk, flushing icache at most once per block.
+pub fn scanAllCodeBlocksForGrowth(gc: *GC, destination: anytype) void {
     const code = gc.vm.code orelse return;
     code.flushPending();
     const has_uninitialized = code.uninitialized_blocks.count() != 0;
+    const cards_offset: layouts.Fixnum = @bitCast(gc.vm.vm_asm.cards_offset);
+    const decks_offset: layouts.Fixnum = @bitCast(gc.vm.vm_asm.decks_offset);
+
     for (code.all_blocks_sorted.items) |block_addr| {
         const block: *code_blocks.CodeBlock = @ptrFromInt(block_addr);
-        if (!block.isFree()) {
-            scanCodeBlock(code, has_uninitialized, gc, block, destination);
+        if (block.isFree()) continue;
+
+        if (gc.current_event) |event| event.code_blocks_scanned += 1;
+        visitSlot(@ptrCast(&block.owner), destination);
+        visitSlot(@ptrCast(&block.parameters), destination);
+        visitSlot(@ptrCast(&block.relocation), destination);
+
+        if (has_uninitialized and code.isUninitializedAddress(block_addr)) continue;
+        if (block.relocation == layouts.false_object) continue;
+        if (!layouts.hasTag(block.relocation, .byte_array)) continue;
+
+        const reloc_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(block.relocation));
+        const reloc_cap = layouts.untagFixnumUnsigned(reloc_ba.capacity);
+        if (reloc_cap == 0) continue;
+
+        const reloc_data = reloc_ba.data();
+        const reloc_count = reloc_cap / @sizeOf(code_blocks.RelocationEntry);
+        var modified = false;
+
+        for (0..reloc_count) |i| {
+            const entry_ptr: *const code_blocks.RelocationEntry = @ptrCast(@alignCast(
+                reloc_data + i * @sizeOf(code_blocks.RelocationEntry),
+            ));
+            const entry = entry_ptr.*;
+            const rel_type = entry.getType();
+
+            switch (rel_type) {
+                .literal => {
+                    var op = code_blocks.InstructionOperand.init(entry, block, 0);
+                    const value = op.loadValue();
+                    const value_unsigned: Cell = @bitCast(value);
+                    if (!layouts.isImmediate(value_unsigned)) {
+                        const new_value = destination.copy(value_unsigned);
+                        if (new_value != value_unsigned) {
+                            op.storeValue(@bitCast(new_value));
+                            modified = true;
+                        }
+                    }
+                },
+                .cards_offset => {
+                    var op = code_blocks.InstructionOperand.init(entry, block, 0);
+                    if (op.loadValue() != cards_offset) {
+                        op.storeValue(cards_offset);
+                        modified = true;
+                    }
+                },
+                .decks_offset => {
+                    var op = code_blocks.InstructionOperand.init(entry, block, 0);
+                    if (op.loadValue() != decks_offset) {
+                        op.storeValue(decks_offset);
+                        modified = true;
+                    }
+                },
+                else => {},
+            }
+        }
+
+        if (modified) {
+            block.flushIcache();
         }
     }
 }
 
-// Scan a code block for heap references
-fn scanCodeBlock(code: *CodeHeap, has_uninitialized: bool, gc: *GC, block: *code_blocks.CodeBlock, destination: *slot_visitor.CopyingDestination) void {
+fn scanCodeBlock(code: *CodeHeap, has_uninitialized: bool, gc: *GC, block: *code_blocks.CodeBlock, destination: anytype) void {
     if (gc.current_event) |event| event.code_blocks_scanned += 1;
     visitSlot(@ptrCast(&block.owner), destination);
-
-    // Visit parameters array
     visitSlot(@ptrCast(&block.parameters), destination);
-
-    // Visit relocation table
     visitSlot(@ptrCast(&block.relocation), destination);
 
     if (!code.blockHasLiterals(block)) return;
     const is_uninitialized = has_uninitialized and code.isBlockUninitialized(block);
-    // Scan embedded literals in the code
     scanEmbeddedLiterals(block, destination, is_uninitialized);
 }
 
-// Visit a single slot, copying the object if needed (inlined from gc.zig visitSlot)
-fn visitSlot(slot: *Cell, destination: *slot_visitor.CopyingDestination) void {
+inline fn visitSlot(slot: *Cell, destination: anytype) void {
     const value = slot.*;
     if (layouts.isImmediate(value)) return;
     const new_value = destination.copy(value);
     if (new_value != value) slot.* = new_value;
 }
 
-// Scan embedded literals in a code block
-// This is critical for GC correctness: code blocks contain literal references
-// to heap objects embedded in the machine code via relocation entries.
-// When GC moves these objects, the embedded literals must be updated.
 fn scanEmbeddedLiterals(
     block: *code_blocks.CodeBlock,
-    destination: *slot_visitor.CopyingDestination,
+    destination: anytype,
     is_uninitialized: bool,
 ) void {
     if (is_uninitialized) return;
 
-    // Get relocation table
     if (block.relocation == layouts.false_object) return;
     if (!layouts.hasTag(block.relocation, .byte_array)) return;
 
@@ -374,7 +501,6 @@ fn scanEmbeddedLiterals(
     const reloc_count = reloc_cap / @sizeOf(code_blocks.RelocationEntry);
 
     var modified = false;
-    var param_index: Cell = 0;
 
     for (0..reloc_count) |i| {
         const entry_ptr: *const code_blocks.RelocationEntry = @ptrCast(@alignCast(reloc_data + i * @sizeOf(code_blocks.RelocationEntry)));
@@ -382,7 +508,7 @@ fn scanEmbeddedLiterals(
         const rel_type = entry.getType();
 
         if (rel_type == .literal) {
-            var op = code_blocks.InstructionOperand.init(entry, block, param_index);
+            var op = code_blocks.InstructionOperand.init(entry, block, 0);
             const value = op.loadValue();
             const value_unsigned: Cell = @bitCast(value);
 
@@ -394,14 +520,8 @@ fn scanEmbeddedLiterals(
                 }
             }
         }
-        switch (rel_type) {
-            .vm => param_index += 1,
-            .dlsym => param_index += 2,
-            else => {},
-        }
     }
 
-    // Flush instruction cache if we modified any literals
     if (modified) {
         block.flushIcache();
     }

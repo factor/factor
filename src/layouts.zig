@@ -613,4 +613,17 @@ comptime {
     std.debug.assert(@offsetOf(Quotation, "cached_effect") == 2 * @sizeOf(Cell));
     std.debug.assert(@offsetOf(Quotation, "cache_counter") == 3 * @sizeOf(Cell));
     std.debug.assert(@offsetOf(Quotation, "entry_point") == 4 * @sizeOf(Cell));
+
+    // Additional ABI layout assertions matching basis/compiler/constants/constants.factor
+    std.debug.assert(@sizeOf(Array) == 2 * @sizeOf(Cell));
+    std.debug.assert(@sizeOf(ByteArray) == 16);
+    std.debug.assert(@offsetOf(BoxedFloat, "n") == 8);
+    std.debug.assert(@sizeOf(BoxedFloat) == 16);
+    std.debug.assert(@sizeOf(String) == 4 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Alien, "address") == 4 * @sizeOf(Cell));
+    std.debug.assert(@sizeOf(Alien) == 5 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Callstack, "length") == @sizeOf(Cell));
+    std.debug.assert(@sizeOf(Callstack) == 2 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Tuple, "layout") == @sizeOf(Cell));
+    std.debug.assert(@sizeOf(Tuple) == 2 * @sizeOf(Cell));
 }

@@ -216,14 +216,26 @@ pub const CodeHeapRememberedSets = struct {
     pub fn clear(self: *Self) void {
         if (self.nursery_has_any) {
             if (self.points_to_nursery) |*set| {
-                set.unmanaged.unsetAll();
+                if (self.nursery_dirty_blocks.items.len < self.bit_count / 128) {
+                    for (self.nursery_dirty_blocks.items) |idx| set.unset(idx);
+                } else {
+                    set.unmanaged.unsetAll();
+                }
             }
+        }
+        if (self.nursery_dirty_blocks.items.len > 0) {
             self.nursery_dirty_blocks.clearRetainingCapacity();
         }
         if (self.aging_has_any) {
             if (self.points_to_aging) |*set| {
-                set.unmanaged.unsetAll();
+                if (self.aging_dirty_blocks.items.len < self.bit_count / 128) {
+                    for (self.aging_dirty_blocks.items) |idx| set.unset(idx);
+                } else {
+                    set.unmanaged.unsetAll();
+                }
             }
+        }
+        if (self.aging_dirty_blocks.items.len > 0) {
             self.aging_dirty_blocks.clearRetainingCapacity();
         }
         self.nursery_count = 0;
@@ -245,10 +257,16 @@ pub const CodeHeapRememberedSets = struct {
     pub fn clearNurseryOnly(self: *Self) void {
         if (self.nursery_has_any) {
             if (self.points_to_nursery) |*set| {
-                set.unmanaged.unsetAll();
+                if (self.nursery_dirty_blocks.items.len < self.bit_count / 128) {
+                    for (self.nursery_dirty_blocks.items) |idx| set.unset(idx);
+                } else {
+                    set.unmanaged.unsetAll();
+                }
             }
-            self.nursery_dirty_blocks.clearRetainingCapacity();
             self.nursery_count = 0;
+        }
+        if (self.nursery_dirty_blocks.items.len > 0) {
+            self.nursery_dirty_blocks.clearRetainingCapacity();
         }
         // Keep aging set, but update aggregate flags.
         self.refreshHasAny();

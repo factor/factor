@@ -27,6 +27,7 @@ pub const CodeHeap = struct {
     // into the sorted list lazily via flushPending().
     all_blocks_sorted: std.ArrayList(Cell) = .empty,
     pending_blocks: std.ArrayListUnmanaged(Cell) = .empty,
+    tombstone_count: usize = 0,
     // Memory allocator used for code heap metadata (mark bits, hash maps, etc.)
     allocator: ?std.mem.Allocator = null,
     // Remembered sets for GC - track code blocks that may reference young objects
@@ -40,8 +41,33 @@ pub const CodeHeap = struct {
     // Scratch map reused during compaction to avoid repeated allocations.
     uninitialized_blocks_scratch: std.AutoArrayHashMapUnmanaged(Cell, Cell) = .{},
     marks: ?*mark_bits.MarkBits = null,
+    // Direct-mapped cache of return address -> (owner, gc_info, callsite).
+    // Invalidated in O(1) by bumping callsite_cache_epoch on code mutations.
+    callsite_cache: [callsite_cache_size]CallsiteCacheEntry = @splat(.{}),
+    callsite_cache_epoch: u32 = 1,
+
+    pub const callsite_cache_size: usize = 256;
+    pub const CallsiteCacheEntry = struct {
+        addr: Cell = 0,
+        owner: ?*const CodeBlock = null,
+        gc_info: ?*const code_blocks_mod.GcInfo = null,
+        callsite: u32 = no_callsite,
+        epoch: u32 = 0,
+
+        pub const no_callsite: u32 = std.math.maxInt(u32);
+    };
 
     const Self = @This();
+
+    pub inline fn invalidateCallsiteCache(self: *Self) void {
+        const next = self.callsite_cache_epoch +% 1;
+        if (next == 0) {
+            @memset(&self.callsite_cache, .{});
+            self.callsite_cache_epoch = 1;
+        } else {
+            self.callsite_cache_epoch = next;
+        }
+    }
 
     pub fn allocate(self: *Self, size: Cell) ?*CodeBlock {
         const alloc = self.free_list orelse return null;
@@ -56,39 +82,80 @@ pub const CodeHeap = struct {
     }
 
     fn addToAllBlocks(self: *Self, block_addr: Cell) void {
+        self.invalidateCallsiteCache();
         const al = self.allocator orelse return;
         self.pending_blocks.append(al, block_addr) catch @panic("OOM");
+        if (self.pending_blocks.items.len >= 256) {
+            self.flushPendingSlow();
+        }
     }
 
-    // Merge pending inserts into the sorted list. Call before bulk iteration
-    // or binary-search-dependent operations.
+    // Merge pending inserts (and compact any tombstoned frees) into the sorted
+    // list. Call before bulk iteration or binary-search-dependent operations.
     pub fn flushPending(self: *Self) void {
-        if (self.pending_blocks.items.len == 0) return;
+        if (self.pending_blocks.items.len == 0 and self.tombstone_count == 0) return;
         self.flushPendingSlow();
     }
 
     fn flushPendingSlow(self: *Self) void {
-        const pending = self.pending_blocks.items;
         const al = self.allocator orelse return;
 
-        // Sort pending, then merge into sorted list
-        std.mem.sortUnstable(Cell, pending, {}, std.sort.asc(Cell));
+        // First compact out any tombstoned freed blocks in one linear pass.
+        if (self.tombstone_count > 0) {
+            var write: usize = 0;
+            for (self.all_blocks_sorted.items) |addr| {
+                const b: *const CodeBlock = @ptrFromInt(addr);
+                if (!b.isFree()) {
+                    self.all_blocks_sorted.items[write] = addr;
+                    write += 1;
+                }
+            }
+            self.all_blocks_sorted.items.len = write;
+            self.tombstone_count = 0;
+        }
+
+        const pending_all = self.pending_blocks.items;
+        if (pending_all.len == 0) return;
+
+        // Sort and deduplicate the small pending slice first.
+        std.mem.sortUnstable(Cell, pending_all, {}, std.sort.asc(Cell));
+        var p_len: usize = 1;
+        for (pending_all[1..]) |v| {
+            if (v != pending_all[p_len - 1]) {
+                pending_all[p_len] = v;
+                p_len += 1;
+            }
+        }
+        const pending = pending_all[0..p_len];
 
         const old_len = self.all_blocks_sorted.items.len;
         const new_total = old_len + pending.len;
         self.all_blocks_sorted.ensureTotalCapacity(al, new_total) catch @panic("OOM");
 
-        // Merge: append pending, then do a single merge pass in-place.
-        // Since both halves are sorted, we merge from the end backwards.
+        // Fast path: all pending blocks sit strictly after the existing sorted tail.
+        // O(P) append without scanning or dirtying items[0..old_len].
+        if (old_len == 0 or pending[0] > self.all_blocks_sorted.items[old_len - 1]) {
+            self.all_blocks_sorted.appendSliceAssumeCapacity(pending);
+            self.pending_blocks.clearRetainingCapacity();
+            return;
+        }
+
+        // General in-place backward merge; track whether any duplicate occurred.
         self.all_blocks_sorted.items.len = new_total;
         const items = self.all_blocks_sorted.items;
 
         var dst = new_total;
-        var a = old_len; // end of sorted portion
-        var b = pending.len; // end of pending portion
+        var a = old_len;
+        var b = pending.len;
+        var saw_dup = false;
+        var first_dup_idx: usize = new_total;
 
         while (b > 0) {
             if (a > 0 and items[a - 1] >= pending[b - 1]) {
+                if (items[a - 1] == pending[b - 1]) {
+                    saw_dup = true;
+                    first_dup_idx = dst - 1;
+                }
                 dst -= 1;
                 a -= 1;
                 items[dst] = items[a];
@@ -98,14 +165,13 @@ pub const CodeHeap = struct {
                 items[dst] = pending[b];
             }
         }
-        // Remaining items[0..a] are already in place at items[0..dst] since dst == a.
 
-        // Deduplicate (pending may contain addresses already in sorted list)
-        if (items.len > 1) {
-            var write: usize = 1;
-            for (items[1..]) |v| {
+        if (saw_dup and items.len > 1) {
+            const start = if (first_dup_idx > 1) first_dup_idx - 1 else 1;
+            var write: usize = start;
+            for (items[start..]) |v| {
                 if (v != items[write - 1]) {
-                    items[write] = v;
+                    if (write != start or items[write] != v) items[write] = v;
                     write += 1;
                 }
             }
@@ -163,17 +229,21 @@ pub const CodeHeap = struct {
         return @intCast((block_addr - self.code_start) / layouts.data_alignment);
     }
 
-    pub fn updateScanFlags(self: *Self, al: std.mem.Allocator, block: *CodeBlock) void {
-        // Graceful degradation: without scan flags, all blocks are scanned (slower but correct)
+    pub fn setScanFlagsDirect(self: *Self, al: std.mem.Allocator, block: *CodeBlock, has_literals: bool, has_code_ptrs: bool) void {
         self.ensureScanFlags(al) catch return;
-        const flags = code_blocks_mod.scanRelocationFlags(block);
         const idx = self.blockIndex(block);
         if (self.scan_literals) |*set| {
-            if (flags.has_literals) set.set(idx) else set.unset(idx);
+            if (has_literals) set.set(idx) else set.unset(idx);
         }
         if (self.scan_code_ptrs) |*set| {
-            if (flags.has_code_ptrs) set.set(idx) else set.unset(idx);
+            if (has_code_ptrs) set.set(idx) else set.unset(idx);
         }
+    }
+
+    pub fn updateScanFlags(self: *Self, al: std.mem.Allocator, block: *CodeBlock) void {
+        // Graceful degradation: without scan flags, all blocks are scanned (slower but correct)
+        const flags = code_blocks_mod.scanRelocationFlags(block);
+        self.setScanFlagsDirect(al, block, flags.has_literals, flags.has_code_ptrs);
     }
 
     pub fn putUninitializedBlock(self: *Self, al: std.mem.Allocator, block_addr: Cell, literals_cell: Cell) !void {
@@ -245,6 +315,7 @@ pub const CodeHeap = struct {
     }
 
     fn removeFromAllBlocks(self: *Self, block_addr: Cell) void {
+        self.invalidateCallsiteCache();
         // Check pending first (swap-remove is O(1))
         for (self.pending_blocks.items, 0..) |addr, i| {
             if (addr == block_addr) {
@@ -252,17 +323,15 @@ pub const CodeHeap = struct {
                 return;
             }
         }
-        // Fall back to sorted list: O(log n) search + O(n) shift
-        const items = self.all_blocks_sorted.items;
-        const pos = std.sort.lowerBound(Cell, items, block_addr, layouts.orderCell);
-        if (pos < items.len and items[pos] == block_addr) {
-            _ = self.all_blocks_sorted.orderedRemove(pos);
-        }
+        // Tombstone in O(1) instead of O(n) orderedRemove; compacted lazily
+        // by flushPending() (and skipped via !block.isFree() in lookups).
+        self.tombstone_count += 1;
     }
 
     // Batch remove addresses from all_blocks_sorted.
     pub fn batchRemoveFromAllBlocks(self: *Self, removes: []const Cell) void {
         if (removes.len == 0) return;
+        self.invalidateCallsiteCache();
 
         if (!isNonDecreasing(removes)) {
             for (removes) |addr| {
@@ -295,6 +364,7 @@ pub const CodeHeap = struct {
     // Free a code block without removing from all_blocks.
     // Used for batch freeing where all_blocks is updated separately.
     pub fn freeBlockOnly(self: *Self, block: *CodeBlock) void {
+        self.invalidateCallsiteCache();
         self.remembered_sets.removeCodeBlock(block);
         self.removeScanFlags(block);
         const block_addr = @intFromPtr(block);
@@ -308,23 +378,27 @@ pub const CodeHeap = struct {
     }
 
     pub fn codeBlockForAddress(self: *Self, address: Cell) ?*CodeBlock {
-        // Check sorted list first (binary search)
+        // Check sorted list first (binary search); skip tombstoned free blocks.
         const blocks = self.all_blocks_sorted.items;
         if (blocks.len > 0) {
             const ub = std.sort.upperBound(Cell, blocks, address, layouts.orderCell);
             if (ub > 0) {
                 const block: *CodeBlock = @ptrFromInt(blocks[ub - 1]);
-                const block_end = blocks[ub - 1] + block.size();
-                if (address < block_end) return block;
+                if (!block.isFree()) {
+                    const block_end = blocks[ub - 1] + block.size();
+                    if (address < block_end) return block;
+                }
             }
         }
 
-        // Check pending blocks (linear scan — typically small)
+        // Check pending blocks (linear scan — bounded to <= 256)
         for (self.pending_blocks.items) |block_addr| {
             if (address >= block_addr) {
                 const block: *CodeBlock = @ptrFromInt(block_addr);
-                const block_end = block_addr + block.size();
-                if (address < block_end) return block;
+                if (!block.isFree()) {
+                    const block_end = block_addr + block.size();
+                    if (address < block_end) return block;
+                }
             }
         }
 
@@ -405,6 +479,7 @@ pub const CodeHeap = struct {
         }
 
         // Rebuild sorted array (pending is stale after full scan).
+        self.invalidateCallsiteCache();
         self.pending_blocks.clearRetainingCapacity();
         self.all_blocks_sorted.clearRetainingCapacity();
         try self.all_blocks_sorted.ensureTotalCapacity(alloc, count);

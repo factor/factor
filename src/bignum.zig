@@ -8,6 +8,33 @@ const objects = @import("objects.zig");
 const Cell = layouts.Cell;
 const Fixnum = layouts.Fixnum;
 
+// Möller–Granlund 2-by-1 reciprocal division (Algorithm 4, IEEE TC 2011).
+// Precompute once per divisor d_norm (with bit 63 set), then each 128÷64
+// step executes in ~2 multiplies instead of software __udivti3 / hardware divq.
+pub inline fn invertLimb64(d_norm: u64) u64 {
+    std.debug.assert((d_norm >> 63) == 1);
+    const num: u128 = (@as(u128, ~d_norm) << 64) | @as(u128, std.math.maxInt(u64));
+    return @intCast(num / d_norm);
+}
+
+pub inline fn divmodPreinv64(hi: u64, lo: u64, d_norm: u64, inv: u64) struct { q: u64, r: u64 } {
+    std.debug.assert((d_norm >> 63) == 1 and hi < d_norm);
+    const prod: u128 = @as(u128, inv) * hi + ((@as(u128, hi) << 64) | lo);
+    var q1: u64 = @truncate(prod >> 64);
+    const q0: u64 = @truncate(prod);
+    q1 +%= 1;
+    var r: u64 = lo -% (q1 *% d_norm);
+    if (r > q0) {
+        q1 -%= 1;
+        r +%= d_norm;
+    }
+    if (r >= d_norm) {
+        q1 +%= 1;
+        r -%= d_norm;
+    }
+    return .{ .q = q1, .r = r };
+}
+
 // Native 128÷64 division using x86_64 divq instruction.
 // On x86_64, hardware divq divides rdx:rax by a 64-bit operand.
 pub fn divmod128by64(hi: u64, lo: u64, divisor: u64) struct { q: u64, r: u64 } {
@@ -561,7 +588,6 @@ pub fn square(vm: *FactorVM, x_in: *const Bignum) !*Bignum {
     else
         empty[0..];
     defer if (scratch_size > 0) vm.allocator.free(scratch);
-    if (scratch_size > 0) @memset(scratch, 0);
     squareDigits(x_digits, z_digits, scratch);
 
     return trim(vm, z);
@@ -661,14 +687,71 @@ pub fn shift(vm: *FactorVM, x: *const Bignum, shift_amt: Fixnum) !*Bignum {
     if (shift_amt > 0) {
         return shiftLeft(vm, x, @intCast(shift_amt));
     } else {
-        // Arithmetic right shift for negative numbers:
+        // Single-pass arithmetic right shift for negative numbers:
+        // (-M) >> s = -((M >> s) + (any shifted-out bit != 0))
         if (x.isNegative()) {
-            const not_x = try bitNot(vm, x);
-            const shifted = try shiftRight(vm, not_x, @intCast(-shift_amt));
-            return bitNot(vm, shifted);
+            return shiftRightNegative(vm, x, @intCast(-shift_amt));
         }
         return shiftRight(vm, x, @intCast(-shift_amt));
     }
+}
+
+fn shiftRightNegative(vm: *FactorVM, x_in: *const Bignum, shift_amt: Cell) !*Bignum {
+    var x_cell: Cell = layouts.tagBignum(@constCast(x_in));
+    std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
+    vm.data_roots.appendAssumeCapacity(&x_cell);
+    defer _ = vm.data_roots.pop();
+
+    const len = x_in.length();
+    const digit_shift = shift_amt / DIGIT_BITS;
+    const bit_shift: layouts.CellShift = @intCast(shift_amt % DIGIT_BITS);
+
+    if (digit_shift >= len) {
+        // M > 0 and all bits are shifted out => -1
+        return cachedBignum(vm, .bignum_neg_one) orelse allocBignumWithDigit(vm, 1, true, 1);
+    }
+
+    const res_len = len - digit_shift;
+    const result = try allocBignum(vm, res_len + 1, true);
+    const x: *const Bignum = @ptrFromInt(layouts.UNTAG(x_cell));
+    const src = x.digits();
+    const dst = result.digits();
+
+    var carry: Cell = 0;
+    for (0..digit_shift) |i| {
+        if (src[i] != 0) {
+            carry = 1;
+            break;
+        }
+    }
+    if (carry == 0 and bit_shift > 0) {
+        const low_mask: Cell = (@as(Cell, 1) << bit_shift) - 1;
+        if ((src[digit_shift] & low_mask) != 0) {
+            carry = 1;
+        }
+    }
+
+    if (bit_shift == 0) {
+        for (0..res_len) |i| {
+            const sum = src[digit_shift + i] + carry;
+            dst[i] = sum & DIGIT_MASK;
+            carry = sum >> DIGIT_BITS;
+        }
+    } else {
+        const inv_shift: layouts.CellShift = @intCast(DIGIT_BITS - @as(usize, bit_shift));
+        for (0..res_len - 1) |i| {
+            const low = src[digit_shift + i] >> bit_shift;
+            const high = (src[digit_shift + i + 1] << inv_shift) & DIGIT_MASK;
+            const sum = (low | high) + carry;
+            dst[i] = sum & DIGIT_MASK;
+            carry = sum >> DIGIT_BITS;
+        }
+        const last = (src[len - 1] >> bit_shift) + carry;
+        dst[res_len - 1] = last & DIGIT_MASK;
+        carry = last >> DIGIT_BITS;
+    }
+    dst[res_len] = carry;
+    return trim(vm, result);
 }
 
 // Bignum bitwise operations. Sign-case routing is identical for all three
@@ -1119,41 +1202,50 @@ pub fn gcd(vm: *FactorVM, a: *const Bignum, b: *const Bignum) !*Bignum {
 
         const top_a = a_digits[size_a - 1];
         const nbits: layouts.CellShift = @intCast((@bitSizeOf(Cell) - 1) - @clz(top_a));
-        const shift_left: u7 = @intCast(DIGIT_BITS - nbits);
+        const shift_left: layouts.CellShift = @intCast(DIGIT_BITS - nbits);
 
-        var x: TwoDigit = (@as(TwoDigit, @intCast(a_digits[size_a - 1])) << shift_left) |
-            @as(TwoDigit, @intCast(a_digits[size_a - 2] >> nbits));
-        var y: TwoDigit = 0;
+        // Keep Lehmer inner-loop values in Cell (u64 on 64-bit, u32 on 32-bit):
+        // 2^(W-2) <= x < 2^(W-1), 0 <= y <= x, and A, B, C, D <= x_0 < 2^(W-1),
+        // so x + (A - 1) < 2^W and hardware udiv replaces i128 __divti3.
+        var x: Cell = (a_digits[size_a - 1] << shift_left) | (a_digits[size_a - 2] >> nbits);
+        var y: Cell = 0;
         if (size_b >= size_a - 1) {
-            y |= @as(TwoDigit, @intCast(b_digits[size_a - 2] >> nbits));
+            y |= b_digits[size_a - 2] >> nbits;
         }
         if (size_b >= size_a) {
-            y |= @as(TwoDigit, @intCast(b_digits[size_a - 1])) << shift_left;
+            y |= b_digits[size_a - 1] << shift_left;
         }
 
-        var A: TwoDigit = 1;
-        var B: TwoDigit = 0;
-        var C: TwoDigit = 0;
-        var D: TwoDigit = 1;
+        var A_c: Cell = 1;
+        var B_c: Cell = 0;
+        var C_c: Cell = 0;
+        var D_c: Cell = 1;
         var k: usize = 0;
         while (true) : (k += 1) {
-            const yc = y - C;
+            const yc = y - C_c;
             if (yc == 0) break;
 
-            const q = @divTrunc(x + (A - 1), yc);
-            const s = B + (q * D);
-            const t = x - (q * y);
-            if (s > t) break;
+            const q: Cell = (x + (A_c - 1)) / yc;
+            const qy: u128 = @as(u128, q) * @as(u128, y);
+            if (qy > x) break;
+            const t: Cell = x - @as(Cell, @intCast(qy));
+            const s_wide: u128 = @as(u128, B_c) + @as(u128, q) * @as(u128, D_c);
+            if (s_wide > t) break;
+            const s_c: Cell = @intCast(s_wide);
 
             x = y;
             y = t;
 
-            const t2 = A + (q * C);
-            A = D;
-            B = C;
-            C = s;
-            D = t2;
+            const t2: Cell = @intCast(@as(u128, A_c) + @as(u128, q) * @as(u128, C_c));
+            A_c = D_c;
+            B_c = C_c;
+            C_c = s_c;
+            D_c = t2;
         }
+        const A: TwoDigit = @intCast(A_c);
+        const B: TwoDigit = @intCast(B_c);
+        const C: TwoDigit = @intCast(C_c);
+        const D: TwoDigit = @intCast(D_c);
 
         if (k == 0) {
             // No Lehmer progress: take one full Euclidean step, a,b = b, a mod b.
@@ -1286,25 +1378,22 @@ pub fn testBit(x: *const Bignum, bit: Cell) bool {
     // rather than by the caller-supplied (arbitrarily large) bit index.
     if (digit_index >= len) return true;
 
-    var borrow: Cell = 1;
-    for (0..digit_index + 1) |i| {
-        const d = x.getDigit(i);
-        if (d >= borrow) {
-            if (i == digit_index) {
-                // (d - borrow) inverted, test bit
-                const tc_digit = (~(d - borrow)) & DIGIT_MASK;
-                return ((tc_digit >> bit_index) & 1) != 0;
-            }
-            borrow = 0;
-        } else {
-            if (i == digit_index) {
-                const tc_digit = (~((d +% RADIX -% borrow) & DIGIT_MASK)) & DIGIT_MASK;
-                return ((tc_digit >> bit_index) & 1) != 0;
-            }
-            borrow = 1;
+    // Borrow from subtracting 1 reaches digit_index iff all lower digits are 0.
+    // Breaking on the first non-zero lower digit makes this O(1) in the common case.
+    const digits = x.digits();
+    var borrow = true;
+    for (0..digit_index) |i| {
+        if (digits[i] != 0) {
+            borrow = false;
+            break;
         }
     }
-    unreachable; // loop covers 0..=digit_index and digit_index < len
+    const d = digits[digit_index];
+    const tc_digit: Cell = if (borrow)
+        (if (d == 0) 0 else (~(d - 1)) & DIGIT_MASK)
+    else
+        (~d) & DIGIT_MASK;
+    return ((tc_digit >> bit_index) & 1) != 0;
 }
 
 // Helper functions for VM-based allocation
@@ -1636,64 +1725,108 @@ fn schoolbookSquareDigits(x: []const Cell, r: []Cell) void {
 }
 
 // Add digit arrays: r = a + b, return carry (0 or 1).
-// a.len >= b.len. r.len >= a.len. Excess r digits are propagated into.
+// a.len >= b.len. r.len >= a.len.
 fn addDigits(a: []const Cell, b: []const Cell, r: []Cell) Cell {
     std.debug.assert(a.len >= b.len);
     std.debug.assert(r.len >= a.len);
-    var carry: u128 = 0;
+    var carry: Cell = 0;
     for (0..b.len) |i| {
-        carry += @as(u128, a[i]) + @as(u128, b[i]);
-        r[i] = @truncate(carry & DIGIT_MASK);
-        carry >>= DIGIT_BITS;
+        const sum = a[i] + b[i] + carry;
+        r[i] = sum & DIGIT_MASK;
+        carry = sum >> DIGIT_BITS;
     }
     for (b.len..a.len) |i| {
-        carry += @as(u128, a[i]);
-        r[i] = @truncate(carry & DIGIT_MASK);
-        carry >>= DIGIT_BITS;
+        const sum = a[i] + carry;
+        r[i] = sum & DIGIT_MASK;
+        carry = sum >> DIGIT_BITS;
     }
-    return @truncate(carry);
+    return carry;
 }
 
 // Add into: r += a, shifted by offset digits. r.len must be large enough.
 fn addInto(r: []Cell, a: []const Cell, offset: usize) void {
-    var carry: u128 = 0;
+    var carry: Cell = 0;
     for (0..a.len) |i| {
-        carry += @as(u128, r[offset + i]) + @as(u128, a[i]);
-        r[offset + i] = @truncate(carry & DIGIT_MASK);
-        carry >>= DIGIT_BITS;
+        const sum = r[offset + i] + a[i] + carry;
+        r[offset + i] = sum & DIGIT_MASK;
+        carry = sum >> DIGIT_BITS;
     }
     var k: usize = offset + a.len;
     while (carry != 0 and k < r.len) : (k += 1) {
-        carry += @as(u128, r[k]);
-        r[k] = @truncate(carry & DIGIT_MASK);
-        carry >>= DIGIT_BITS;
+        const sum = r[k] + carry;
+        r[k] = sum & DIGIT_MASK;
+        carry = sum >> DIGIT_BITS;
     }
 }
 
 // Subtract from: r -= a, shifted by offset digits.
 fn subtractFrom(r: []Cell, a: []const Cell, offset: usize) void {
-    var borrow: i128 = 0;
+    var borrow: SignedDigit = 0;
     for (0..a.len) |i| {
-        borrow += @as(i128, r[offset + i]) - @as(i128, a[i]);
-        if (borrow >= 0) {
-            r[offset + i] = @intCast(@as(u128, @bitCast(borrow)) & DIGIT_MASK);
-            borrow >>= DIGIT_BITS;
+        const diff: SignedDigit = @as(SignedDigit, @intCast(r[offset + i])) - @as(SignedDigit, @intCast(a[i])) - borrow;
+        if (diff < 0) {
+            r[offset + i] = @intCast(diff + @as(SignedDigit, @intCast(RADIX)));
+            borrow = 1;
         } else {
-            r[offset + i] = @intCast(@as(u128, @bitCast(borrow + @as(i128, RADIX))) & DIGIT_MASK);
-            borrow = -1;
+            r[offset + i] = @intCast(diff);
+            borrow = 0;
         }
     }
     var k: usize = offset + a.len;
     while (borrow != 0 and k < r.len) : (k += 1) {
-        borrow += @as(i128, r[k]);
-        if (borrow >= 0) {
-            r[k] = @intCast(@as(u128, @bitCast(borrow)) & DIGIT_MASK);
-            borrow >>= DIGIT_BITS;
+        const diff: SignedDigit = @as(SignedDigit, @intCast(r[k])) - borrow;
+        if (diff < 0) {
+            r[k] = @intCast(diff + @as(SignedDigit, @intCast(RADIX)));
+            borrow = 1;
         } else {
-            r[k] = @intCast(@as(u128, @bitCast(borrow + @as(i128, RADIX))) & DIGIT_MASK);
-            borrow = -1;
+            r[k] = @intCast(diff);
+            borrow = 0;
         }
     }
+}
+
+fn cmpDigits(a_in: []const Cell, b_in: []const Cell) std.math.Order {
+    const a = a_in[0..effectiveLen(a_in)];
+    const b = b_in[0..effectiveLen(b_in)];
+    if (a.len != b.len) return std.math.order(a.len, b.len);
+    var i = a.len;
+    while (i > 0) {
+        i -= 1;
+        if (a[i] != b[i]) return std.math.order(a[i], b[i]);
+    }
+    return .eq;
+}
+
+fn absDiffDigits(a_in: []const Cell, b_in: []const Cell, out: []Cell) usize {
+    var a = a_in;
+    var b = b_in;
+    if (cmpDigits(a, b) == .lt) {
+        const tmp = a;
+        a = b;
+        b = tmp;
+    }
+    var borrow: SignedDigit = 0;
+    for (0..b.len) |i| {
+        const diff: SignedDigit = @as(SignedDigit, @intCast(a[i])) - @as(SignedDigit, @intCast(b[i])) - borrow;
+        if (diff < 0) {
+            out[i] = @intCast(diff + @as(SignedDigit, @intCast(RADIX)));
+            borrow = 1;
+        } else {
+            out[i] = @intCast(diff);
+            borrow = 0;
+        }
+    }
+    for (b.len..a.len) |i| {
+        const diff: SignedDigit = @as(SignedDigit, @intCast(a[i])) - borrow;
+        if (diff < 0) {
+            out[i] = @intCast(diff + @as(SignedDigit, @intCast(RADIX)));
+            borrow = 1;
+        } else {
+            out[i] = @intCast(diff);
+            borrow = 0;
+        }
+    }
+    return effectiveLen(out[0..a.len]);
 }
 
 // Effective length of a digit slice (strip trailing zeros).
@@ -1708,8 +1841,21 @@ fn mulDigits(x_in: []const Cell, y_in: []const Cell, r: []Cell, scratch: []Cell)
     const x = x_in[0..effectiveLen(x_in)];
     const y = y_in[0..effectiveLen(y_in)];
     if (x.len == 0 or y.len == 0) return;
-    if (@max(x.len, y.len) < KARATSUBA_THRESHOLD) {
+    if (@min(x.len, y.len) < KARATSUBA_THRESHOLD) {
         schoolbookMulDigits(x, y, r);
+    } else if (x.len >= 2 * y.len) {
+        const chunk_buf = scratch[0 .. 2 * y.len];
+        const deeper = scratch[2 * y.len ..];
+        var offset: usize = 0;
+        while (offset < x.len) {
+            const chunk = @min(y.len, x.len - offset);
+            @memset(chunk_buf[0 .. chunk + y.len], 0);
+            mulDigits(x[offset .. offset + chunk], y, chunk_buf[0 .. chunk + y.len], deeper);
+            addInto(r, chunk_buf[0..effectiveLen(chunk_buf[0 .. chunk + y.len])], offset);
+            offset += chunk;
+        }
+    } else if (y.len >= 2 * x.len) {
+        mulDigits(y, x, r, scratch);
     } else {
         karatsubaMulDigits(x, y, r, scratch);
     }
@@ -1728,12 +1874,10 @@ fn squareDigits(x_in: []const Cell, r: []Cell, scratch: []Cell) void {
 
 // Karatsuba multiplication on raw digit arrays.
 // r must be zeroed, r.len >= x.len + y.len.
-// scratch must have at least karatsubaScratchSize(max(x.len, y.len)) elements.
 fn karatsubaMulDigits(x: []const Cell, y: []const Cell, r: []Cell, scratch: []Cell) void {
-    std.debug.assert(x.len >= KARATSUBA_THRESHOLD or y.len >= KARATSUBA_THRESHOLD);
-    std.debug.assert(x.len > 0 and y.len > 0);
+    std.debug.assert(x.len >= KARATSUBA_THRESHOLD and y.len >= KARATSUBA_THRESHOLD);
 
-    // Split at half the larger operand
+    // Split at half the larger operand (operands are balanced: max < 2 * min)
     const k = @max(x.len, y.len) / 2;
 
     // x = x1*B^k + x0, y = y1*B^k + y0
@@ -1764,8 +1908,6 @@ fn karatsubaMulDigits(x: []const Cell, y: []const Cell, r: []Cell, scratch: []Ce
     }
 
     // Compute x0+x1 and y0+y1
-    @memset(sum_x, 0);
-    @memset(sum_y, 0);
     if (x0.len >= x1.len) {
         sum_x[x0.len] = addDigits(x0, x1, sum_x[0..x0.len]);
     } else {
@@ -1784,9 +1926,7 @@ fn karatsubaMulDigits(x: []const Cell, y: []const Cell, r: []Cell, scratch: []Ce
     mulDigits(sx, sy, z1_buf, deeper);
 
     // z1 = z1_buf - z0 - z2, then add z1 << k into result
-    // z1_buf -= z0 (which is in r[0..z0_len])
     subtractFrom(z1_buf, r[0..z0_len], 0);
-    // z1_buf -= z2 (which is in r[2k..])
     if (x1.len > 0 and y1.len > 0) {
         const z2_start = 2 * k;
         const z2_len = x1.len + y1.len;
@@ -1797,57 +1937,37 @@ fn karatsubaMulDigits(x: []const Cell, y: []const Cell, r: []Cell, scratch: []Ce
     addInto(r, z1_buf[0..effectiveLen(z1_buf)], k);
 }
 
-// Karatsuba squaring on raw digit arrays (2 recursive calls instead of 3).
-// r must be zeroed, r.len >= 2 * x.len.
+// 3-square Karatsuba squaring: x^2 = z2*B^(2k) + (z0 + z2 - |x1-x0|^2)*B^k + z0.
+// Uses 3 recursive squares (~1.5x leaf cost) instead of 2 squares + 1 multiply (~2.0x).
 fn karatsubaSquareDigits(x: []const Cell, r: []Cell, scratch: []Cell) void {
     std.debug.assert(x.len >= KARATSUBA_THRESHOLD);
 
     const k = x.len / 2;
-
-    // x = x1*B^k + x0
     const x0 = x[0..k];
     const x1 = x[k..];
+    const n1 = x1.len;
 
-    // Scratch layout: [z1_product (2*(k+1)) | deeper...]
-    const z1_len = (x0.len + x1.len) + (x0.len + x1.len);
-    const z1_buf = scratch[0..z1_len];
-    const deeper = scratch[z1_len..];
+    // Scratch layout: [diff (n1) | zd (2*n1) | mid (2*n1 + 1) | deeper...]
+    const diff = scratch[0..n1];
+    const zd = scratch[n1 .. 3 * n1];
+    const mid_len = 2 * n1 + 1;
+    const mid = scratch[3 * n1 .. 3 * n1 + mid_len];
+    const deeper = scratch[3 * n1 + mid_len ..];
 
-    // z0 = x0² (in r[0..2k])
+    // z0 = x0^2 (in r[0..2k]), z2 = x1^2 (in r[2k..2*x.len])
     squareDigits(x0, r[0 .. 2 * k], deeper);
+    squareDigits(x1, r[2 * k .. 2 * k + 2 * n1], deeper);
 
-    // z2 = x1² (in r[2k..])
-    if (x1.len > 0) {
-        squareDigits(x1, r[2 * k .. 2 * k + 2 * x1.len], deeper);
-    }
+    // zd = |x1 - x0|^2
+    const dlen = absDiffDigits(x1, x0, diff);
+    @memset(zd[0 .. 2 * dlen], 0);
+    squareDigits(diff[0..dlen], zd[0 .. 2 * dlen], deeper);
 
-    // z1 = 2 * x0 * x1, add shifted by k
-    // Compute x0 * x1 into z1_buf, then double and add
-    const cross_len = x0.len + x1.len;
-    @memset(z1_buf[0..cross_len], 0);
-    mulDigits(x0, x1, z1_buf[0..cross_len], deeper);
+    // mid = z0 + z2 - zd = 2 * x0 * x1
+    mid[2 * n1] = addDigits(r[2 * k .. 2 * k + 2 * n1], r[0 .. 2 * k], mid[0 .. 2 * n1]);
+    subtractFrom(mid, zd[0 .. 2 * dlen], 0);
 
-    // Double z1 (shift left by 1 bit within digits)
-    const cross = z1_buf[0..cross_len];
-    var carry: Cell = 0;
-    for (0..cross_len) |i| {
-        const doubled: u128 = @as(u128, cross[i]) * 2 + carry;
-        cross[i] = @truncate(doubled & DIGIT_MASK);
-        carry = @truncate(doubled >> DIGIT_BITS);
-    }
-
-    // r += 2*x0*x1 << k
-    addInto(r, cross[0..effectiveLen(cross)], k);
-    if (carry != 0) {
-        // Propagate the carry from doubling
-        var pos = k + cross_len;
-        var c: u128 = carry;
-        while (c != 0 and pos < r.len) : (pos += 1) {
-            c += @as(u128, r[pos]);
-            r[pos] = @truncate(c & DIGIT_MASK);
-            c >>= DIGIT_BITS;
-        }
-    }
+    addInto(r, mid[0..effectiveLen(mid)], k);
 }
 
 // Compute scratch space needed for Karatsuba. O(n) total across recursion.
@@ -1880,14 +2000,16 @@ fn multiplyUnsigned(vm: *FactorVM, x_in: *const Bignum, y_in: *const Bignum, neg
     const y_digits = y.digits()[0..y_len];
     const r_digits = r.digits()[0..r_len];
 
-    const scratch_size = karatsubaScratchSize(@max(x_len, y_len));
+    const scratch_size = if (@min(x_len, y_len) >= KARATSUBA_THRESHOLD)
+        karatsubaScratchSize(@min(x_len, y_len)) * 2
+    else
+        0;
     var empty = [_]Cell{};
     const scratch = if (scratch_size > 0)
         vm.allocator.alloc(Cell, scratch_size) catch return error.OutOfMemory
     else
         empty[0..];
     defer if (scratch_size > 0) vm.allocator.free(scratch);
-    if (scratch_size > 0) @memset(scratch, 0);
     mulDigits(x_digits, y_digits, r_digits, scratch);
 
     return trim(vm, r);
@@ -1972,13 +2094,32 @@ fn divideBySingleDigitRemainderOnly(vm: *FactorVM, numerator_in: *const Bignum, 
 
     const rem = if (divisor < RADIX_ROOT) blk: {
         var rem_acc: Cell = 0;
+        const n_digits = numerator.digits();
         var i: Cell = n_len;
         while (i > 0) {
             i -= 1;
-            const two_digits = numerator.getDigit(i);
+            const two_digits = n_digits[i];
             const num_high = (rem_acc << HALF_DIGIT_BITS) | (two_digits >> HALF_DIGIT_BITS);
             const num_low = ((num_high % divisor) << HALF_DIGIT_BITS) | (two_digits & HALF_DIGIT_MASK);
             rem_acc = num_low % divisor;
+        }
+        break :blk rem_acc;
+    } else if (comptime @sizeOf(Cell) == 8) blk: {
+        const sh: u6 = @intCast(@clz(divisor));
+        const d_norm: u64 = divisor << sh;
+        const d_inv: u64 = invertLimb64(d_norm);
+        const rshift_digit: u6 = @intCast(@as(u7, 64) - sh);
+        const lshift_rem: u6 = @intCast(sh - 2);
+        const n_digits = numerator.digits();
+        var rem_acc: u64 = 0;
+        var i: Cell = n_len;
+        while (i > 0) {
+            i -= 1;
+            const digit: u64 = n_digits[i];
+            const hi: u64 = (rem_acc << lshift_rem) | (digit >> rshift_digit);
+            const lo: u64 = digit << sh;
+            const res = divmodPreinv64(hi, lo, d_norm, d_inv);
+            rem_acc = res.r >> sh;
         }
         break :blk rem_acc;
     } else blk: {
@@ -2000,30 +2141,49 @@ fn divideBySingleDigitRemainderOnly(vm: *FactorVM, numerator_in: *const Bignum, 
 }
 
 // Half-digit division for small denominators (< RADIX_ROOT).
-// two half-digits and divided separately using pure 64-bit arithmetic.
-// This avoids 128-bit division which is slow under Rosetta 2.
 fn scaleDownHalfDigit(numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
     std.debug.assert(divisor > 0 and divisor < RADIX_ROOT);
+    const n_digits = numerator.digits();
+    const q_digits = q.digits();
     var rem_acc: Cell = 0;
     var i: Cell = n_len;
     while (i > 0) {
         i -= 1;
-        const two_digits = numerator.getDigit(i);
-        // High half: (remainder << HALF_DIGIT_BITS) | high_half_of_digit
+        const two_digits = n_digits[i];
         const num_high = (rem_acc << HALF_DIGIT_BITS) | (two_digits >> HALF_DIGIT_BITS);
         const q_high = num_high / divisor;
-        // Low half: (remainder_of_high << HALF_DIGIT_BITS) | low_half_of_digit
         const num_low = ((num_high % divisor) << HALF_DIGIT_BITS) | (two_digits & HALF_DIGIT_MASK);
         const q_low = num_low / divisor;
         rem_acc = num_low % divisor;
-        q.setDigit(i, (q_high << HALF_DIGIT_BITS) | q_low);
+        q_digits[i] = (q_high << HALF_DIGIT_BITS) | q_low;
     }
     return rem_acc;
 }
 
 // Full-precision division for large single-digit denominators (>= RADIX_ROOT).
-// Uses 128-bit arithmetic via native divq or software fallback.
+// Uses Möller–Granlund precomputed reciprocal on 64-bit platforms.
 fn scaleDownFull(numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
+    if (comptime @sizeOf(Cell) == 8) {
+        const sh: u6 = @intCast(@clz(divisor));
+        const d_norm: u64 = divisor << sh;
+        const d_inv: u64 = invertLimb64(d_norm);
+        const rshift_digit: u6 = @intCast(@as(u7, 64) - sh);
+        const lshift_rem: u6 = @intCast(sh - 2);
+        const n_digits = numerator.digits();
+        const q_digits = q.digits();
+        var rem: u64 = 0;
+        var i: Cell = n_len;
+        while (i > 0) {
+            i -= 1;
+            const digit: u64 = n_digits[i];
+            const hi: u64 = (rem << lshift_rem) | (digit >> rshift_digit);
+            const lo: u64 = digit << sh;
+            const res = divmodPreinv64(hi, lo, d_norm, d_inv);
+            q_digits[i] = res.q;
+            rem = res.r >> sh;
+        }
+        return rem;
+    }
     var rem: Cell = 0;
     var i: Cell = n_len;
     while (i > 0) {
@@ -2069,7 +2229,7 @@ fn divideKnuthCore(
     comptime want_q: bool,
     comptime want_r: bool,
 ) !KnuthCoreResult {
-    // Root both inputs to protect from GC
+    // Root both inputs to protect from GC during output allocation.
     var num_cell: Cell = layouts.tagBignum(@constCast(numerator_in));
     var den_cell: Cell = layouts.tagBignum(@constCast(denominator_in));
     std.debug.assert(vm.data_roots.capacity - vm.data_roots.items.len >= 2);
@@ -2082,79 +2242,92 @@ fn divideKnuthCore(
     const d_len = denominator_in.length();
     const q_len = n_len - d_len + 1;
 
-    // Step D1: Normalize - find shift to make top digit of denominator >= RADIX/2
+    // Step D1: Normalize — find shift to make top digit of denominator >= RADIX/2.
     const top_d = denominator_in.getDigit(d_len - 1);
     const bitlen: layouts.CellShift = @intCast(@bitSizeOf(Cell) - @clz(top_d));
     const norm_shift: layouts.CellShift = @intCast(DIGIT_BITS - bitlen);
 
-    // Shift numerator and denominator for normalization (may GC)
-    var u_cell: Cell = undefined;
-    if (norm_shift > 0) {
-        const u_ptr = try shiftLeft(vm, @as(*const Bignum, @ptrFromInt(layouts.UNTAG(num_cell))), norm_shift);
-        u_cell = layouts.tagBignum(u_ptr);
-    } else {
-        u_cell = num_cell;
-    }
-    std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
-    vm.data_roots.appendAssumeCapacity(&u_cell);
-    defer _ = vm.data_roots.pop();
-
-    var vv_cell: Cell = undefined;
-    if (norm_shift > 0) {
-        const vv_ptr = try shiftLeft(vm, @as(*const Bignum, @ptrFromInt(layouts.UNTAG(den_cell))), norm_shift);
-        vv_cell = layouts.tagBignum(vv_ptr);
-    } else {
-        vv_cell = den_cell;
-    }
-    std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
-    vm.data_roots.appendAssumeCapacity(&vv_cell);
-    defer _ = vm.data_roots.pop();
-
+    // Allocate output quotient up front (before deriving raw digit pointers).
     var q_cell: Cell = 0;
     if (comptime want_q) {
-        const q = try allocBignumZeroed(vm, q_len, q_negative);
+        const q = try allocBignum(vm, q_len, q_negative);
         q_cell = layouts.tagBignum(q);
     }
     std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
     vm.data_roots.appendAssumeCapacity(&q_cell);
     defer _ = vm.data_roots.pop();
 
-    // Create working copy of numerator with extra digit (may GC)
-    const u_for_len: *const Bignum = @ptrFromInt(layouts.UNTAG(u_cell));
-    const work_len = u_for_len.length() + 1;
-    const work = try allocBignumZeroed(vm, work_len, false);
-    var work_cell: Cell = layouts.tagBignum(work);
-    std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
-    vm.data_roots.appendAssumeCapacity(&work_cell);
-    defer _ = vm.data_roots.pop();
+    // Stack/scratch working buffers for normalized dividend (n_len + 1) and
+    // divisor (d_len): avoids allocating temporary Factor-heap bignums!
+    const STACK_CAP = 128;
+    var u_stack: [STACK_CAP]Cell = undefined;
+    var v_stack: [STACK_CAP]Cell = undefined;
+    const u_needed = n_len + 1;
+    const u_heap = if (u_needed > STACK_CAP)
+        vm.allocator.alloc(Cell, u_needed) catch return error.OutOfMemory
+    else
+        null;
+    defer if (u_heap) |buf| vm.allocator.free(buf);
+    const v_heap = if (norm_shift > 0 and d_len > STACK_CAP)
+        vm.allocator.alloc(Cell, d_len) catch return error.OutOfMemory
+    else
+        null;
+    defer if (v_heap) |buf| vm.allocator.free(buf);
 
-    // Re-derive u after work allocation, copy digits
-    const u_final: *const Bignum = @ptrFromInt(layouts.UNTAG(u_cell));
-    for (0..u_final.length()) |i| {
-        work.setDigit(i, u_final.getDigit(i));
+    const work: []Cell = if (u_heap) |buf| buf else u_stack[0..u_needed];
+
+    // Re-derive inputs after potential GC in allocBignum(q).
+    const num_live: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
+    const den_live: *const Bignum = @ptrFromInt(layouts.UNTAG(den_cell));
+    const num_digits = num_live.digits();
+    const den_digits = den_live.digits();
+
+    var v_digits: [*]const Cell = undefined;
+    if (norm_shift == 0) {
+        @memcpy(work[0..n_len], num_digits[0..n_len]);
+        work[n_len] = 0;
+        v_digits = den_digits;
+    } else {
+        const rshift: layouts.CellShift = @intCast(DIGIT_BITS - norm_shift);
+        var carry: Cell = 0;
+        for (0..n_len) |i| {
+            const d = num_digits[i];
+            work[i] = ((d << norm_shift) | carry) & DIGIT_MASK;
+            carry = d >> rshift;
+        }
+        work[n_len] = carry;
+
+        const v_buf: []Cell = if (v_heap) |buf| buf else v_stack[0..d_len];
+        carry = 0;
+        for (0..d_len) |i| {
+            const d = den_digits[i];
+            v_buf[i] = ((d << norm_shift) | carry) & DIGIT_MASK;
+            carry = d >> rshift;
+        }
+        v_digits = v_buf.ptr;
     }
 
-    // Re-derive vv for the main loop
-    var vv: *const Bignum = @ptrFromInt(layouts.UNTAG(vv_cell));
+    const v1 = v_digits[d_len - 1];
+    const v2 = if (d_len > 1) v_digits[d_len - 2] else 0;
 
-    // Get top two digits of divisor for quotient estimation
-    const v1 = vv.getDigit(d_len - 1);
-    const v2 = if (d_len > 1) vv.getDigit(d_len - 2) else 0;
+    // Precompute Möller–Granlund reciprocal of v1 << 2 once for all q_len steps.
+    const v1_norm: u64 = if (comptime @sizeOf(Cell) == 8) @as(u64, v1) << 2 else 0;
+    const v1_inv: u64 = if (comptime @sizeOf(Cell) == 8) invertLimb64(v1_norm) else 0;
 
-    var q_ptr: *Bignum = undefined;
+    var q_digits: [*]Cell = undefined;
     if (comptime want_q) {
-        q_ptr = @ptrFromInt(layouts.UNTAG(q_cell));
+        const q_ptr: *Bignum = @ptrFromInt(layouts.UNTAG(q_cell));
+        q_digits = q_ptr.digits();
     }
-    var work_ptr: *Bignum = @ptrFromInt(layouts.UNTAG(work_cell));
 
-    // Step D2-D7: Main division loop (no allocations)
+    // Step D2-D7: Main division loop (zero heap allocations, raw pointer access).
     var j: Cell = q_len;
     while (j > 0) {
         j -= 1;
 
-        // Step D3: Calculate estimate quotient digit (qhat)
-        const uj = work_ptr.getDigit(j + d_len);
-        const uj1 = work_ptr.getDigit(j + d_len - 1);
+        const uj = work[j + d_len];
+        const uj1 = work[j + d_len - 1];
+        const uj2 = if (j + d_len >= 2) work[j + d_len - 2] else 0;
 
         var qhat: Cell = undefined;
         var rhat: u128 = undefined;
@@ -2162,6 +2335,10 @@ fn divideKnuthCore(
         if (uj >= v1) {
             qhat = RADIX - 1;
             rhat = @as(u128, uj1) + @as(u128, v1);
+        } else if (comptime @sizeOf(Cell) == 8) {
+            const res = divmodPreinv64(uj, uj1 << 2, v1_norm, v1_inv);
+            qhat = res.q;
+            rhat = res.r >> 2;
         } else {
             const two_digits: u128 = (@as(u128, uj) << DIGIT_BITS) | uj1;
             qhat = @intCast(two_digits / v1);
@@ -2169,94 +2346,90 @@ fn divideKnuthCore(
         }
 
         // Step D3 (continued): Refine estimate
-        while (true) {
-            // Check if qhat is too large
-            const uj2 = if (j + d_len >= 2) work_ptr.getDigit(j + d_len - 2) else 0;
+        while (rhat < (@as(u128, 1) << DIGIT_BITS)) {
+            const prod: u128 = @as(u128, qhat) * v2;
+            const comparand: u128 = (rhat << DIGIT_BITS) | uj2;
+            if (prod <= comparand) break;
+            qhat -= 1;
+            rhat += v1;
+        }
 
-            // Check: qhat * v2 > (rhat << DIGIT_BITS) + uj2
-            if (rhat < (@as(u128, 1) << DIGIT_BITS)) {
-                const prod: u128 = @as(u128, qhat) * v2;
-                const comparand: u128 = (rhat << DIGIT_BITS) + uj2;
-                if (prod > comparand) {
-                    qhat -= 1;
-                    rhat += v1;
-                    continue;
-                }
-            }
-            break;
+        if (qhat == 0) {
+            if (comptime want_q) q_digits[j] = 0;
+            continue;
         }
 
         // Step D4: Multiply and subtract
         var borrow: SignedDigit = 0;
-        var k: Cell = 0;
-        while (k < d_len) : (k += 1) {
-            const prod: u128 = @as(u128, qhat) * vv.getDigit(k);
-            const prod_low: SignedDigit = @as(SignedDigit, @truncate(@as(i128, @bitCast(prod)) & @as(i128, @bitCast(@as(u128, DIGIT_MASK)))));
-            const work_digit: SignedDigit = @bitCast(work_ptr.getDigit(j + k));
+        const w_slice = work[j..];
+        for (0..d_len) |k| {
+            const prod: u128 = @as(u128, qhat) * v_digits[k];
+            const prod_low: SignedDigit = @bitCast(@as(Cell, @truncate(prod)) & DIGIT_MASK);
+            const prod_high: SignedDigit = @bitCast(@as(Cell, @truncate(prod >> DIGIT_BITS)));
+            const work_digit: SignedDigit = @bitCast(w_slice[k]);
             const sub: SignedDigit = work_digit -% prod_low -% borrow;
-
-            work_ptr.setDigit(j + k, @bitCast(sub & @as(SignedDigit, @bitCast(DIGIT_MASK))));
-            borrow = @as(SignedDigit, @truncate(@as(i128, @bitCast(prod)) >> DIGIT_BITS)) -% (sub >> DIGIT_BITS);
+            w_slice[k] = @bitCast(sub & @as(SignedDigit, @bitCast(DIGIT_MASK)));
+            borrow = prod_high -% (sub >> DIGIT_BITS);
         }
 
-        // Update top digit with final borrow
-        const final_work: SignedDigit = @bitCast(work_ptr.getDigit(j + d_len));
+        const final_work: SignedDigit = @bitCast(w_slice[d_len]);
         const final_sub: SignedDigit = final_work -% borrow;
-        work_ptr.setDigit(j + d_len, @bitCast(final_sub));
+        w_slice[d_len] = @bitCast(final_sub);
 
-        // Step D5: Test remainder - set quotient digit
         if (comptime want_q) {
-            q_ptr.setDigit(j, qhat);
+            q_digits[j] = qhat;
         }
 
-        // Step D6: Add back if we subtracted too much (qhat was too large)
+        // Step D6: Add back if qhat was 1 too large (rare, ~2/RADIX probability)
         if (final_sub < 0) {
             if (comptime want_q) {
-                q_ptr.setDigit(j, qhat - 1);
+                q_digits[j] = qhat - 1;
             }
-
-            // Add divisor back to restore correct remainder
             var carry: Cell = 0;
-            k = 0;
-            while (k < d_len) : (k += 1) {
-                const sum = work_ptr.getDigit(j + k) +% vv.getDigit(k) +% carry;
-                work_ptr.setDigit(j + k, sum & DIGIT_MASK);
+            for (0..d_len) |k| {
+                const sum = w_slice[k] +% v_digits[k] +% carry;
+                w_slice[k] = sum & DIGIT_MASK;
                 carry = sum >> DIGIT_BITS;
             }
-            work_ptr.setDigit(j + d_len, work_ptr.getDigit(j + d_len) +% carry);
+            w_slice[d_len] = w_slice[d_len] +% carry;
         }
     }
 
     var out = KnuthCoreResult{};
 
     if (comptime want_q) {
-        // Step D8: finalize quotient
-        q_ptr = @ptrFromInt(layouts.UNTAG(q_cell));
+        const q_ptr: *Bignum = @ptrFromInt(layouts.UNTAG(q_cell));
         const trimmed_q = try trim(vm, q_ptr);
         q_cell = layouts.tagBignum(trimmed_q);
     }
 
     if (comptime want_r) {
-        // Step D8: Unnormalize remainder
-        var rem = try allocBignum(vm, d_len, r_negative);
-
-        // Re-derive work after rem allocation
-        work_ptr = @ptrFromInt(layouts.UNTAG(work_cell));
-        for (0..d_len) |i| {
-            rem.setDigit(i, work_ptr.getDigit(i));
-        }
-
-        // Shift remainder right to unnormalize
+        // Unnormalize remainder in scratch buffer before allocating final bignum,
+        // trimming leading zeros so allocBignum allocates the exact size.
         if (norm_shift > 0) {
-            rem = try shiftRightInPlace(rem, norm_shift);
+            const lshift: layouts.CellShift = @intCast(DIGIT_BITS - norm_shift);
+            var carry: Cell = 0;
+            var i: Cell = d_len;
+            while (i > 0) {
+                i -= 1;
+                const d = work[i];
+                work[i] = (d >> norm_shift) | carry;
+                carry = (d << lshift) & DIGIT_MASK;
+            }
         }
-        const trimmed_r = try trim(vm, rem);
-        out.remainder = trimmed_r;
+        var rem_len: Cell = d_len;
+        while (rem_len > 0 and work[rem_len - 1] == 0) {
+            rem_len -= 1;
+        }
+        if (rem_len == 0) {
+            out.remainder = try zeroBignum(vm);
+        } else {
+            const rem = try allocBignum(vm, rem_len, r_negative);
+            @memcpy(rem.digits()[0..rem_len], work[0..rem_len]);
+            out.remainder = rem;
+        }
     }
 
-    // Re-derive the quotient only now: the want_r block's allocBignum may have
-    // triggered a GC that moved it. q_cell stayed rooted, so GC kept it updated;
-    // capturing the raw pointer any earlier would leave out.quotient stale.
     if (comptime want_q) {
         out.quotient = @ptrFromInt(layouts.UNTAG(q_cell));
     }
@@ -2473,4 +2646,118 @@ test "bitwise ops between a positive and a negative bignum keep the top digit" {
         const expected = try H.powerOfDigit(vm, 2, true);
         try testing.expect(equal(expected, try bitXor(vm, x, y)));
     }
+}
+
+comptime {
+    std.debug.assert(@sizeOf(Bignum) == 2 * @sizeOf(Cell));
+    std.debug.assert(@offsetOf(Bignum, "capacity") == @sizeOf(Cell));
+}
+
+test "Karatsuba unbalanced multiply, 3-square Karatsuba, negative testBit and negative shift" {
+    const testing = std.testing;
+    const data_heap_mod = @import("data_heap.zig");
+
+    const allocator = testing.allocator;
+    const vm = try FactorVM.init(allocator);
+    defer vm.deinit();
+
+    const heap = try data_heap_mod.DataHeap.init(allocator, 1024 * 1024, 256 * 1024, 256 * 1024);
+    defer heap.deinit();
+    vm.setDataHeap(heap);
+
+    // 1. Verify (a + b)^2 == a^2 + 2*a*b + b^2 for lengths > KARATSUBA_THRESHOLD
+    const a = try allocBignum(vm, 80, false);
+    const b = try allocBignum(vm, 75, false);
+    for (0..80) |i| a.setDigit(i, (@as(Cell, i) *% 2654435761 +% 1234567) & DIGIT_MASK);
+    for (0..75) |i| b.setDigit(i, (@as(Cell, i) *% 11400714819323198485 +% 7) & DIGIT_MASK);
+
+    const sum = try add(vm, a, b);
+    const lhs = try square(vm, sum);
+    const a2 = try square(vm, a);
+    const b2 = try square(vm, b);
+    const ab = try multiply(vm, a, b);
+    const two_ab = try shift(vm, ab, 1);
+    const rhs = try add(vm, try add(vm, a2, b2), two_ab);
+    try testing.expect(equal(lhs, rhs));
+
+    // 2. Verify unbalanced multiply (160 digits * 40 digits and 160 digits * 2 digits)
+    const big = try allocBignum(vm, 160, false);
+    const med = try allocBignum(vm, 40, false);
+    const small = try allocBignum(vm, 2, false);
+    for (0..160) |i| big.setDigit(i, (@as(Cell, i) *% 6364136223846793005 +% 1) & DIGIT_MASK);
+    for (0..40) |i| med.setDigit(i, (@as(Cell, i) *% 1442695040888963407 +% 3) & DIGIT_MASK);
+    small.setDigit(0, 123456789);
+    small.setDigit(1, 987654321);
+    try testing.expect(equal(try multiply(vm, big, med), try multiply(vm, med, big)));
+    try testing.expect(equal(try multiply(vm, big, small), try multiply(vm, small, big)));
+
+    // 3. Verify negative testBit and 1-pass negative right-shift match ~((~x) >> s)
+    const one = try fromInt64(vm, 1);
+    for ([_]Fixnum{ 0, 1, 61, 62, 63, 124 }) |sh| {
+        const p2 = try shift(vm, one, sh);
+        for ([_]i64{ -1, 0, 1, 3 }) |delta| {
+            const d = try fromInt64(vm, delta);
+            const mag = try add(vm, p2, d);
+            if (mag.isZero() or mag.isNegative()) continue;
+            const neg_val = try negate(vm, mag);
+            const inv = try bitNot(vm, neg_val);
+            for (0..135) |bit| {
+                const got = testBit(neg_val, bit);
+                const expected = !testBit(inv, bit);
+                try testing.expectEqual(expected, got);
+            }
+            for ([_]Fixnum{ 1, 2, 17, 61, 62, 63, 124, 200 }) |s| {
+                const got_sh = try shift(vm, neg_val, -s);
+                const ref_sh = try bitNot(vm, try shiftRight(vm, inv, @intCast(s)));
+                try testing.expect(equal(got_sh, ref_sh));
+            }
+        }
+    }
+
+    // 4. Verify u64 Lehmer GCD against a known multiple
+    const g_base = try allocBignum(vm, 10, false);
+    for (0..10) |i| g_base.setDigit(i, (@as(Cell, i) *% 98765 +% 11) & DIGIT_MASK);
+    const m1 = try multiply(vm, g_base, try fromInt64(vm, 1000000007));
+    const m2 = try multiply(vm, g_base, try fromInt64(vm, 1000000009));
+    try testing.expect(equal(g_base, try gcd(vm, m1, m2)));
+
+    // 5. Verify Möller–Granlund divmodPreinv64 across boundary cases
+    if (comptime @sizeOf(Cell) == 8) {
+        const divisors = [_]u64{
+            @as(u64, 1) << 63,
+            (@as(u64, 1) << 63) + 1,
+            (@as(u64, 1) << 63) + 0x123456789abcdef,
+            std.math.maxInt(u64) - 1,
+            std.math.maxInt(u64),
+            0xaaaaaaaaaaaaaaaa,
+            0xc000000000000000,
+        };
+        for (divisors) |d| {
+            const inv = invertLimb64(d);
+            const his = [_]u64{ 0, 1, d / 2, d - 2, d - 1 };
+            const los = [_]u64{ 0, 1, 2, 0x7fffffffffffffff, std.math.maxInt(u64) - 1, std.math.maxInt(u64) };
+            for (his) |hi| {
+                for (los) |lo| {
+                    const res = divmodPreinv64(hi, lo, d, inv);
+                    const full: u128 = (@as(u128, hi) << 64) | lo;
+                    try testing.expect(res.r < d);
+                    try testing.expectEqual(full, @as(u128, res.q) * d + res.r);
+                }
+            }
+        }
+    }
+
+    // 6. Verify single-digit and multi-digit division identities: q * d + r == n, 0 <= r < d
+    const div_n = try allocBignum(vm, 60, false);
+    for (0..60) |i| div_n.setDigit(i, (@as(Cell, i) *% 2654435761 +% 17) & DIGIT_MASK);
+    const single_d = try allocBignumWithDigit(vm, 1, false, (@as(Cell, 1) << 55) + 1234567);
+    const qr1 = try divideUnsigned(vm, div_n, single_d, false, false);
+    try testing.expectEqual(Comparison.less, compareUnsigned(qr1.remainder, single_d));
+    try testing.expect(equal(div_n, try add(vm, try multiply(vm, qr1.quotient, single_d), qr1.remainder)));
+
+    const multi_d = try allocBignum(vm, 23, false);
+    for (0..23) |i| multi_d.setDigit(i, (@as(Cell, i) *% 11400714819323198485 +% 9) & DIGIT_MASK);
+    const qr2 = try divideUnsigned(vm, div_n, multi_d, false, false);
+    try testing.expectEqual(Comparison.less, compareUnsigned(qr2.remainder, multi_d));
+    try testing.expect(equal(div_n, try add(vm, try multiply(vm, qr2.quotient, multi_d), qr2.remainder)));
 }

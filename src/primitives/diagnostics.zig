@@ -636,13 +636,13 @@ pub export fn primitive_data_room(vm_asm: *VMAssemblyFields) callconv(.c) void {
 
     const data = gc_instance.heap;
 
-    // data_heap_room structure has 15 cells:
+    // data_heap_room structure has 14 cells (matching vm/data_heap.hpp and basis/vm/vm.factor):
     // nursery_size, nursery_occupied, nursery_free,
     // aging_size, aging_occupied, aging_free,
     // tenured_size, tenured_occupied, tenured_total_free,
     // tenured_contiguous_free, tenured_free_block_count,
     // cards, decks, mark_stack
-    const room_size = 15 * @sizeOf(Cell);
+    const room_size = @sizeOf(vm_mod.DataHeapRoom);
     const tagged = vm.allotUninitializedByteArray(room_size);
     const ba: *layouts.ByteArray = @ptrFromInt(layouts.UNTAG(tagged));
     ba.capacity = layouts.tagFixnum(@intCast(room_size));
@@ -670,7 +670,6 @@ pub export fn primitive_data_room(vm_asm: *VMAssemblyFields) callconv(.c) void {
     room_data[12] = decks_count;
 
     room_data[13] = vm.gc.?.mark_stack.capacity * @sizeOf(Cell);
-    room_data[14] = 0; // Reserved for future use
 
     vm.push(tagged);
 }
@@ -978,4 +977,33 @@ test "get_samples re-reads malloc-side roots after collection" {
     const result: *const layouts.Array = @ptrFromInt(layouts.UNTAG(vm.peek()));
     const sample: *const layouts.Array = @ptrFromInt(layouts.UNTAG(result.data()[0]));
     try std.testing.expectEqual(live_thread, sample.data()[5]);
+}
+
+test "primitive_data_room returns exactly DataHeapRoom bytes (14 cells)" {
+    const data_heap = @import("../data_heap.zig");
+    const gc = @import("../gc.zig");
+
+    const allocator = std.testing.allocator;
+    const vm = try FactorVM.init(allocator);
+    vm.vm_asm.ctx = try vm.newContext();
+    vm.vm_asm.spare_ctx = try vm.newContext();
+
+    const heap = try data_heap.DataHeap.init(allocator, 4096, 4096, 8192);
+    vm.setDataHeap(heap);
+
+    var collector = gc.GarbageCollector.init(allocator, vm, heap);
+    vm.gc = &collector;
+    defer {
+        vm.gc = null;
+        collector.deinit();
+        vm.cards_array = null;
+        vm.decks_array = null;
+        vm.deinit();
+        heap.deinit();
+    }
+
+    primitive_data_room(&vm.vm_asm);
+    const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(vm.pop()));
+    try std.testing.expectEqual(@as(Cell, @sizeOf(vm_mod.DataHeapRoom)), layouts.untagFixnumUnsigned(ba.capacity));
+    try std.testing.expectEqual(@as(Cell, 14 * @sizeOf(Cell)), layouts.untagFixnumUnsigned(ba.capacity));
 }

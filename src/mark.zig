@@ -20,7 +20,7 @@ const GC = gc_mod.GarbageCollector;
 
 pub const FullMarkContext = struct {
     gc: *GC,
-    destination: *slot_visitor.CopyingDestination,
+    destination: *slot_visitor.FullPromoteCopier,
     tenured: *data_heap_mod.TenuredSpace,
 };
 
@@ -61,11 +61,8 @@ fn fullMarkValueImpl(comptime assume_capacity: bool, ctx: *FullMarkContext, valu
     if (untagged < 0x1000) return value;
 
     if (ctx.tenured.contains(untagged)) {
-        if (!ctx.tenured.marks.isMarkedUnchecked(untagged)) {
-            const size = free_list.objectSizeFromHeader(untagged);
-            if (ctx.tenured.marks.tryMarkStartUnchecked(untagged, size)) {
-                if (assume_capacity) markStackPushFast(ctx.gc, untagged) else markStackPush(ctx.gc, untagged);
-            }
+        if (ctx.tenured.marks.tryMarkStartBitOnlyUnchecked(untagged)) {
+            if (assume_capacity) markStackPushFast(ctx.gc, untagged) else markStackPush(ctx.gc, untagged);
         }
         return value;
     }
@@ -74,8 +71,7 @@ fn fullMarkValueImpl(comptime assume_capacity: bool, ctx: *FullMarkContext, valu
     const new_value = ctx.destination.copy(value);
     const new_addr = layouts.UNTAG(new_value);
     if (ctx.tenured.contains(new_addr)) {
-        const size = free_list.objectSizeFromHeader(new_addr);
-        if (ctx.tenured.marks.tryMarkStartUnchecked(new_addr, size)) {
+        if (ctx.tenured.marks.tryMarkStartBitOnlyUnchecked(new_addr)) {
             if (assume_capacity) markStackPushFast(ctx.gc, new_addr) else markStackPush(ctx.gc, new_addr);
         }
     }
@@ -113,6 +109,11 @@ pub fn fullMarkAllRoots(gc: *GC, ctx: *FullMarkContext) void {
     // Data roots
     for (gc.vm.data_roots.items) |root_ptr| {
         fullMarkSlot(root_ptr, @ptrCast(ctx));
+    }
+    for (gc.vm.data_root_slices.items) |slice| {
+        for (slice) |*slot| {
+            fullMarkSlot(slot, @ptrCast(ctx));
+        }
     }
 
     // Callback owners
@@ -251,25 +252,33 @@ const FullMarkFixup = struct {
 };
 
 // Process a data object from the mark stack using the generic slot visitor.
+// Also finishes marking remaining lines for objects > data_alignment (deferred
+// from tryMarkStartBitOnlyUnchecked in fullMarkValueImpl).
 fn fullProcessDataObject(gc: *GC, addr: Cell, ctx: *FullMarkContext) void {
     var fixup = FullMarkFixup{ .gc = gc, .ctx = ctx };
-    _ = slot_visitor.visitDataObjectSlots(FullMarkFixup, &fixup, addr);
+    const size = slot_visitor.visitDataObjectSlots(FullMarkFixup, &fixup, addr);
+    if (size > layouts.data_alignment) {
+        ctx.tenured.marks.setMarked(addr, size);
+    }
 }
 
-fn fullProcessCodeBlock(gc: *GC, block: *code_blocks.CodeBlock, ctx: *FullMarkContext) void {
+fn fullProcessCodeBlock(gc: *GC, block: *code_blocks.CodeBlock, ctx: *FullMarkContext, has_uninitialized: bool) void {
     if (block.isFree()) return;
     const code_heap = gc.vm.code orelse return;
 
-    // Header fields (3 slots + reloc literals)
+    // Header fields (3 slots)
     markStackEnsure(gc, 3);
     fullMarkSlotInlineFast(@ptrCast(&block.owner), ctx);
     fullMarkSlotInlineFast(@ptrCast(&block.parameters), ctx);
     fullMarkSlotInlineFast(@ptrCast(&block.relocation), ctx);
 
-    const is_uninitialized = code_heap.isBlockUninitialized(block);
+    const has_literals = code_heap.blockHasLiterals(block);
+    const has_code_ptrs = code_heap.blockHasCodePointers(block);
+    if (!has_literals and !has_code_ptrs) return;
+    if (has_uninitialized and code_heap.isBlockUninitialized(block)) return;
 
-    // Embedded literals (copy/update + mark)
-    if (!is_uninitialized and block.relocation != layouts.false_object and
+    // Single pass over relocation table for both embedded literals and code pointers.
+    if (block.relocation != layouts.false_object and
         layouts.hasTag(block.relocation, .byte_array))
     {
         const reloc_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(block.relocation));
@@ -277,17 +286,17 @@ fn fullProcessCodeBlock(gc: *GC, block: *code_blocks.CodeBlock, ctx: *FullMarkCo
         if (reloc_cap > 0) {
             const reloc_data = reloc_ba.data();
             const reloc_count = reloc_cap / @sizeOf(code_blocks.RelocationEntry);
-            // Each literal can push 1 mark + 1 copy
             markStackEnsure(gc, reloc_count);
-            var param_index: Cell = 0;
             var modified = false;
+            const code_start = code_heap.code_start;
+            const code_end = code_start + code_heap.code_size;
             for (0..reloc_count) |i| {
                 const entry_ptr: *const code_blocks.RelocationEntry =
                     @ptrCast(@alignCast(reloc_data + i * @sizeOf(code_blocks.RelocationEntry)));
                 const entry = entry_ptr.*;
                 const rel_type = entry.getType();
-                if (rel_type == .literal) {
-                    var op = code_blocks.InstructionOperand.init(entry, block, param_index);
+                if (rel_type == .literal and has_literals) {
+                    var op = code_blocks.InstructionOperand.init(entry, block, 0);
                     const value = op.loadValue();
                     const value_unsigned: Cell = @bitCast(value);
                     if (!layouts.isImmediate(value_unsigned)) {
@@ -297,75 +306,36 @@ fn fullProcessCodeBlock(gc: *GC, block: *code_blocks.CodeBlock, ctx: *FullMarkCo
                             modified = true;
                         }
                     }
-                }
-                switch (rel_type) {
-                    .vm => param_index += 1,
-                    .dlsym => param_index += 2,
-                    else => {},
+                } else if (has_code_ptrs and (rel_type == .entry_point or
+                    rel_type == .entry_point_pic or
+                    rel_type == .entry_point_pic_tail))
+                {
+                    const op = code_blocks.InstructionOperand.init(entry, block, 0);
+                    const value = op.loadValue();
+                    const value_unsigned: Cell = @bitCast(value);
+                    if (value_unsigned >= 0x1000 and value_unsigned >= @sizeOf(code_blocks.CodeBlock)) {
+                        const target_addr = value_unsigned - @sizeOf(code_blocks.CodeBlock);
+                        if (target_addr >= code_start and target_addr < code_end) {
+                            const target_block: *code_blocks.CodeBlock = @ptrFromInt(target_addr);
+                            markCodeBlockIfNeeded(gc, target_block);
+                        }
+                    }
                 }
             }
             if (modified) block.flushIcache();
         }
     }
-
-    // Embedded code pointers
-    markEmbeddedCodePointers(gc, block, is_uninitialized);
 }
 
 pub fn fullDrainMarkStack(gc: *GC, ctx: *FullMarkContext) void {
+    const has_uninitialized = if (gc.vm.code) |code| code.uninitialized_blocks.count() != 0 else false;
     while (gc.mark_stack.items.len > 0) {
         const addr = gc.mark_stack.pop().?;
         if ((addr & 1) == 1) {
             const block: *code_blocks.CodeBlock = @ptrFromInt(addr - 1);
-            fullProcessCodeBlock(gc, block, ctx);
+            fullProcessCodeBlock(gc, block, ctx, has_uninitialized);
         } else {
             fullProcessDataObject(gc, addr, ctx);
-        }
-    }
-}
-
-// Mark code block references embedded in instruction operands (full mark).
-fn markEmbeddedCodePointers(gc: *GC, block: *code_blocks.CodeBlock, is_uninitialized: bool) void {
-    const code = gc.vm.code orelse return;
-    if (!code.blockHasCodePointers(block)) return;
-    if (is_uninitialized) return;
-
-    if (block.relocation == layouts.false_object) return;
-    if (!layouts.hasTag(block.relocation, .byte_array)) return;
-
-    const reloc_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(block.relocation));
-    const reloc_cap = layouts.untagFixnumUnsigned(reloc_ba.capacity);
-    if (reloc_cap == 0) return;
-
-    const reloc_data = reloc_ba.data();
-    const reloc_count = reloc_cap / @sizeOf(code_blocks.RelocationEntry);
-
-    var param_index: Cell = 0;
-    for (0..reloc_count) |i| {
-        const entry_ptr: *const code_blocks.RelocationEntry = @ptrCast(@alignCast(reloc_data + i * @sizeOf(code_blocks.RelocationEntry)));
-        const entry = entry_ptr.*;
-        const rel_type = entry.getType();
-
-        switch (rel_type) {
-            .entry_point, .entry_point_pic, .entry_point_pic_tail => {
-                const op = code_blocks.InstructionOperand.init(entry, block, param_index);
-                const value = op.loadValue();
-                const value_unsigned: Cell = @bitCast(value);
-                if (value_unsigned >= 0x1000 and value_unsigned >= @sizeOf(code_blocks.CodeBlock)) {
-                    const target_addr = value_unsigned - @sizeOf(code_blocks.CodeBlock);
-                    if (target_addr >= code.code_start and target_addr < code.code_start + code.code_size) {
-                        const target_block: *code_blocks.CodeBlock = @ptrFromInt(target_addr);
-                        markCodeBlockIfNeeded(gc, target_block);
-                    }
-                }
-            },
-            else => {},
-        }
-
-        switch (rel_type) {
-            .vm => param_index += 1,
-            .dlsym => param_index += 2,
-            else => {},
         }
     }
 }

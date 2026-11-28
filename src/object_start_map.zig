@@ -51,13 +51,13 @@ pub const ObjectStartMap = struct {
     pub fn recordObjectStart(self: *Self, address: Cell) void {
         std.debug.assert((address & 0xF) == 0); // Objects must be 16-byte aligned
 
-        const card_index = self.addressToCard(address);
-        const card_start = self.cardToAddress(card_index);
-        const offset = address - card_start;
+        const rel = address - self.start;
+        const card_index = rel >> vm.card_bits;
+        const offset: u8 = @truncate(rel & (vm.card_size - 1));
 
-        // Only update if this is the first object in the card, or if it's earlier
-        if (self.entries[card_index] == invalid_offset or offset < self.entries[card_index]) {
-            self.entries[card_index] = @truncate(offset);
+        // invalid_offset is 0xFF and offset <= 0xF0, so offset < entry covers both cases.
+        if (offset < self.entries[card_index]) {
+            self.entries[card_index] = offset;
         }
     }
 
@@ -76,6 +76,9 @@ pub const ObjectStartMap = struct {
             return null;
         }
         if (card_index == 0) return self.start;
+        // Fast path: an object starts at exact offset 0 of this card, so no
+        // prior object can cross into it.
+        if (self.entries[card_index] == 0) return self.cardToAddress(card_index);
 
         // Walk backward until a card with a valid object-start entry is found.
         var idx = card_index - 1;

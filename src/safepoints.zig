@@ -128,7 +128,7 @@ pub fn enqueueSamples(vm: *vm_mod.FactorVM, samples: Cell, pc: Cell, foreign_thr
     if (foreign_thread_p) {
         _ = current_sample.foreign_thread_sample_count.fetchAdd(samples, .monotonic);
     } else {
-        if (vm.current_gc_p) {
+        if (vm.current_gc_p.load(.monotonic)) {
             _ = current_sample.gc_sample_count.fetchAdd(samples, .monotonic);
         }
         if (vm.current_jit_count > 0) {
@@ -407,10 +407,8 @@ pub fn startSamplingProfiler(vm: *vm_mod.FactorVM, samples_per_second: Cell) !vo
     vm.profiling_samples.clearRetainingCapacity();
     vm.profiling_samples.ensureTotalCapacity(vm.allocator, 10 * samples_per_second) catch {};
 
-    // Set both the atomic flag (checked in handleSafepoint) and the VM field
-    // (checked in sampleSignalHandler in signals.zig)
-    vm.sampling_profiler_p = true;
     sampling_profiler_p.store(true, .monotonic);
+    errdefer sampling_profiler_p.store(false, .monotonic);
 
     if (builtin.os.tag == .windows) return @import("windows_signals.zig").startSampling(vm, samples_per_second);
 
@@ -430,7 +428,6 @@ pub fn startSamplingProfiler(vm: *vm_mod.FactorVM, samples_per_second: Cell) !vo
 
 // End the sampling profiler
 pub fn endSamplingProfiler(vm: *vm_mod.FactorVM) void {
-    vm.sampling_profiler_p = false;
     sampling_profiler_p.store(false, .monotonic);
 
     if (builtin.os.tag == .windows) {
