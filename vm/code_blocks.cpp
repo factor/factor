@@ -477,17 +477,33 @@ void factor_vm::undefined_symbol() {
   cell return_address = *(cell*)(frame + FRAME_RETURN_ADDRESS);
   code_block* compiled = code->code_block_for_address(return_address);
 
-  // Find the RT_DLSYM relocation nearest to the given return address.
+  // Find the RT_DLSYM relocation for this call site.
   cell symbol = false_object;
   cell library = false_object;
 
+#if defined(FACTOR_ARM64)
+  // On ARM64, the call sequence is `LDR IP0, [PC, #imm19]; BLR TRAMPOLINE`.
+  // Decode the LDR at return_address - 8 to get the exact 8-byte literal slot
+  // whether it sits in an inline pool or an end-of-block literal pool.
+  cell exact_pointer = 0;
+  uint32_t ldr_insn = *(uint32_t*)(return_address - 8);
+  if ((ldr_insn & 0xff00001f) == 0x58000010) {
+    int32_t imm19 = (int32_t)((ldr_insn >> 5) & 0x7ffff);
+    if (imm19 & 0x40000)
+      imm19 -= 0x80000;
+    exact_pointer = (cell)((fixnum)(return_address - 8) + (fixnum)imm19 * 4 + 8);
+  }
+#endif
+
   auto find_symbol_at_address_visitor = [&](instruction_operand op) {
 #if defined(FACTOR_ARM64)
-    static const cell offset = 0xc;
+    bool match = exact_pointer
+                     ? (op.pointer == exact_pointer)
+                     : (op.pointer <= return_address + 0xc);
 #else
-    static const cell offset = 0;
+    bool match = (op.pointer <= return_address);
 #endif
-    if (op.rel.type() == RT_DLSYM && op.pointer <= return_address + offset) {
+    if (op.rel.type() == RT_DLSYM && match) {
       array* parameters = untag<array>(compiled->parameters);
       cell index = op.index;
       symbol = array_nth(parameters, index);

@@ -27,6 +27,7 @@ enum special_object {
   OBJ_EVAL_CALLBACK,  // used when Factor is embedded in a C app
   OBJ_YIELD_CALLBACK, // used when Factor is embedded in a C app
   OBJ_SLEEP_CALLBACK, // used when Factor is embedded in a C app
+  OBJ_CURRENT_CALLBACK = 19, // tag_fixnum(callback_ids.back()), cached for inline reads
 
   OBJ_STARTUP_QUOT = 20, // startup quotation
   OBJ_GLOBAL,            // global namespace

@@ -16,9 +16,9 @@ int main(int argc, char** argv) {
   vm.set_data_heap(new data_heap(&vm.nursery, deck_size, deck_size,
                                 16 * deck_size));
   for (int i = 0; i < 120; ++i)
-    vm.active_contexts.insert(new context(deck_size, deck_size, deck_size));
+    vm.add_active_context(new context(deck_size, deck_size, deck_size));
   // Ensure the current context survives even when it sorts after all others.
-  vm.ctx = *vm.active_contexts.rbegin();
+  vm.ctx = vm.active_contexts.back();
 
   if (argc > 1 && strcmp(argv[1], "fatal") == 0) {
     init_mvm();

@@ -13,7 +13,8 @@ context::context(cell ds_size, cell rs_size, cell cs_size)
       // GC unlocks this reserve while the Factor callstack remains in place.
       // A single 4 KiB page is insufficient for native symbol lookup during
       // compaction on macOS x64, even with an optimized VM.
-      callstack_seg(new segment(cs_size, false, 64 * 1024)) {
+      callstack_seg(new segment(cs_size, false, 64 * 1024)),
+      active_index(INACTIVE_CONTEXT_INDEX) {
   reset();
 }
 
@@ -32,8 +33,8 @@ void context::reset_callstack() {
 }
 
 void context::reset_context_objects() {
-  memset_cell(context_objects, false_object,
-              context_object_count * sizeof(cell));
+  for (cell i = 0; i < context_object_count; i++)
+    context_objects[i] = false_object;
 }
 
 void context::fill_stack_seg(cell top_ptr, segment* seg, cell pattern) {
@@ -95,11 +96,11 @@ context* factor_vm::new_context() {
     new_context = new context(datastack_size, retainstack_size, callstack_size);
   } else {
     new_context = unused_contexts.back();
-    new_context->reset();
     unused_contexts.pop_back();
+    new_context->reset();
   }
 
-  active_contexts.insert(new_context);
+  add_active_context(new_context);
 
   return new_context;
 }
@@ -118,11 +119,11 @@ VM_C_API context* new_context(factor_vm* parent) {
 
 void factor_vm::delete_context() {
   unused_contexts.push_back(ctx);
-  active_contexts.erase(ctx);
+  remove_active_context(ctx);
 
   while (unused_contexts.size() > 10) {
     context* stale_context = unused_contexts.front();
-    unused_contexts.pop_front();
+    unused_contexts.erase(unused_contexts.begin());
     delete stale_context;
   }
 }
@@ -149,14 +150,28 @@ VM_C_API void reset_context(factor_vm* parent) {
 
 // Allocates memory
 cell factor_vm::begin_callback(cell quot_) {
-  data_root<object> quot(quot_, this);
+  // ctx was just promoted from spare_ctx, which new_context() already reset.
+  // Only callstack_top was touched by the trampoline frame entering
+  // begin_callback; reset it before init_context() can trigger GC.
+  FACTOR_ASSERT(ctx->datastack == ctx->datastack_seg->start - sizeof(cell));
+  FACTOR_ASSERT(ctx->retainstack == ctx->retainstack_seg->start - sizeof(cell));
+  FACTOR_ASSERT(ctx->callstack_bottom == CALLSTACK_BOTTOM(ctx));
+  ctx->callstack_top = ctx->callstack_bottom;
 
-  ctx->reset();
   spare_ctx = new_context();
-  callback_ids.push_back(callback_id++);
+  int id = callback_id++;
+  callback_ids.push_back(id);
+  special_objects[OBJ_CURRENT_CALLBACK] = tag_fixnum(id);
 
+  // alien-callback passes 0 (XZR) for quot_; only c_to_factor passes a heap
+  // quotation that needs GC rooting across init_context().
+  if (immediate_p(quot_)) {
+    init_context(ctx);
+    return quot_;
+  }
+
+  data_root<object> quot(quot_, this);
   init_context(ctx);
-
   return quot.value();
 }
 
@@ -167,6 +182,8 @@ cell begin_callback(factor_vm* parent, cell quot) {
 
 void factor_vm::end_callback() {
   callback_ids.pop_back();
+  special_objects[OBJ_CURRENT_CALLBACK] =
+      callback_ids.empty() ? false_object : tag_fixnum(callback_ids.back());
   delete_context();
 }
 

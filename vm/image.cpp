@@ -399,7 +399,7 @@ void factor_vm::primitive_save_image() {
 
     // dont trace objects only reachable from context stacks so we don't
     // get volatile data saved in the image.
-    active_contexts.clear();
+    clear_active_contexts();
     code->uninitialized_blocks.clear();
 
     // Clearing the callback heap writes a free-list header into MAP_JIT memory,

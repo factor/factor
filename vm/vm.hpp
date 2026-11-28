@@ -61,10 +61,35 @@ struct factor_vm {
   std::list<void**> function_descriptors;
 
   // Pooling unused contexts to make context allocation cheaper
-  std::list<context*> unused_contexts;
+  std::vector<context*> unused_contexts;
 
   // Active contexts, for tracing by the GC
-  std::set<context*> active_contexts;
+  std::vector<context*> active_contexts;
+
+  void add_active_context(context* c) {
+    FACTOR_ASSERT(c->active_index == context::INACTIVE_CONTEXT_INDEX);
+    c->active_index = (uint32_t)active_contexts.size();
+    active_contexts.push_back(c);
+  }
+
+  void remove_active_context(context* c) {
+    uint32_t idx = c->active_index;
+    FACTOR_ASSERT(idx < active_contexts.size() && active_contexts[idx] == c);
+    uint32_t last = (uint32_t)(active_contexts.size() - 1);
+    if (idx != last) {
+      context* moved = active_contexts[last];
+      active_contexts[idx] = moved;
+      moved->active_index = idx;
+    }
+    active_contexts.pop_back();
+    c->active_index = context::INACTIVE_CONTEXT_INDEX;
+  }
+
+  void clear_active_contexts() {
+    for (context* c : active_contexts)
+      c->active_index = context::INACTIVE_CONTEXT_INDEX;
+    active_contexts.clear();
+  }
 
   // External entry points
   c_to_factor_func_type c_to_factor_func;

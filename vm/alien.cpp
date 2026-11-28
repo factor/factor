@@ -29,7 +29,7 @@ cell factor_vm::allot_alien(cell delegate_, cell displacement) {
     return delegate_;
 
   data_root<object> delegate(delegate_, this);
-  data_root<alien> new_alien(allot<alien>(sizeof(alien)), this);
+  alien* new_alien = allot<alien>(sizeof(alien));
 
   if (TAG(delegate_) == ALIEN_TYPE) {
     tagged<alien> delegate_alien = delegate.as<alien>();
@@ -44,12 +44,20 @@ cell factor_vm::allot_alien(cell delegate_, cell displacement) {
   new_alien->displacement = displacement;
   new_alien->update_address();
 
-  return new_alien.value();
+  return tag<alien>(new_alien);
 }
 
 // Allocates memory
 cell factor_vm::allot_alien(cell address) {
-  return allot_alien(false_object, address);
+  if (address == 0)
+    return false_object;
+
+  alien* new_alien = allot<alien>(sizeof(alien));
+  new_alien->base = false_object;
+  new_alien->expired = false_object;
+  new_alien->displacement = address;
+  new_alien->address = address;
+  return tag<alien>(new_alien);
 }
 
 // make an alien pointing at an offset of another alien

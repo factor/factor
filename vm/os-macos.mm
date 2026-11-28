@@ -105,24 +105,33 @@ Protocol* objc_getProtocol(char* name) {
     return nil;
 }
 
-static mach_timebase_info_data_t mach_timebase() {
-  mach_timebase_info_data_t info;
-  kern_return_t ret = mach_timebase_info(&info);
+static mach_timebase_info_data_t cached_timebase = {0, 0};
+
+static void init_mach_timebase() {
+  kern_return_t ret = mach_timebase_info(&cached_timebase);
   if (ret != 0)
     fatal_error("mach_timebase_info failed", ret);
-  return info;
 }
 
 uint64_t nano_count() {
-  static const mach_timebase_info_data_t timebase = mach_timebase();
+  if (__builtin_expect(cached_timebase.denom == 0, 0))
+    init_mach_timebase();
   uint64_t time = mach_absolute_time();
-  if (timebase.numer == timebase.denom)
+  uint32_t numer = cached_timebase.numer;
+  uint32_t denom = cached_timebase.denom;
+  if (numer == denom)
     return time;
 #ifdef __SIZEOF_INT128__
-  return (uint64_t)((__uint128_t)time * timebase.numer / timebase.denom);
+  // Apple Silicon uses numer=125, denom=3 (24 MHz). Multiply by the exact
+  // reciprocal ceil(2^65 / 3) to avoid calling __udivti3 on every tick.
+  if (denom == 3 && time <= UINT64_MAX / numer) {
+    uint64_t scaled = time * numer;
+    return (uint64_t)(((__uint128_t)scaled * 0xaaaaaaaaaaaaaaabULL) >> 65);
+  }
+  return (uint64_t)((__uint128_t)time * numer / denom);
 #else
-  return time / timebase.denom * timebase.numer +
-         time % timebase.denom * timebase.numer / timebase.denom;
+  return time / denom * numer +
+         time % denom * numer / denom;
 #endif
 }
 
