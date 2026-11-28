@@ -5,7 +5,7 @@ byte-arrays classes.algebra classes.struct combinators
 combinators.short-circuit compiler.cfg
 compiler.cfg.builder.alien.boxing compiler.cfg.comparisons
 compiler.cfg.instructions compiler.cfg.intrinsics
-compiler.cfg.registers compiler.cfg.stack-frame
+compiler.cfg.parallel-copy compiler.cfg.registers compiler.cfg.stack-frame
 compiler.codegen.gc-maps compiler.codegen.labels
 compiler.codegen.relocation compiler.constants cpu.architecture
 cpu.arm.64.abi cpu.arm.64.assembler cpu.arm.64.assembler.registers
@@ -1066,19 +1066,34 @@ M:: arm.64 %box ( DST SRC func rep gc-map -- )
     DST int-rep %load-return ;
 
 M:: arm.64 %save-context ( TEMP1 TEMP2 -- )
-    FP CTX context-callstack-top-offset [+] STR
+    ! On ARM64 every C/runtime call enters through TRAMPOLINE/TRAMPOLINE2,
+    ! which stores the call frame FP into ctx->callstack_top.
     DS RS CTX context-datastack-offset [+] STP ;
 
 M:: arm.64 %c-invoke ( symbols dll gc-map -- )
-    (LDR=BLR*-call)
-    gc-map gc-map-here
-    symbols dll (LDR=BLR-pool) ;
+    dlsym-literal-table get [
+        IP0 0 LDR
+        symbols dll rc-relative-arm-b.cond/ldr rel-dlsym-literal
+        TRAMPOLINE BLR
+        gc-map gc-map-here
+    ] [
+        (LDR=BLR*-call)
+        gc-map gc-map-here
+        symbols dll (LDR=BLR-pool)
+    ] if ;
 
 :: %c-invoke-tramp2 ( stack-size symbols dll gc-map -- )
     IP1 SP stack-size 16 - %add-offset
-    (LDR=BLR**-call)
-    gc-map gc-map-here
-    symbols dll (LDR=BLR-pool) ;
+    dlsym-literal-table get [
+        IP0 0 LDR
+        symbols dll rc-relative-arm-b.cond/ldr rel-dlsym-literal
+        TRAMPOLINE2 BLR
+        gc-map gc-map-here
+    ] [
+        (LDR=BLR**-call)
+        gc-map gc-map-here
+        symbols dll (LDR=BLR-pool)
+    ] if ;
 
 M: arm.64 %alien-invoke
     reach [ '[ _ _ _ %c-invoke ] ] [ -roll '[ _ _ _ _ %c-invoke-tramp2 ] ]
@@ -1104,6 +1119,21 @@ M: arm.64 %alien-indirect
 
 : %store-reg-param ( vreg rep reg -- ) -rot %copy ;
 
+: %store-reg-param-class ( inputs temp-reg copy-rep -- )
+    [ [ [ third ] [ first ] bi 2array ] map [ first2 eq? ] reject ] 2dip
+    pick empty? [ 3drop ] [
+        [ '[ drop _ ] ] [ '[ _ %copy ] ] bi* parallel-mapping
+    ] if ;
+
+: %store-reg-params ( reg-inputs -- )
+    [ first register? ] partition [
+        [ second reg-class-of int-regs eq? ] partition
+        [ temp int-rep %store-reg-param-class ]
+        [ fp-temp char-16-rep %store-reg-param-class ] bi*
+    ] [
+        [ first3 %store-reg-param ] each
+    ] bi* ;
+
 : temp-regs ( -- alist )
     {
         { int-regs ${ temp } }
@@ -1127,9 +1157,9 @@ M: arm.64 %alien-indirect
     [ n rep stack@ rep temp-reg rep %copy ] if ;
 
 M: arm.64 %alien-assembly
-    3nip swap {
-        [ [ first3 %store-reg-param ] each ]
+    3nip swap [ swap ] 2dip {
         [ [ first4 %store-stack-param ] each ]
+        [ %store-reg-params ]
         [ call( -- ) ]
         [ [ first3 %load-reg-param ] each ]
     } spread drop ;

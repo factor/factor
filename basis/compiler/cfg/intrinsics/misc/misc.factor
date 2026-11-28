@@ -38,6 +38,18 @@ IN: compiler.cfg.intrinsics.misc
         ds-drop swap context-object-offset cell /i 0 ^^slot-imm ds-push
     ] [ emit-primitive ] ?if ;
 
+: emit-set-context-object ( block node -- block' )
+    [ node-input-infos second literal>> dup integer? [ drop f ] unless ] [
+        ds-drop ds-pop
+        "ctx" vm offset-of ^^vm-field
+        rot context-object-offset cell /i 0 ##set-slot-imm,
+    ] [ emit-primitive ] ?if ;
+
+! Keep numeric index 19 (OBJ_CURRENT_CALLBACK in vm/objects.hpp) so this
+! vocabulary loads cleanly on pre-bootstrap images too.
+: emit-current-callback ( -- )
+    19 vm-special-object-offset ^^vm-field ds-push ;
+
 : emit-identity-hashcode ( -- )
     [
         ^^tagged>integer

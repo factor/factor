@@ -169,6 +169,9 @@ gc
         { "<hash-array>" "hash-sets.private" }
         { "compress-path" "compiler.utilities" }
         { "meta-d" "stack-checker.state" }
+        { "eliminate-clobber-spills" "compiler.cfg.finalization" }
+        { "cfg-has-clobber-spill?" "compiler.cfg.finalization.private" }
+        { "block-has-clobber-spill?" "compiler.cfg.finalization.private" }
     } [ first2 lookup-word ] map compile-unoptimized
 
     ! Optimize the compiler passes before using them for the full sweep.

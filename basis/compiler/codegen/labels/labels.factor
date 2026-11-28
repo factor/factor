@@ -1,7 +1,7 @@
 ! Copyright (C) 2007, 2011 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors arrays assocs compiler.codegen.relocation
-compiler.constants kernel make math namespaces sequences ;
+compiler.constants kernel layouts make math namespaces sequences vectors ;
 IN: compiler.codegen.labels
 
 ! Labels
@@ -50,3 +50,25 @@ SYMBOL: binary-literal-table
 
 : emit-binary-literals ( -- )
     binary-literal-table get [ emit-data ] assoc-each ;
+
+SYMBOL: dlsym-literal-table
+
+: add-dlsym-literal ( symbols dll -- label )
+    <label> [
+        3array dlsym-literal-table get
+        dup vector? [ drop V{ } clone dup dlsym-literal-table set ] unless
+        push
+    ] keep ;
+
+: rel-dlsym-literal ( symbols dll class -- )
+    [ add-dlsym-literal ] dip label-fixup ;
+
+: emit-dlsym-literal ( symbols dll label -- )
+    cell align-code resolve-label
+    cell 0 <repetition> %
+    rc-absolute-cell rel-dlsym ;
+
+: emit-dlsym-literals ( -- )
+    dlsym-literal-table get dup vector? [
+        [ first3 emit-dlsym-literal ] each
+    ] [ drop ] if ;
