@@ -41,12 +41,13 @@ pub const CodeHeap = struct {
     // Scratch map reused during compaction to avoid repeated allocations.
     uninitialized_blocks_scratch: std.AutoArrayHashMapUnmanaged(Cell, Cell) = .{},
     marks: ?*mark_bits.MarkBits = null,
-    // Direct-mapped cache of return address -> (owner, gc_info, callsite).
+    // 2-way set-associative cache of return address -> (owner, gc_info, callsite).
     // Invalidated in O(1) by bumping callsite_cache_epoch on code mutations.
-    callsite_cache: [callsite_cache_size]CallsiteCacheEntry = @splat(.{}),
+    callsite_cache: [callsite_cache_sets][2]CallsiteCacheEntry = @splat(@splat(.{})),
     callsite_cache_epoch: u32 = 1,
 
-    pub const callsite_cache_size: usize = 256;
+    pub const callsite_cache_sets: usize = 256;
+    pub const callsite_cache_set_bits = 8;
     pub const CallsiteCacheEntry = struct {
         addr: Cell = 0,
         owner: ?*const CodeBlock = null,
@@ -62,7 +63,7 @@ pub const CodeHeap = struct {
     pub inline fn invalidateCallsiteCache(self: *Self) void {
         const next = self.callsite_cache_epoch +% 1;
         if (next == 0) {
-            @memset(&self.callsite_cache, .{});
+            @memset(&self.callsite_cache, @splat(.{}));
             self.callsite_cache_epoch = 1;
         } else {
             self.callsite_cache_epoch = next;

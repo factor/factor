@@ -642,7 +642,7 @@ pub const GarbageCollector = struct {
     fn visitContext(self: *Self, ctx: *Context, destination: anytype) void {
         const DestType = @TypeOf(destination);
         const Visit = struct {
-            fn slot(slot_ptr: *Cell, dest: DestType) void {
+            inline fn slot(slot_ptr: *Cell, dest: DestType) void {
                 const value = slot_ptr.*;
                 if (layouts.isImmediate(value)) return;
                 const copied = dest.copy(value);
