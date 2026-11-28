@@ -35,7 +35,7 @@ struct factor_vm {
   cell signal_handler_addr;
 
   // are we handling a memory error? used to detect double faults
-  bool faulting_p;
+  cell faulting_p;
 
   // Various special objects, accessed by special-object and
   // set-special-object primitives
@@ -112,6 +112,14 @@ struct factor_vm {
   // Set if we're in the jit
   volatile fixnum current_jit_count;
 
+  // Depth-indexed reusable scratch buffers for JIT code & relocation emission.
+  // std::deque guarantees pointer/reference stability across nested growth.
+  struct jit_scratch {
+    std::vector<uint8_t> code;
+    std::vector<uint8_t> relocation;
+  };
+  std::deque<jit_scratch> jit_buffers;
+
   // Mark stack used for mark & sweep GC
   std::vector<cell> mark_stack;
 
@@ -124,6 +132,7 @@ struct factor_vm {
   // themselves here. See data_roots.hpp and code_roots.hpp
 
   std::vector<cell*> data_roots;
+  std::vector<std::pair<cell*, cell*>> data_root_ranges;
   std::vector<code_root*> code_roots;
 
   // Debugger
@@ -329,11 +338,19 @@ struct factor_vm {
   }
 
   inline void write_barrier(object* obj, cell size) {
+    if (size == 0)
+      return;
     cell start = (cell)obj & (~card_size + 1);
     cell end = ((cell)obj + size + card_size - 1) & (~card_size + 1);
+    cell first_card = start >> card_bits;
+    cell last_card = end >> card_bits;
+    memset((void*)(cards_offset + first_card), card_mark_mask,
+           last_card - first_card);
 
-    for (cell offset = start; offset < end; offset += card_size)
-      write_barrier((cell*)offset);
+    cell first_deck = start >> deck_bits;
+    cell last_deck = ((end - 1) >> deck_bits) + 1;
+    memset((void*)(decks_offset + first_deck), card_mark_mask,
+           last_deck - first_deck);
   }
 
   // data heap checker
@@ -565,8 +582,9 @@ struct factor_vm {
   cell compute_entry_point_pic_tail_address(cell w_);
   cell compute_external_address(instruction_operand op);
 
-  void update_word_references(code_block* compiled, bool reset_inline_caches,
-                              const std::set<cell>* redefined_words);
+  void update_word_references(
+      code_block* compiled, bool reset_inline_caches,
+      const std::unordered_set<code_block*>* stale_pics);
   bool pic_references_words(code_block* compiled, const std::set<cell>& words);
   void undefined_symbol();
   cell compute_dlsym_address(array* literals, cell index, bool toc);
@@ -581,6 +599,11 @@ struct factor_vm {
   code_block* add_code_block(code_block_type type, cell code_, cell labels_,
                              cell owner_, cell relocation_, cell parameters_,
                              cell literals_, cell frame_size_untagged);
+  code_block* add_code_block_from_buffer(
+      code_block_type type, const uint8_t* code_data, cell code_length,
+      cell owner_, const uint8_t* reloc_data, cell reloc_length,
+      cell parameters_, cell literals_, cell frame_size_untagged,
+      bool relocate);
   void code_length_error(cell code_length);
   void initialize_uninitialized_code_blocks();
 

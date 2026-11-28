@@ -525,9 +525,9 @@ void open_console() {
   safe_pipe(&control_read, &control_write);
   safe_pipe(&size_read, &size_write);
   safe_pipe(&stdin_read, &stdin_write);
+  pthread_mutex_init(&stdin_mutex, NULL);
   stdin_thread = start_thread(stdin_loop, NULL);
   stdin_thread_initialized_p = true;
-  pthread_mutex_init(&stdin_mutex, NULL);
 }
 
 // This method is used to kill the stdin_loop before exiting from factor.
@@ -535,6 +535,7 @@ void open_console() {
 //   http://www.nvnews.net/vbulletin/showthread.php?t=164619
 void close_console() {
   if (stdin_thread_initialized_p) {
+    stdin_thread_initialized_p = false;
     pthread_cancel(stdin_thread);
     pthread_join(stdin_thread, 0);
   }

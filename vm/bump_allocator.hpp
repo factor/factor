@@ -11,12 +11,13 @@ struct bump_allocator {
       : here(start), start(start), end(start + size), size(size) {}
 
   bool contains_p(object* obj) {
-    return (cell)obj >= start && (cell)obj < end;
+    return ((cell)obj - start) < size;
   }
 
   object* allot(cell data_size) {
     cell h = here;
     here = h + align(data_size, data_alignment);
+    FACTOR_ASSERT(here <= end);
     return (object*)h;
   }
 

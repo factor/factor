@@ -41,9 +41,24 @@ code_heap::code_heap(cell size) {
   cell start = (cell)seh_area + seh_area_size;
 
   allocator = new free_list_allocator<code_block>(seg->end - start, start);
+
+  block_starts_size =
+      (allocator->size / data_alignment + mark_bits_granularity - 1) /
+      mark_bits_granularity;
+  block_starts = new cell[block_starts_size]();
+  nursery_bits = new cell[block_starts_size]();
+  aging_bits = new cell[block_starts_size]();
+  memset(callsite_cache, 0, sizeof(callsite_cache));
+  callsite_cache_epoch = 1;
 }
 
 code_heap::~code_heap() {
+  delete[] block_starts;
+  block_starts = NULL;
+  delete[] nursery_bits;
+  nursery_bits = NULL;
+  delete[] aging_bits;
+  aging_bits = NULL;
   delete allocator;
   allocator = NULL;
   delete seg;
@@ -52,25 +67,114 @@ code_heap::~code_heap() {
   safepoint_seg = NULL;
 }
 
+void code_heap::add_block_start(cell addr) {
+  FACTOR_ASSERT(addr >= allocator->start && addr < allocator->end);
+  cell line = (addr - allocator->start) / data_alignment;
+  block_starts[line / mark_bits_granularity] |=
+      (cell)1 << (line & mark_bits_mask);
+  invalidate_callsite_cache();
+}
+
+void code_heap::remove_block_start(cell addr) {
+  FACTOR_ASSERT(addr >= allocator->start && addr < allocator->end);
+  cell line = (addr - allocator->start) / data_alignment;
+  block_starts[line / mark_bits_granularity] &=
+      ~((cell)1 << (line & mark_bits_mask));
+  invalidate_callsite_cache();
+}
+
+void code_heap::clear_block_starts_range(cell addr, cell range_size) {
+  FACTOR_ASSERT(addr >= allocator->start && addr + range_size <= allocator->end);
+  cell start_line = (addr - allocator->start) / data_alignment;
+  cell end_line = (addr + range_size - allocator->start) / data_alignment;
+  if (start_line >= end_line)
+    return;
+  cell start_word = start_line / mark_bits_granularity;
+  cell start_bit = start_line & mark_bits_mask;
+  cell end_word = end_line / mark_bits_granularity;
+  cell end_bit = end_line & mark_bits_mask;
+  cell start_mask = ((cell)1 << start_bit) - 1;
+  cell end_mask = ((cell)1 << end_bit) - 1;
+  if (start_word == end_word) {
+    block_starts[start_word] &= ~(start_mask ^ end_mask);
+  } else {
+    block_starts[start_word] &= start_mask;
+    if (end_word > start_word + 1)
+      memset(&block_starts[start_word + 1], 0,
+             (end_word - start_word - 1) * sizeof(cell));
+    if (end_mask != 0)
+      block_starts[end_word] &= ~end_mask;
+  }
+  invalidate_callsite_cache();
+}
+
+bool code_heap::has_block_start(cell addr) const {
+  if (addr < allocator->start || addr >= allocator->end)
+    return false;
+  cell line = (addr - allocator->start) / data_alignment;
+  return (block_starts[line / mark_bits_granularity] &
+          ((cell)1 << (line & mark_bits_mask))) != 0;
+}
+
 void code_heap::write_barrier(code_block* compiled) {
-  points_to_nursery.insert(compiled);
-  points_to_aging.insert(compiled);
+  cell line = ((cell)compiled - allocator->start) / data_alignment;
+  cell word = line / mark_bits_granularity;
+  cell bit = (cell)1 << (line & mark_bits_mask);
+  if ((nursery_bits[word] & bit) == 0) {
+    nursery_bits[word] |= bit;
+    points_to_nursery.push_back(compiled);
+  }
+  if ((aging_bits[word] & bit) == 0) {
+    aging_bits[word] |= bit;
+    points_to_aging.push_back(compiled);
+  }
+}
+
+void code_heap::clear_points_to_nursery() {
+  if (points_to_nursery.empty())
+    return;
+  if (points_to_nursery.size() * 8 < block_starts_size) {
+    for (code_block* compiled : points_to_nursery) {
+      cell line = ((cell)compiled - allocator->start) / data_alignment;
+      nursery_bits[line / mark_bits_granularity] &=
+          ~((cell)1 << (line & mark_bits_mask));
+    }
+  } else {
+    memset(nursery_bits, 0, block_starts_size * sizeof(cell));
+  }
+  points_to_nursery.clear();
 }
 
 void code_heap::clear_remembered_set() {
-  points_to_nursery.clear();
+  clear_points_to_nursery();
+  if (points_to_aging.empty())
+    return;
+  if (points_to_aging.size() * 8 < block_starts_size) {
+    for (code_block* compiled : points_to_aging) {
+      cell line = ((cell)compiled - allocator->start) / data_alignment;
+      aging_bits[line / mark_bits_granularity] &=
+          ~((cell)1 << (line & mark_bits_mask));
+    }
+  } else {
+    memset(aging_bits, 0, block_starts_size * sizeof(cell));
+  }
   points_to_aging.clear();
 }
 
 bool code_heap::uninitialized_p(code_block* compiled) {
-  return uninitialized_blocks.count(compiled) > 0;
+  return !uninitialized_blocks.empty() && uninitialized_blocks.count(compiled) > 0;
 }
 
 void code_heap::free(code_block* compiled) {
   FACTOR_ASSERT(!uninitialized_p(compiled));
-  points_to_nursery.erase(compiled);
-  points_to_aging.erase(compiled);
-  all_blocks.erase((cell)compiled);
+  cell addr = (cell)compiled;
+  cell line = (addr - allocator->start) / data_alignment;
+  cell word = line / mark_bits_granularity;
+  cell mask = ~((cell)1 << (line & mark_bits_mask));
+  nursery_bits[word] &= mask;
+  aging_bits[word] &= mask;
+  block_starts[word] &= mask;
+  invalidate_callsite_cache();
   // Writes a free-list header into the MAP_JIT code heap.
   jit_writable_scope jit_writable;
   allocator->free(compiled);
@@ -86,11 +190,7 @@ void code_heap::set_safepoint_guard(bool locked) {
 
 void code_heap::sweep() {
   auto clear_free_blocks_from_all_blocks = [&](code_block* block, cell size) {
-    std::set<cell>::iterator erase_from =
-      all_blocks.lower_bound((cell)block);
-    std::set<cell>::iterator erase_to =
-      all_blocks.lower_bound((cell)block + size);
-    all_blocks.erase(erase_from, erase_to);
+    clear_block_starts_range((cell)block, size);
   };
   allocator->sweep(clear_free_blocks_from_all_blocks);
 #ifdef FACTOR_DEBUG
@@ -102,23 +202,39 @@ void code_heap::verify_all_blocks_set() {
   auto all_blocks_set_verifier = [&](code_block* block, cell size) {
     (void)block;
     (void)size;
-    FACTOR_ASSERT(all_blocks.find((cell)block) != all_blocks.end());
+    FACTOR_ASSERT(has_block_start((cell)block));
   };
   allocator->iterate(all_blocks_set_verifier, no_fixup());
 }
 
 code_block* code_heap::code_block_for_address(cell address) {
-  std::set<cell>::const_iterator blocki = all_blocks.upper_bound(address);
-  FACTOR_ASSERT(blocki != all_blocks.begin());
-  --blocki;
-  code_block* found_block = (code_block*)*blocki;
-  FACTOR_ASSERT(found_block->entry_point() <=
-                address // XXX this isn't valid during fixup. should store the
-                        //     size in the map
-                        //    && address - found_block->entry_point() <
-                        //       found_block->size()
-                );
-  return found_block;
+  FACTOR_ASSERT(address >= allocator->start && address < allocator->end);
+  cell line = (address - allocator->start) / data_alignment;
+  cell word_idx = line / mark_bits_granularity;
+  cell bit_idx = line & mark_bits_mask;
+
+  cell mask = (~(cell)0) >> (mark_bits_granularity - 1 - bit_idx);
+  cell w = block_starts[word_idx] & mask;
+  if (w != 0) {
+    code_block* found = (code_block*)(allocator->start +
+        (word_idx * mark_bits_granularity + log2(w)) * data_alignment);
+    FACTOR_ASSERT(found->entry_point() <= address);
+    return found;
+  }
+
+  while (word_idx > 0) {
+    word_idx--;
+    w = block_starts[word_idx];
+    if (w != 0) {
+      code_block* found = (code_block*)(allocator->start +
+          (word_idx * mark_bits_granularity + log2(w)) * data_alignment);
+      FACTOR_ASSERT(found->entry_point() <= address);
+      return found;
+    }
+  }
+
+  critical_error("code_block_for_address: block not found", address);
+  return NULL;
 }
 
 cell code_heap::frame_predecessor(cell frame_top) {
@@ -133,12 +249,13 @@ cell code_heap::frame_predecessor(cell frame_top) {
 #endif
 }
 
-// Recomputes the all_blocks set of code blocks
+// Recomputes the block_starts bitmap of live code blocks
 void code_heap::initialize_all_blocks_set() {
-  all_blocks.clear();
+  memset(block_starts, 0, block_starts_size * sizeof(cell));
+  invalidate_callsite_cache();
   auto all_blocks_set_inserter = [&](code_block* block, cell size) {
     (void)size;
-    all_blocks.insert((cell)block);
+    add_block_start((cell)block);
   };
   allocator->iterate(all_blocks_set_inserter, no_fixup());
 #ifdef FACTOR_DEBUG
@@ -156,24 +273,40 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
   // Patches call sites in every existing code block.
   jit_writable_scope jit_writable;
 
+  // Initialize any newly-compiled blocks up front so the walk below does not
+  // need to probe uninitialized_blocks on every block in the code heap.
+  initialize_uninitialized_code_blocks();
+
+  std::unordered_set<code_block*> stale_pics;
+  std::vector<code_block*> blanket_pics;
+  const std::unordered_set<code_block*>* stale_ptr = NULL;
+
   if (reset_inline_caches && redefined_words) {
-    // Free stale PICs before the patch pass so their call sites observe
-    // free_p() and get reset to the miss stub, while call sites of
-    // surviving PICs are left intact.
-    auto pic_freer = [&](code_block* block, cell size) {
+    stale_ptr = &stale_pics;
+    auto pic_finder = [&](code_block* block, cell size) {
       (void)size;
-      if (block->pic_p() && !code->uninitialized_p(block) &&
-          pic_references_words(block, *redefined_words))
-        code->free(block);
+      if (block->pic_p() && pic_references_words(block, *redefined_words))
+        stale_pics.insert(block);
     };
-    each_code_block(pic_freer);
+    each_code_block(pic_finder);
   }
 
   auto word_updater = [&](code_block* block, cell size) {
     (void)size;
-    update_word_references(block, reset_inline_caches, redefined_words);
+    if (reset_inline_caches && !redefined_words && block->pic_p()) {
+      blanket_pics.push_back(block);
+      return;
+    }
+    update_word_references(block, reset_inline_caches, stale_ptr);
   };
   each_code_block(word_updater);
+
+  // Free invalidated PICs only after all call sites have been patched so
+  // code_block_owner() never reads from freed memory.
+  for (code_block* pic : stale_pics)
+    code->free(pic);
+  for (code_block* pic : blanket_pics)
+    code->free(pic);
 }
 
 // Allocates memory

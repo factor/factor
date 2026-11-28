@@ -90,9 +90,10 @@ struct code_heap {
   // Memory allocator
   free_list_allocator<code_block>* allocator;
 
-  // For fast lookup of blocks from addresses.
-  std::set<cell> all_blocks;
-
+  // Contiguous block-start bitmap (1 bit per data_alignment line) for O(1)
+  // insert/erase and L1-friendly backward clz lookup in code_block_for_address.
+  cell block_starts_size;
+  cell* block_starts;
 
   // Code blocks are initialized in two steps in
   // primitive_modify_code_heap() because they might reference each
@@ -104,15 +105,40 @@ struct code_heap {
   // by GC.
   std::map<code_block*, cell> uninitialized_blocks;
 
-  // Code blocks which may reference objects in the nursery
-  std::set<code_block*> points_to_nursery;
+  // Remembered sets: bitset deduplication + flat vectors of dirty blocks.
+  cell* nursery_bits;
+  cell* aging_bits;
+  std::vector<code_block*> points_to_nursery;
+  std::vector<code_block*> points_to_aging;
 
-  // Code blocks which may reference objects in aging space or the nursery
-  std::set<code_block*> points_to_aging;
+  // Direct-mapped cache of return address -> (code_block, gc_info, callsite).
+  // Invalidated in O(1) by incrementing callsite_cache_epoch on code mutations.
+  static const cell callsite_cache_size = 128;
+  struct callsite_cache_entry {
+    cell addr;
+    code_block* owner;
+    gc_info* info;
+    uint32_t callsite;
+    uint32_t epoch;
+  };
+  callsite_cache_entry callsite_cache[callsite_cache_size];
+  uint32_t callsite_cache_epoch;
+
+  inline void invalidate_callsite_cache() {
+    if (++callsite_cache_epoch == 0) {
+      memset(callsite_cache, 0, sizeof(callsite_cache));
+      callsite_cache_epoch = 1;
+    }
+  }
 
   explicit code_heap(cell size);
   ~code_heap();
+  void add_block_start(cell addr);
+  void remove_block_start(cell addr);
+  void clear_block_starts_range(cell addr, cell range_size);
+  bool has_block_start(cell addr) const;
   void write_barrier(code_block* compiled);
+  void clear_points_to_nursery();
   void clear_remembered_set();
   bool uninitialized_p(code_block* compiled);
   void free(code_block* compiled);

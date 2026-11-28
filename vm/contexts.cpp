@@ -257,18 +257,20 @@ void factor_vm::primitive_check_datastack() {
   array* saved_datastack = untag_check<array>(ctx->pop());
   fixnum saved_height = array_capacity(saved_datastack);
   fixnum current_height =
-      (ctx->datastack - ctx->datastack_seg->start + sizeof(cell)) /
-      sizeof(cell);
+      ((fixnum)ctx->datastack - (fixnum)ctx->datastack_seg->start +
+       (fixnum)sizeof(cell)) /
+      (fixnum)sizeof(cell);
   if (in < 0 || out < 0 || in > saved_height || out > current_height ||
       current_height - out != saved_height - in)
     ctx->push(false_object);
   else {
     cell* ds_bot = (cell*)ctx->datastack_seg->start;
-    for (fixnum i = 0; i < saved_height - in; i++) {
-      if (ds_bot[i] != array_nth(saved_datastack, i)) {
-        ctx->push(false_object);
-        return;
-      }
+    fixnum preserved = saved_height - in;
+    if (preserved > 0 &&
+        memcmp(ds_bot, saved_datastack->data(),
+               (cell)preserved * sizeof(cell)) != 0) {
+      ctx->push(false_object);
+      return;
     }
     ctx->push(special_objects[OBJ_CANONICAL_TRUE]);
   }

@@ -127,21 +127,41 @@ struct object {
   // to do anything with it if it's free
   bool free_p() const { return (header & 1) == 1; }
 
-  cell type() const { return (header >> 2) & TAG_MASK; }
+  cell type() const {
+    FACTOR_ASSERT(!free_p() && !forwarding_pointer_p());
+    return (header >> 2) & TAG_MASK;
+  }
+
+  bool leaf_p() const {
+    cell t = type();
+    if (t == STRING_TYPE)
+      return slots()[2] == false_object && immediate_p(slots()[3]);
+    return t == FLOAT_TYPE || t == BIGNUM_TYPE || t == BYTE_ARRAY_TYPE;
+  }
 
   void initialize(cell type) { header = type << 2; }
 
-  cell hashcode() const { return (header >> 6); }
+  cell hashcode() const {
+    FACTOR_ASSERT(!free_p() && !forwarding_pointer_p());
+    return (header >> 6);
+  }
 
   void set_hashcode(cell hashcode) {
+    FACTOR_ASSERT(!free_p() && !forwarding_pointer_p());
     header = (header & 0x3f) | (hashcode << 6);
   }
 
   bool forwarding_pointer_p() const { return (header & 2) == 2; }
 
-  object* forwarding_pointer() const { return (object*)UNTAG(header); }
+  object* forwarding_pointer() const {
+    FACTOR_ASSERT(forwarding_pointer_p());
+    return (object*)UNTAG(header);
+  }
 
-  void forward_to(object* pointer) { header = ((cell)pointer | 2); }
+  void forward_to(object* pointer) {
+    FACTOR_ASSERT(TAG((cell)pointer) == 0);
+    header = ((cell)pointer | 2);
+  }
 };
 
 // Assembly code makes assumptions about the layout of this struct

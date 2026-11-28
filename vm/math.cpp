@@ -107,15 +107,64 @@ void factor_vm::primitive_bignum_eq() {
   ctx->replace(tag_boolean(bignum_equal_p(x, y)));
 }
 
+// Fast path for 1-limb bignum add/subtract whose result fits in a fixnum,
+// avoiding an unnecessary nursery bignum allocation that would immediately be
+// discarded by bignum_maybe_to_fixnum.
+static inline bool try_bignum_add_sub_fixnum(bignum* x, bignum* y,
+                                             bool negate_y, cell* out) {
+  bignum_length_type lx = BIGNUM_LENGTH(x);
+  bignum_length_type ly = BIGNUM_LENGTH(y);
+  if (lx > 1 || ly > 1)
+    return false;
+  cell dx = lx ? (cell)BIGNUM_START_PTR(x)[0] : 0;
+  cell dy = ly ? (cell)BIGNUM_START_PTR(y)[0] : 0;
+  bool nx = lx && BIGNUM_NEGATIVE_P(x);
+  bool ny = ly && (BIGNUM_NEGATIVE_P(y) != negate_y);
+  cell mag;
+  bool neg;
+  if (nx == ny) {
+    mag = dx + dy;
+    neg = nx;
+  } else if (dx >= dy) {
+    mag = dx - dy;
+    neg = nx;
+  } else {
+    mag = dy - dx;
+    neg = ny;
+  }
+  if (!neg) {
+    if (mag <= (cell)fixnum_max) {
+      *out = tag_fixnum((fixnum)mag);
+      return true;
+    }
+  } else {
+    if (mag <= (cell)fixnum_max + 1) {
+      *out = tag_fixnum((fixnum)(0 - mag));
+      return true;
+    }
+  }
+  return false;
+}
+
 // Allocates memory
 void factor_vm::primitive_bignum_add() {
   POP_BIGNUMS(x, y);
+  cell fast;
+  if (try_bignum_add_sub_fixnum(x, y, false, &fast)) {
+    ctx->replace(fast);
+    return;
+  }
   ctx->replace(bignum_maybe_to_fixnum(bignum_add(x, y)));
 }
 
 // Allocates memory
 void factor_vm::primitive_bignum_subtract() {
   POP_BIGNUMS(x, y);
+  cell fast;
+  if (try_bignum_add_sub_fixnum(x, y, true, &fast)) {
+    ctx->replace(fast);
+    return;
+  }
   ctx->replace(bignum_maybe_to_fixnum(bignum_subtract(x, y)));
 }
 
@@ -207,7 +256,11 @@ void factor_vm::primitive_bignum_bitp() {
 }
 
 void factor_vm::primitive_bignum_log2() {
-  ctx->replace(bignum_maybe_to_fixnum(bignum_integer_length(untag<bignum>(ctx->peek()))));
+  bignum* x = untag<bignum>(ctx->peek());
+  bignum_length_type index = BIGNUM_LENGTH(x) - 1;
+  bignum_digit_type top = BIGNUM_REF(x, index);
+  cell bits = (cell)index * BIGNUM_DIGIT_LENGTH + log2((cell)top);
+  ctx->replace(from_unsigned_cell(bits));
 }
 
 // Allocates memory
@@ -223,9 +276,52 @@ void factor_vm::primitive_format_float() {
   fixnum width = untag_fixnum(ctx->pop());
   char* fill = alien_offset(ctx->pop());
   double value = untag_float_check(ctx->peek());
+
+  // Fast path for the common "C"/"POSIX" locale: avoid constructing
+  // std::ostringstream and std::locale on every call.
+  if ((strcmp(locale, "C") == 0 || strcmp(locale, "POSIX") == 0) &&
+      (format[0] == 'f' || format[0] == 'e' || format[0] == 'g' ||
+       format[0] == 'E' || format[0] == 'F' || format[0] == 'G' ||
+       format[0] == '\0') &&
+      precision >= -1 && precision <= 512 && width <= 512) {
+    char fmt_spec;
+    switch (format[0]) {
+      case 'f': fmt_spec = 'f'; break;
+      case 'e': fmt_spec = 'e'; break;
+      default:  fmt_spec = isupper((unsigned char)format[0]) ? 'G' : 'g'; break;
+    }
+    int prec = (precision >= 0) ? static_cast<int>(precision) : 6;
+    char fmt_buf[8] = {'%', '.', '*', fmt_spec, '\0'};
+    char stack_buf[640];
+    int n = snprintf(stack_buf, sizeof(stack_buf), fmt_buf, prec, value);
+    if (n >= 0 && (size_t)n < sizeof(stack_buf)) {
+      // C++ ostringstream outputs "inf"/"nan" lowercase unless std::uppercase.
+      size_t num_len = (size_t)n;
+      size_t total_len = (width > (fixnum)num_len) ? (size_t)width : num_len;
+      size_t pad = total_len - num_len;
+      char fill_ch = (fill[0] != '\0') ? fill[0] : ' ';
+      byte_array* array = allot_uninitialized_array<byte_array>(total_len);
+      char* dst = array->data<char>();
+      if (pad > 0)
+        memset(dst, fill_ch, pad);
+      memcpy(dst + pad, stack_buf, num_len);
+      ctx->replace(tag<byte_array>(array));
+      return;
+    }
+  }
+
+  static thread_local std::string cached_locale_name;
+  static thread_local std::locale cached_locale;
+  static thread_local bool has_cached_locale = false;
+
   std::ostringstream localized_stream;
   try {
-    localized_stream.imbue(std::locale(locale));
+    if (!has_cached_locale || cached_locale_name != locale) {
+      cached_locale = std::locale(locale);
+      cached_locale_name = locale;
+      has_cached_locale = true;
+    }
+    localized_stream.imbue(cached_locale);
   } catch (const runtime_error&) {
     byte_array* array = allot_byte_array(0);
     ctx->replace(tag<byte_array>(array));
@@ -235,7 +331,7 @@ void factor_vm::primitive_format_float() {
     case 'f': localized_stream << std::fixed; break;
     case 'e': localized_stream << std::scientific; break;
   }
-  if (isupper(format[0])) {
+  if (isupper((unsigned char)format[0])) {
     localized_stream << std::uppercase;
   }
   if (fill[0] != '\0') {
@@ -251,7 +347,7 @@ void factor_vm::primitive_format_float() {
   const std::string& tmp = localized_stream.str();
   const char* cstr = tmp.c_str();
   size_t size = tmp.length();
-  byte_array* array = allot_byte_array(size);
+  byte_array* array = allot_uninitialized_array<byte_array>(size);
   memcpy(array->data<char>(), cstr, size);
   ctx->replace(tag<byte_array>(array));
 }
@@ -481,10 +577,28 @@ VM_C_API void overflow_fixnum_subtract(fixnum x, fixnum y, factor_vm* parent) {
 
 // Allocates memory
 inline void factor_vm::overflow_fixnum_multiply(fixnum x, fixnum y) {
+#ifndef _WIN64
+  bignum_twodigit_type prod = (bignum_twodigit_type)x * (bignum_twodigit_type)y;
+  int negative_p = prod < 0;
+  bignum_twodigit_type mag = negative_p ? -prod : prod;
+  bignum_digit_type low = (bignum_digit_type)(mag & BIGNUM_DIGIT_MASK);
+  bignum_digit_type high = (bignum_digit_type)(mag >> BIGNUM_DIGIT_LENGTH);
+  bignum* ret;
+  if (high == 0) {
+    ret = allot_bignum(1, negative_p);
+    BIGNUM_REF(ret, 0) = low;
+  } else {
+    ret = allot_bignum(2, negative_p);
+    BIGNUM_REF(ret, 0) = low;
+    BIGNUM_REF(ret, 1) = high;
+  }
+  ctx->replace(tag<bignum>(ret));
+#else
   data_root<bignum> bx(fixnum_to_bignum(x), this);
   data_root<bignum> by(fixnum_to_bignum(y), this);
   cell ret = tag<bignum>(bignum_multiply(bx.untagged(), by.untagged()));
   ctx->replace(ret);
+#endif
 }
 
 VM_C_API void overflow_fixnum_multiply(fixnum x, fixnum y, factor_vm* parent) {

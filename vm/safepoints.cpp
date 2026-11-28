@@ -42,10 +42,13 @@ void factor_vm::disarm_safepoint_after_sample() {
 
 // Allocates memory (record_sample)
 void factor_vm::handle_safepoint(cell pc) {
-  code->set_safepoint_guard(false);
-  faulting_p = false;
+  faulting_p = 0;
 
   if (atomic::load(&safepoint_fep_p)) {
+    code->set_safepoint_guard(false);
+    // Clear before entering factorbug() so non-local unwinds (e.g. the "t"
+    // command throwing ERROR_INTERRUPT) do not leave safepoint_fep_p stuck.
+    atomic::store(&safepoint_fep_p, false);
     if (atomic::load(&sampling_profiler_p))
       end_sampling_profiler();
     std::cout << "Interrupted\n";
@@ -53,12 +56,10 @@ void factor_vm::handle_safepoint(cell pc) {
       /* Ctrl-Break throws an exception, interrupting the main thread, same
          as the "t" command in the factorbug debugger. But for Ctrl-Break to
          work we don't require the debugger to be activated, or even enabled. */
-      atomic::store(&safepoint_fep_p, false);
       general_error(ERROR_INTERRUPT, false_object, false_object);
       FACTOR_ASSERT(false);
     }
     factorbug();
-    atomic::store(&safepoint_fep_p, false);
   } else if (atomic::load(&sampling_profiler_p)) {
     FACTOR_ASSERT(code->seg->in_segment_p(pc));
     code_block* block = code->code_block_for_address(pc);
@@ -66,9 +67,12 @@ void factor_vm::handle_safepoint(cell pc) {
 
     record_sample(prolog_p);
 
-    // The timer may have already re-armed. Avoid immediately sampling again
-    // at the same safepoint.
+    // Disarm once after recording; if a timer tick re-armed during
+    // record_sample, this avoids immediately sampling again at the same
+    // safepoint, while preserving any debugger interrupt that arrived.
     disarm_safepoint_after_sample();
+  } else {
+    code->set_safepoint_guard(false);
   }
 }
 

@@ -66,15 +66,27 @@ void factor_vm::primitive_size() {
 }
 
 struct slot_become_fixup : no_fixup {
-  std::map<object*, object*>* become_map;
+  std::unordered_map<object*, object*>* become_map;
+  cell min_old;
+  cell max_old;
+  bool modified;
 
-  slot_become_fixup(std::map<object*, object*>* become_map)
-      : become_map(become_map) {}
+  slot_become_fixup(std::unordered_map<object*, object*>* become_map,
+                    cell min_old, cell max_old)
+      : become_map(become_map),
+        min_old(min_old),
+        max_old(max_old),
+        modified(false) {}
 
   object* fixup_data(object* old) {
-    std::map<object*, object*>::const_iterator iter = become_map->find(old);
-    if (iter != become_map->end())
+    cell addr = (cell)old;
+    if (addr < min_old || addr > max_old)
+      return old;
+    auto iter = become_map->find(old);
+    if (iter != become_map->end()) {
+      modified = true;
       return iter->second;
+    }
     return old;
   }
 };
@@ -91,15 +103,29 @@ void factor_vm::primitive_become() {
   if (capacity != array_capacity(old_objects))
     critical_error("bad parameters to become", 0);
 
-  // Build the forwarding map
-  std::map<object*, object*> become_map;
+  if (capacity == 0)
+    return;
+
+  // Build the forwarding map and track [min_old, max_old] for O(1) rejection
+  std::unordered_map<object*, object*> become_map;
+  become_map.reserve(capacity);
+  cell min_old = ~(cell)0;
+  cell max_old = 0;
 
   for (cell i = 0; i < capacity; i++) {
     cell old_ptr = array_nth(old_objects, i);
     cell new_ptr = array_nth(new_objects, i);
-    if (old_ptr != new_ptr)
-      become_map[untag<object>(old_ptr)] = untag<object>(new_ptr);
+    if (old_ptr != new_ptr) {
+      object* old_obj = untag<object>(old_ptr);
+      cell addr = (cell)old_obj;
+      if (addr < min_old) min_old = addr;
+      if (addr > max_old) max_old = addr;
+      become_map[old_obj] = untag<object>(new_ptr);
+    }
   }
+
+  if (become_map.empty())
+    return;
 
   // Update all references to old objects to point to new objects
   {
@@ -108,28 +134,31 @@ void factor_vm::primitive_become() {
     // the whole traversal.
     jit_writable_scope jit_writable;
 
-    slot_visitor<slot_become_fixup> visitor(this,
-                                            slot_become_fixup(&become_map));
+    slot_visitor<slot_become_fixup> visitor(
+        this, slot_become_fixup(&become_map, min_old, max_old));
     visitor.visit_all_roots();
 
     auto object_become_func = [&](object* obj) {
+      visitor.fixup.modified = false;
       visitor.visit_object(obj);
+      if (visitor.fixup.modified)
+        write_barrier(obj, obj->size());
     };
     each_object(object_become_func);
 
     auto code_block_become_func = [&](code_block* compiled, cell size) {
       (void)size;
+      visitor.fixup.modified = false;
       visitor.visit_code_block_objects(compiled);
-      if (visitor.visit_embedded_literals(compiled))
+      if (visitor.visit_embedded_literals(compiled)) {
         compiled->flush_icache();
-      code->write_barrier(compiled);
+        visitor.fixup.modified = true;
+      }
+      if (visitor.fixup.modified)
+        code->write_barrier(compiled);
     };
     each_code_block(code_block_become_func);
   }
-
-  // Since we may have introduced old->new references, need to revisit
-  // all objects and code blocks on a minor GC.
-  data->mark_all_cards();
 }
 
 }

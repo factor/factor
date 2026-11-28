@@ -39,10 +39,12 @@ inline code_block* factor_vm::allot_code_block(cell size,
 
 // Allocates memory
 inline object* factor_vm::allot_large_object(cell type, cell size) {
-  // If tenured space does not have enough room, collect and compact
+  // If tenured space does not have enough room, collect and compact (unless
+  // the request cannot possibly fit in the current tenured space at all).
   cell required_free = size + data->high_water_mark();
   if (!data->tenured->can_allot_p(required_free)) {
-    primitive_compact_gc();
+    if (required_free <= data->tenured->size)
+      primitive_compact_gc();
 
     // If it still won't fit, grow the heap
     if (!data->tenured->can_allot_p(required_free)) {
@@ -53,8 +55,12 @@ inline object* factor_vm::allot_large_object(cell type, cell size) {
 
   // Allows initialization code to store old->new pointers
   // without hitting the write barrier in the common case of
-  // a nursery allocation
-  write_barrier(obj, size);
+  // a nursery allocation. Pointer-free objects (byte_array, bignum)
+  // never contain GC slots; strings only have GC slots in their header.
+  if (type == STRING_TYPE)
+    write_barrier(obj, sizeof(string));
+  else if (type != BYTE_ARRAY_TYPE && type != BIGNUM_TYPE)
+    write_barrier(obj, size);
 
   obj->initialize(type);
   return obj;
@@ -63,19 +69,31 @@ inline object* factor_vm::allot_large_object(cell type, cell size) {
 // Allocates memory
 inline object* factor_vm::allot_object(cell type, cell size) {
   FACTOR_ASSERT(!current_gc);
+  FACTOR_ASSERT(!gc_off);
 
-  bump_allocator *data_nursery = data->nursery;
+  bump_allocator* data_nursery = data->nursery;
+  cell aligned_size = align(size, data_alignment);
+  cell here = data_nursery->here;
 
-  // If the object is bigger than the nursery, allocate it in tenured space
+  // Single-check fast path: aligned_size < (end - here) implies both
+  // aligned_size < nursery->size and here + aligned_size <= end without
+  // overflow.
+  if (aligned_size < (data_nursery->end - here)) {
+    data_nursery->here = here + aligned_size;
+    object* obj = (object*)here;
+    obj->initialize(type);
+    return obj;
+  }
+
+  // If the object is bigger than or equal to the nursery, allocate in tenured.
   if (size >= data_nursery->size)
     return allot_large_object(type, size);
 
-  // If the object is smaller than the nursery, allocate it in the nursery,
-  // after a GC if needed
-  if (data_nursery->here + size > data_nursery->end)
+  // Allocate in the nursery after a minor GC.
+  if (data_nursery->here + aligned_size > data_nursery->end)
     primitive_minor_gc();
 
-  object* obj = data_nursery->allot(size);
+  object* obj = data_nursery->allot(aligned_size);
   obj->initialize(type);
 
   return obj;

@@ -420,7 +420,258 @@ static void test_riscv32_cell_relocation() {
 }
 #endif
 
+static void test_full_gc_code_root_alignment() {
+  test_vm vm;
+  code_block* dead_block = NULL;
+  code_block* live_block = NULL;
+  {
+    jit_writable_scope writable;
+    // Allocate a 1040-byte (65 * 16) large dead block so the next large block
+    // sits immediately after it at an odd 16-byte line ((addr & 0x10) != 0).
+    dead_block = vm.code->allocator->allot(1040);
+    check(dead_block != NULL, "dead test code block allocation failed");
+    dead_block->set_type(CODE_BLOCK_UNOPTIMIZED);
+    dead_block->owner = dead_block->parameters = dead_block->relocation =
+        false_object;
+    memset(dead_block->block_gc_info(), 0, sizeof(gc_info));
+
+    live_block = vm.code->allocator->allot(1024);
+    check(live_block != NULL, "live test code block allocation failed");
+    live_block->set_type(CODE_BLOCK_UNOPTIMIZED);
+    live_block->owner = live_block->parameters = live_block->relocation =
+        false_object;
+    memset(live_block->block_gc_info(), 0, sizeof(gc_info));
+    vm.code->initialize_all_blocks_set();
+  }
+  check(((cell)live_block & data_alignment) != 0,
+        "expected live_block on an odd 16-byte mark line");
+
+  // Keep live_block alive via a rooted quotation; dead_block is unreachable.
+  data_root<quotation> quot(vm.allot<quotation>(sizeof(quotation)), &vm);
+  quot->array = false_object;
+  quot->cached_effect = false_object;
+  quot->cache_counter = false_object;
+  quot->entry_point = live_block->entry_point();
+
+  // Root the live code block's address (as inline_cache_miss / jit do).
+  code_root live_root((cell)live_block, &vm);
+  vm.gc(COLLECT_FULL_OP, 0);
+  check(live_root.valid,
+        "full GC falsely invalidated a live code_root on an odd 16-byte line");
+}
+
+static void test_vm_abi_prefix_offsets() {
+  test_vm vm;
+  const char* base = reinterpret_cast<const char*>(&vm);
+  check(reinterpret_cast<const char*>(&vm.ctx) - base == 0 * sizeof(cell),
+        "vm.ctx offset mismatch");
+  check(reinterpret_cast<const char*>(&vm.spare_ctx) - base == 1 * sizeof(cell),
+        "vm.spare_ctx offset mismatch");
+  check(reinterpret_cast<const char*>(&vm.nursery.here) - base == 2 * sizeof(cell),
+        "vm.nursery.here offset mismatch");
+  check(reinterpret_cast<const char*>(&vm.nursery.end) - base == 4 * sizeof(cell),
+        "vm.nursery.end offset mismatch");
+  check(reinterpret_cast<const char*>(&vm.cards_offset) - base == 6 * sizeof(cell),
+        "vm.cards_offset offset mismatch");
+  check(reinterpret_cast<const char*>(&vm.decks_offset) - base == 7 * sizeof(cell),
+        "vm.decks_offset offset mismatch");
+  check(reinterpret_cast<const char*>(&vm.signal_handler_addr) - base == 8 * sizeof(cell),
+        "vm.signal_handler_addr offset mismatch");
+  check(reinterpret_cast<const char*>(&vm.faulting_p) - base == 9 * sizeof(cell),
+        "vm.faulting_p offset mismatch");
+  check(sizeof(vm.faulting_p) == sizeof(cell),
+        "vm.faulting_p must be cell-sized");
+  check(reinterpret_cast<const char*>(&vm.special_objects) - base == 10 * sizeof(cell),
+        "vm.special_objects offset mismatch");
+
+  // Also verify derived heap-object field offsets shared with JIT/compiler.
+  boxed_float bf;
+  check(reinterpret_cast<const char*>(&bf.n) - reinterpret_cast<const char*>(&bf) == 8,
+        "boxed_float.n offset mismatch");
+  word w;
+  check(reinterpret_cast<const char*>(&w.entry_point) - reinterpret_cast<const char*>(&w) ==
+            9 * sizeof(cell),
+        "word.entry_point offset mismatch");
+  quotation q;
+  check(reinterpret_cast<const char*>(&q.entry_point) - reinterpret_cast<const char*>(&q) ==
+            4 * sizeof(cell),
+        "quotation.entry_point offset mismatch");
+  alien al;
+  check(reinterpret_cast<const char*>(&al.address) - reinterpret_cast<const char*>(&al) ==
+            4 * sizeof(cell),
+        "alien.address offset mismatch");
+  callstack cs;
+  check(reinterpret_cast<const char*>(&cs.length) - reinterpret_cast<const char*>(&cs) ==
+            sizeof(cell),
+        "callstack.length offset mismatch");
+  factor::tuple tup;
+  check(reinterpret_cast<const char*>(&tup.layout) - reinterpret_cast<const char*>(&tup) ==
+            sizeof(cell),
+        "tuple.layout offset mismatch");
+}
+
+static void test_check_datastack_underflow() {
+  test_vm vm;
+  vm.special_objects[OBJ_CANONICAL_TRUE] = tag_fixnum(1);
+  data_root<factor::array> saved(vm.allot_array(0, false_object), &vm);
+  // Temporarily unlock datastack guard page so we can place an underflowed
+  // stack pointer 1 cell below empty (height == -1 after popping 3 args).
+  vm.ctx->datastack_seg->set_border_locked(false);
+  vm.ctx->datastack = vm.ctx->datastack_seg->start - 2 * sizeof(cell);
+  vm.ctx->push(saved.value());
+  vm.ctx->push(tag_fixnum(0)); // in
+  // Previously unsigned division wrapped -sizeof(cell)/sizeof(cell) to a huge
+  // positive fixnum; passing that wrapped value as `out` falsely succeeded!
+  fixnum wrapped = (fixnum)((cell)(-(fixnum)sizeof(cell)) / sizeof(cell));
+  vm.ctx->push(tag_fixnum(wrapped)); // out
+  vm.primitive_check_datastack();
+  check(vm.ctx->pop() == false_object,
+        "primitive_check_datastack accepted an underflowed datastack");
+  vm.ctx->reset_datastack();
+  vm.ctx->datastack_seg->set_border_locked(true);
+}
+
+static void test_bignum_ops() {
+  test_vm vm;
+  vm.special_objects[OBJ_BIGNUM_ZERO] = tag<bignum>(vm.allot_bignum(0, 0));
+  bignum* pos_one = vm.allot_bignum(1, 0);
+  BIGNUM_REF(pos_one, 0) = 1;
+  vm.special_objects[OBJ_BIGNUM_POS_ONE] = tag<bignum>(pos_one);
+  bignum* neg_one = vm.allot_bignum(1, 1);
+  BIGNUM_REF(neg_one, 0) = 1;
+  vm.special_objects[OBJ_BIGNUM_NEG_ONE] = tag<bignum>(neg_one);
+
+  // Verify negative bignum_logbitp matches two's-complement ~bignum_unsigned_logbitp(~x).
+  // Test powers of 2 (trailing zero limbs), power-of-2 +/- 1, and random multi-limb values.
+  for (fixnum shift : {0, 1, 61, 62, 63, 124, 125}) {
+    data_root<bignum> base(
+        vm.bignum_arithmetic_shift(untag<bignum>(vm.special_objects[OBJ_BIGNUM_POS_ONE]),
+                                   shift),
+        &vm);
+    for (fixnum delta : {-1, 0, 1, 3}) {
+      data_root<bignum> d(vm.fixnum_to_bignum(delta), &vm);
+      data_root<bignum> mag(vm.bignum_add(base.untagged(), d.untagged()), &vm);
+      if (BIGNUM_ZERO_P(mag) || BIGNUM_NEGATIVE_P(mag))
+        continue;
+      data_root<bignum> neg_val(vm.bignum_new_sign(mag.untagged(), 1), &vm);
+      data_root<bignum> inv(vm.bignum_bitwise_not(neg_val.untagged()), &vm);
+      for (fixnum b : {fixnum(-64), fixnum(-1)}) {
+        check(vm.bignum_logbitp(b, neg_val.untagged()) == 1,
+              "negative bignum_logbitp with negative shift mismatch");
+      }
+      for (fixnum b = 0; b <= shift + 70; b += (b < 130 ? 1 : 17)) {
+        int got = vm.bignum_logbitp(b, neg_val.untagged());
+        int expected = !vm.bignum_unsigned_logbitp(b, inv.untagged());
+        check(got == expected, "negative bignum_logbitp mismatch");
+      }
+      // Also verify 1-pass negative right-shift against ~((~x) >> s).
+      for (fixnum s : {1, 2, 17, 61, 62, 63, 124, 200}) {
+        data_root<bignum> got_sh(
+            vm.bignum_arithmetic_shift(neg_val.untagged(), -s), &vm);
+        data_root<bignum> ref_sh(
+            vm.bignum_bitwise_not(
+                vm.bignum_magnitude_ash(inv.untagged(), -s)),
+            &vm);
+        check(vm.bignum_equal_p(got_sh.untagged(), ref_sh.untagged()),
+              "negative bignum_arithmetic_shift mismatch");
+      }
+    }
+  }
+
+  // Verify Karatsuba multiply & 3-square Karatsuba square against identity (a+b)^2 = a^2 + 2ab + b^2
+  // across lengths > KARATSUBA_THRESHOLD (32 digits), both balanced and unbalanced.
+  data_root<bignum> a(vm.allot_bignum(80, 0), &vm);
+  data_root<bignum> b(vm.allot_bignum(75, 0), &vm);
+  for (fixnum i = 0; i < 80; i++)
+    BIGNUM_REF(a.untagged(), i) = ((i * 2654435761LL + 1234567LL) & BIGNUM_DIGIT_MASK);
+  for (fixnum i = 0; i < 75; i++)
+    BIGNUM_REF(b.untagged(), i) = ((i * 11400714819323198485ULL + 7) & BIGNUM_DIGIT_MASK);
+
+  data_root<bignum> sum(vm.bignum_add(a.untagged(), b.untagged()), &vm);
+  data_root<bignum> lhs(vm.bignum_square(sum.untagged()), &vm);
+  data_root<bignum> a2(vm.bignum_square(a.untagged()), &vm);
+  data_root<bignum> b2(vm.bignum_square(b.untagged()), &vm);
+  data_root<bignum> ab(vm.bignum_multiply(a.untagged(), b.untagged()), &vm);
+  data_root<bignum> two_ab(vm.bignum_arithmetic_shift(ab.untagged(), 1), &vm);
+  data_root<bignum> rhs(vm.bignum_add(vm.bignum_add(a2.untagged(), b2.untagged()),
+                                      two_ab.untagged()),
+                        &vm);
+  check(vm.bignum_equal_p(lhs.untagged(), rhs.untagged()),
+        "Karatsuba multiply/square identity (a+b)^2 = a^2 + 2ab + b^2 failed");
+
+  // Also test unbalanced multiply (160 digits * 40 digits) via (x1 + x2)*y = x1*y + x2*y
+  data_root<bignum> big(vm.allot_bignum(160, 0), &vm);
+  data_root<bignum> med(vm.allot_bignum(40, 0), &vm);
+  for (fixnum i = 0; i < 160; i++)
+    BIGNUM_REF(big.untagged(), i) = ((i * 6364136223846793005ULL + 1) & BIGNUM_DIGIT_MASK);
+  for (fixnum i = 0; i < 40; i++)
+    BIGNUM_REF(med.untagged(), i) = ((i * 1442695040888963407ULL + 3) & BIGNUM_DIGIT_MASK);
+  data_root<bignum> p1(vm.bignum_multiply(big.untagged(), med.untagged()), &vm);
+  data_root<bignum> p2(vm.bignum_multiply(med.untagged(), big.untagged()), &vm);
+  check(vm.bignum_equal_p(p1.untagged(), p2.untagged()),
+        "Karatsuba unbalanced multiply commutativity failed");
+
+  // Verify bitwise AND across pos/pos, pos/neg, neg/neg with large & small operands
+  data_root<bignum> mask(vm.fixnum_to_bignum(0xff), &vm);
+  data_root<bignum> neg_big(vm.bignum_new_sign(big.untagged(), 1), &vm);
+  data_root<bignum> neg_med(vm.bignum_new_sign(med.untagged(), 1), &vm);
+  data_root<bignum> and_pp(vm.bignum_bitwise_and(big.untagged(), mask.untagged()), &vm);
+  check(BIGNUM_LENGTH(and_pp) <= 1 &&
+            (BIGNUM_LENGTH(and_pp) == 0 ? 0 : BIGNUM_REF(and_pp, 0)) ==
+                (BIGNUM_REF(big, 0) & 0xff),
+        "pos-pos bignum_bitwise_and mismatch");
+  data_root<bignum> and_pn(vm.bignum_bitwise_and(mask.untagged(), neg_big.untagged()), &vm);
+  check(BIGNUM_LENGTH(and_pn) <= 1, "pos-neg bignum_bitwise_and length mismatch");
+  // neg-neg: (-a) & (-b) == ~((~(-a)) | (~(-b)))
+  data_root<bignum> and_nn(vm.bignum_bitwise_and(neg_big.untagged(), neg_med.untagged()), &vm);
+  data_root<bignum> ref_nn(
+      vm.bignum_bitwise_not(vm.bignum_bitwise_ior(
+          vm.bignum_bitwise_not(neg_big.untagged()),
+          vm.bignum_bitwise_not(neg_med.untagged()))),
+      &vm);
+  check(vm.bignum_equal_p(and_nn.untagged(), ref_nn.untagged()),
+        "neg-neg bignum_bitwise_and mismatch");
+
+  // Division identity checks: single-digit (boundary & medium) and multi-digit
+  bignum_digit_type single_divs[] = {
+      1, 2, 3, (bignum_digit_type)1 << 31, ((bignum_digit_type)1 << 55) + 1234567,
+      BIGNUM_RADIX / 2, BIGNUM_RADIX - 1};
+  for (bignum_digit_type dv : single_divs) {
+    data_root<bignum> d(vm.cell_to_bignum((cell)dv), &vm);
+    bignum *q_raw = NULL, *r_raw = NULL;
+    vm.bignum_divide(big.untagged(), d.untagged(), &q_raw, &r_raw);
+    data_root<bignum> q(q_raw, &vm);
+    data_root<bignum> r(r_raw, &vm);
+    check(vm.bignum_compare(r.untagged(), d.untagged()) == BIGNUM_COMPARISON_LESS,
+          "single-digit division remainder >= divisor");
+    data_root<bignum> prod(vm.bignum_multiply(q.untagged(), d.untagged()), &vm);
+    data_root<bignum> recon(vm.bignum_add(prod.untagged(), r.untagged()), &vm);
+    check(vm.bignum_equal_p(big.untagged(), recon.untagged()),
+          "single-digit division q*d+r != n");
+  }
+  {
+    bignum *q_raw = NULL, *r_raw = NULL;
+    vm.bignum_divide(big.untagged(), med.untagged(), &q_raw, &r_raw);
+    data_root<bignum> q(q_raw, &vm);
+    data_root<bignum> r(r_raw, &vm);
+    check(vm.bignum_compare(r.untagged(), med.untagged()) == BIGNUM_COMPARISON_LESS,
+          "multi-digit division remainder >= divisor");
+    data_root<bignum> prod(vm.bignum_multiply(q.untagged(), med.untagged()), &vm);
+    data_root<bignum> recon(vm.bignum_add(prod.untagged(), r.untagged()), &vm);
+    check(vm.bignum_equal_p(big.untagged(), recon.untagged()),
+          "multi-digit division q*d+r != n");
+  }
+}
+
 int main(int argc, char** argv) {
+  if (argc == 1 || strcmp(argv[1], "full-gc-code-root") == 0)
+    test_full_gc_code_root_alignment();
+  if (argc == 1 || strcmp(argv[1], "abi-prefix") == 0)
+    test_vm_abi_prefix_offsets();
+  if (argc == 1 || strcmp(argv[1], "check-datastack") == 0)
+    test_check_datastack_underflow();
+  if (argc == 1 || strcmp(argv[1], "bignum-ops") == 0)
+    test_bignum_ops();
   if (argc == 1 || strcmp(argv[1], "arm64-relocations") == 0)
     test_arm64_relocations();
   if (argc == 1 || strcmp(argv[1], "stack-frame-size") == 0)

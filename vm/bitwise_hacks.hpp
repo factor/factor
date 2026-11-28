@@ -2,59 +2,46 @@ namespace factor {
 
 inline cell log2(cell x) {
   cell n;
-#if defined(FACTOR_X86)
 #if defined(_MSC_VER)
-  _BitScanReverse((unsigned long*)&n, x);
-#else
-  asm("bsr %1, %0;" : "=r"(n) : "r"(x));
-#endif
-
-#elif defined(FACTOR_AMD64)
-#if defined(_MSC_VER)
+#ifdef FACTOR_64
   n = 0;
   _BitScanReverse64((unsigned long*)&n, x);
 #else
-  asm("bsr %1, %0;" : "=r"(n) : "r"(x));
-#endif
-
-#elif defined(FACTOR_ARM32) || defined(FACTOR_RISCV32)
-#if defined(_MSC_VER)
   _BitScanReverse((unsigned long*)&n, x);
+#endif
+#elif defined(__GNUC__)
+#ifdef FACTOR_64
+  n = (63 - __builtin_clzll(x));
 #else
   n = (31 - __builtin_clz(x));
 #endif
-
-#elif defined(FACTOR_ARM64) || defined(FACTOR_RISCV64)
-#if defined(_MSC_VER)
-  n = 0;
-  _BitScanReverse64((unsigned long*)&n, x);
-#else
-  n = (63 - __builtin_clzll(x));
-#endif
-
-#elif defined(FACTOR_PPC32)
-#if defined(__GNUC__)
-  n = (31 - __builtin_clz(x));
 #else
 #error Unsupported compiler
-#endif
-
-#elif defined(FACTOR_PPC64)
-#if defined(__GNUC__)
-  n = (63 - __builtin_clzll(x));
-#else
-#error Unsupported compiler
-#endif
-
-#else
-#error Unsupported CPU
 #endif
   return n;
 }
 
-inline cell rightmost_clear_bit(cell x) { return log2(~x & (x + 1)); }
+inline cell rightmost_set_bit(cell x) {
+#if defined(_MSC_VER)
+  unsigned long n = 0;
+#ifdef FACTOR_64
+  _BitScanForward64(&n, x);
+#else
+  _BitScanForward(&n, x);
+#endif
+  return n;
+#elif defined(__GNUC__)
+#ifdef FACTOR_64
+  return __builtin_ctzll(x);
+#else
+  return __builtin_ctz(x);
+#endif
+#else
+  return log2(x & (~x + 1));
+#endif
+}
 
-inline cell rightmost_set_bit(cell x) { return log2(x & (~x + 1)); }
+inline cell rightmost_clear_bit(cell x) { return rightmost_set_bit(~x); }
 
 inline cell popcount(cell x) {
 #if defined(__GNUC__)
