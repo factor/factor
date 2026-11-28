@@ -42,6 +42,12 @@ struct context {
   // set-context-object primitives
   cell context_objects[context_object_count];
 
+  // Index in factor_vm::active_contexts for O(1) swap-remove, or
+  // INACTIVE_CONTEXT_INDEX when not active. Placed after context_objects so
+  // all compiler-visible ABI offsets remain unchanged.
+  static const uint32_t INACTIVE_CONTEXT_INDEX = UINT32_MAX;
+  uint32_t active_index;
+
   context(cell ds_size, cell rs_size, cell cs_size);
   ~context();
 

@@ -24,7 +24,7 @@ struct test_vm : factor_vm {
     code = new code_heap(deck_size);
     callbacks = new callback_heap(deck_size, this);
     ctx = new context(deck_size, deck_size, deck_size);
-    active_contexts.insert(ctx);
+    add_active_context(ctx);
   }
 
   ~test_vm() { ctx = NULL; }
