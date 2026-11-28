@@ -2,6 +2,15 @@ namespace factor {
 
 static const cell free_list_count = 32;
 static const cell allocation_page_size = 1024;
+static const cell small_block_max_size = free_list_count * data_alignment;
+static const cell tlsf_fl_min = 9; // log2(512); all large blocks are > 512
+static const cell tlsf_sl_bits = 5;
+static const cell tlsf_sl_count = (cell)1 << tlsf_sl_bits;
+#ifdef FACTOR_64
+static const cell tlsf_fl_count = 40; // covers up to 2^48 (256 TiB)
+#else
+static const cell tlsf_fl_count = 23; // covers up to 2^31 (2 GiB)
+#endif
 
 struct free_heap_block {
   cell header;
@@ -18,11 +27,19 @@ struct free_heap_block {
     FACTOR_ASSERT(size > 0);
     header = size | 1;
   }
-};
 
-struct block_size_compare {
-  bool operator()(free_heap_block* a, free_heap_block* b) const {
-    return a->size() < b->size();
+  // Intrusive links stored in the free payload after `header`.
+  // Small free blocks (>= 16B) use `small_next()` at offset sizeof(cell).
+  // Large free blocks (>= 528B) use `large_prev()` at sizeof(cell) and
+  // `large_next()` at 2*sizeof(cell).
+  free_heap_block*& small_next() {
+    return *(free_heap_block**)((cell)this + sizeof(cell));
+  }
+  free_heap_block*& large_prev() {
+    return *(free_heap_block**)((cell)this + sizeof(cell));
+  }
+  free_heap_block*& large_next() {
+    return *(free_heap_block**)((cell)this + 2 * sizeof(cell));
   }
 };
 
@@ -40,9 +57,15 @@ template <typename Block> struct free_list_allocator {
   cell end;
   cell size;
 
-  // Stores the free blocks
-  std::vector<free_heap_block*> small_blocks[free_list_count];
-  std::multiset<free_heap_block*, block_size_compare> large_blocks;
+  // Intrusive singly-linked lists for small blocks: bucket i holds size (i+1)*data_alignment.
+  free_heap_block* small_blocks[free_list_count];
+  uint32_t small_non_empty_mask;
+
+  // TLSF intrusive doubly-linked lists for large blocks (> small_block_max_size).
+  cell fl_bitmap;
+  uint32_t sl_bitmap[tlsf_fl_count];
+  free_heap_block* large_blocks[tlsf_fl_count][tlsf_sl_count];
+
   cell free_block_count;
   cell free_space;
 
@@ -54,6 +77,34 @@ template <typename Block> struct free_list_allocator {
   void clear_free_list();
   void add_to_free_list(free_heap_block* block);
   void free(Block* block);
+
+  // TLSF helpers
+  static void tlsf_mapping(cell block_size, cell& fl, cell& sl) {
+    FACTOR_ASSERT(block_size > small_block_max_size);
+    cell fl_raw = log2(block_size);
+    fl = fl_raw - tlsf_fl_min;
+    FACTOR_ASSERT(fl < tlsf_fl_count);
+    sl = (block_size >> (fl_raw - tlsf_sl_bits)) & (tlsf_sl_count - 1);
+  }
+
+  void unlink_large_block(free_heap_block* block, cell fl, cell sl) {
+    free_heap_block* prev = block->large_prev();
+    free_heap_block* next = block->large_next();
+    if (prev)
+      prev->large_next() = next;
+    else {
+      large_blocks[fl][sl] = next;
+      if (!next) {
+        sl_bitmap[fl] &= ~((uint32_t)1 << sl);
+        if (sl_bitmap[fl] == 0)
+          fl_bitmap &= ~((cell)1 << fl);
+      }
+    }
+    if (next)
+      next->large_prev() = prev;
+  }
+
+  free_heap_block* find_large_block(cell requested_size);
 
   // Allocating
   free_heap_block* find_free_block(cell requested_size);
@@ -78,9 +129,21 @@ template <typename Block> struct free_list_allocator {
 
 template <typename Block>
 void free_list_allocator<Block>::clear_free_list() {
-  for (cell i = 0; i < free_list_count; i++)
-    small_blocks[i].clear();
-  large_blocks.clear();
+  memset(small_blocks, 0, sizeof(small_blocks));
+  small_non_empty_mask = 0;
+  cell fm = fl_bitmap;
+  while (fm != 0) {
+    cell fl = rightmost_set_bit(fm);
+    fm &= fm - 1;
+    uint32_t sm = sl_bitmap[fl];
+    while (sm != 0) {
+      cell sl = rightmost_set_bit((cell)sm);
+      sm &= sm - 1;
+      large_blocks[fl][sl] = NULL;
+    }
+    sl_bitmap[fl] = 0;
+  }
+  fl_bitmap = 0;
   free_block_count = 0;
   free_space = 0;
 }
@@ -92,10 +155,23 @@ void free_list_allocator<Block>::add_to_free_list(free_heap_block* block) {
   free_block_count++;
   free_space += block_size;
 
-  if (block_size < free_list_count * data_alignment)
-    small_blocks[block_size / data_alignment].push_back(block);
-  else
-    large_blocks.insert(block);
+  if (block_size <= small_block_max_size) {
+    cell bucket = (block_size / data_alignment) - 1;
+    block->small_next() = small_blocks[bucket];
+    small_blocks[bucket] = block;
+    small_non_empty_mask |= (uint32_t)1 << bucket;
+  } else {
+    cell fl, sl;
+    tlsf_mapping(block_size, fl, sl);
+    free_heap_block* head = large_blocks[fl][sl];
+    block->large_prev() = NULL;
+    block->large_next() = head;
+    if (head)
+      head->large_prev() = block;
+    large_blocks[fl][sl] = block;
+    sl_bitmap[fl] |= (uint32_t)1 << sl;
+    fl_bitmap |= (cell)1 << fl;
+  }
 }
 
 template <typename Block>
@@ -113,7 +189,10 @@ free_list_allocator<Block>::free_list_allocator(cell size, cell start)
     : start(start),
       end(start + size),
       size(size),
+      fl_bitmap(0),
       state(mark_bits(size, start)) {
+  memset(sl_bitmap, 0, sizeof(sl_bitmap));
+  memset(large_blocks, 0, sizeof(large_blocks));
   initial_free_list(0);
 }
 
@@ -131,10 +210,11 @@ template <typename Block>
 free_heap_block* free_list_allocator<Block>::split_free_block(
     free_heap_block* block,
     cell requested_size) {
-  if (block->size() != requested_size) {
+  cell block_size = block->size();
+  if (block_size != requested_size) {
     // split the block in two
     free_heap_block* split = (free_heap_block*)((cell)block + requested_size);
-    split->make_free(block->size() - requested_size);
+    split->make_free(block_size - requested_size);
     block->make_free(requested_size);
     add_to_free_list(split);
   }
@@ -143,65 +223,144 @@ free_heap_block* free_list_allocator<Block>::split_free_block(
 }
 
 template <typename Block>
+free_heap_block* free_list_allocator<Block>::find_large_block(cell requested_size) {
+  if (fl_bitmap == 0)
+    return NULL;
+
+  cell search_size = requested_size > small_block_max_size
+                         ? requested_size
+                         : (small_block_max_size + data_alignment);
+  cell fl, sl;
+  tlsf_mapping(search_size, fl, sl);
+
+  // 1. Check the exact (fl, sl) bucket first (bounded probe for tight fit).
+  free_heap_block* exact_head = large_blocks[fl][sl];
+  if (exact_head) {
+    free_heap_block* best = NULL;
+    cell best_size = ~(cell)0;
+    free_heap_block* cur = exact_head;
+    for (int probes = 0; cur && probes < 8; probes++, cur = cur->large_next()) {
+      cell s = cur->size();
+      if (s >= requested_size && s < best_size) {
+        best = cur;
+        best_size = s;
+        if (s == requested_size)
+          break;
+      }
+    }
+    if (best) {
+      unlink_large_block(best, fl, sl);
+      free_block_count--;
+      free_space -= best_size;
+      return best;
+    }
+  }
+
+  // 2. Round up to the next non-empty (fl, sl) bucket strictly above (fl, sl).
+  // Every block in any higher bucket is guaranteed >= requested_size.
+  uint32_t sl_mask = (sl + 1 < tlsf_sl_count)
+                         ? (sl_bitmap[fl] & (~(uint32_t)0 << (sl + 1)))
+                         : 0;
+  cell target_fl = fl;
+  cell target_sl = 0;
+  if (sl_mask != 0) {
+    target_sl = rightmost_set_bit((cell)sl_mask);
+  } else {
+    cell fl_mask = (fl + 1 < tlsf_fl_count)
+                       ? (fl_bitmap & (~(cell)0 << (fl + 1)))
+                       : 0;
+    if (fl_mask == 0) {
+      // No larger bucket exists: finish scanning the exact bucket if > 8 entries.
+      if (exact_head) {
+        free_heap_block* cur = exact_head;
+        for (int skip = 0; cur && skip < 8; skip++)
+          cur = cur->large_next();
+        while (cur) {
+          cell s = cur->size();
+          if (s >= requested_size) {
+            unlink_large_block(cur, fl, sl);
+            free_block_count--;
+            free_space -= s;
+            return cur;
+          }
+          cur = cur->large_next();
+        }
+      }
+      return NULL;
+    }
+    target_fl = rightmost_set_bit(fl_mask);
+    target_sl = rightmost_set_bit((cell)sl_bitmap[target_fl]);
+  }
+
+  free_heap_block* block = large_blocks[target_fl][target_sl];
+  FACTOR_ASSERT(block != NULL && block->size() >= requested_size);
+  unlink_large_block(block, target_fl, target_sl);
+  free_block_count--;
+  free_space -= block->size();
+  return block;
+}
+
+template <typename Block>
 free_heap_block* free_list_allocator<Block>::find_free_block(cell requested_size) {
   // Check small free lists
-  cell bucket = requested_size / data_alignment;
-  if (bucket < free_list_count) {
-    std::vector<free_heap_block*>& blocks = small_blocks[bucket];
-    if (blocks.size() == 0) {
+  if (requested_size <= small_block_max_size) {
+    cell bucket = (requested_size / data_alignment) - 1;
+    free_heap_block* block = small_blocks[bucket];
+    if (!block) {
       // Round up to a multiple of 'requested_size'
       cell large_block_size =
           ((allocation_page_size + requested_size - 1) / requested_size) *
           requested_size;
 
-      // Allocate a block this big
-      free_heap_block* large_block = find_free_block(large_block_size);
+      // Allocate a page-sized large block and slice it into exact small blocks.
+      free_heap_block* large_block = find_large_block(large_block_size);
       if (!large_block)
-        return NULL;
+        return find_large_block(requested_size);
 
       large_block = split_free_block(large_block, large_block_size);
 
-      // Split it up into pieces and add each piece back to the free list
-      for (cell offset = 0; offset < large_block_size; offset += requested_size) {
-        free_heap_block* small_block = large_block;
-        large_block = (free_heap_block*)((cell)large_block + requested_size);
-        small_block->make_free(requested_size);
-        add_to_free_list(small_block);
+      // Slice into exact small blocks: chain pieces [0 .. num_blocks-2] in
+      // LIFO order and return the last piece directly (matching original order).
+      cell num_blocks = large_block_size / requested_size;
+      if (num_blocks > 1) {
+        free_heap_block* prev = NULL;
+        for (cell i = 0; i + 1 < num_blocks; i++) {
+          free_heap_block* piece =
+              (free_heap_block*)((cell)large_block + i * requested_size);
+          piece->make_free(requested_size);
+          piece->small_next() = prev;
+          prev = piece;
+        }
+        small_blocks[bucket] = prev;
+        small_non_empty_mask |= (uint32_t)1 << bucket;
+        free_block_count += num_blocks - 1;
+        free_space += (num_blocks - 1) * requested_size;
       }
+      free_heap_block* chosen =
+          (free_heap_block*)((cell)large_block + (num_blocks - 1) * requested_size);
+      chosen->make_free(requested_size);
+      return chosen;
     }
 
-    free_heap_block* block = blocks.back();
-    blocks.pop_back();
+    free_heap_block* next = block->small_next();
+    small_blocks[bucket] = next;
+    if (!next)
+      small_non_empty_mask &= ~((uint32_t)1 << bucket);
 
     free_block_count--;
-    free_space -= block->size();
+    free_space -= requested_size;
 
     return block;
   } else {
-    // Check large free list
-    free_heap_block key;
-    key.make_free(requested_size);
-    auto iter = large_blocks.lower_bound(&key);
-    auto blocks_end = large_blocks.end();
-
-    if (iter != blocks_end) {
-      free_heap_block* block = *iter;
-      large_blocks.erase(iter);
-
-      free_block_count--;
-      free_space -= block->size();
-
-      return block;
-    }
-
-    return NULL;
+    return find_large_block(requested_size);
   }
 }
-
 
 template <typename Block>
 Block* free_list_allocator<Block>::allot(cell requested_size) {
   requested_size = align(requested_size, data_alignment);
+  if (requested_size < data_alignment)
+    requested_size = data_alignment;
 
   free_heap_block* block = find_free_block(requested_size);
   if (block) {
@@ -225,16 +384,25 @@ cell free_list_allocator<Block>::occupied_space() {
 
 template <typename Block>
 cell free_list_allocator<Block>::largest_free_block() {
-  if (large_blocks.size()) {
-    auto last = large_blocks.rbegin();
-    return (*last)->size();
-  } else {
-    for (int i = free_list_count - 1; i >= 0; i--) {
-      if (small_blocks[i].size())
-        return small_blocks[i].back()->size();
+  if (fl_bitmap != 0) {
+    cell top_fl = log2(fl_bitmap);
+    cell top_sl = log2((cell)sl_bitmap[top_fl]);
+    cell max_size = 0;
+    for (free_heap_block* cur = large_blocks[top_fl][top_sl]; cur;
+         cur = cur->large_next()) {
+      cell s = cur->size();
+      if (s > max_size)
+        max_size = s;
+      if (top_fl == 0)
+        break; // fl == 0 buckets have exact 16-byte width
     }
-    return 0;
+    return max_size;
   }
+  if (small_non_empty_mask != 0) {
+    cell highest = log2((cell)small_non_empty_mask);
+    return (highest + 1) * data_alignment;
+  }
+  return 0;
 }
 
 template <typename Block>

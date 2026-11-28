@@ -26,6 +26,14 @@ inline static void memset_2(void* dst, uint16_t pattern, size_t size) {
 }
 
 inline static void memset_cell(void* dst, cell pattern, size_t size) {
+  if (size <= 256) {
+    cell* start = (cell*)dst;
+    cell* end = (cell*)((cell)dst + size);
+    while (start < end) {
+      *start++ = pattern;
+    }
+    return;
+  }
 #ifdef __APPLE__
 #ifdef FACTOR_64
   memset_pattern8(dst, &pattern, size);

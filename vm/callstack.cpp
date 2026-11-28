@@ -33,7 +33,7 @@ cell factor_vm::capture_callstack(context* stack_ctx) {
   cell top = second_from_top_stack_frame(stack_ctx);
   cell bottom = stack_ctx->callstack_bottom;
 
-  fixnum size = std::max((cell)0, bottom - top);
+  cell size = (bottom > top) ? (bottom - top) : 0;
 
   callstack* stack = allot_callstack(size);
   memcpy((void*)stack->top(), (void *)top, size);

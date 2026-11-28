@@ -294,14 +294,8 @@ code_block* factor_vm::jit_compile_quotation(cell owner_, cell quot_,
   compiler.init_quotation(quot.value());
   compiler.iterate_quotation();
 
-  cell frame_size = compiler.word_stack_frame_size(owner_);
-
-  code_block* compiled = compiler.to_code_block(CODE_BLOCK_UNOPTIMIZED,
-                                                frame_size);
-  if (relocating)
-    initialize_code_block(compiled);
-
-  return compiled;
+  cell frame_size = compiler.word_stack_frame_size(owner.value());
+  return compiler.to_code_block(CODE_BLOCK_UNOPTIMIZED, frame_size, relocating);
 }
 
 // Allocates memory
@@ -346,17 +340,183 @@ void factor_vm::primitive_quotation_code() {
   ctx->push(from_unsigned_cell((cell)quot->code() + quot->code()->size()));
 }
 
-// Allocates memory
+// Allocation-free, early-exiting replay of quotation template sizes to map a
+// compiled code offset back to a quotation element index.
 fixnum factor_vm::quot_code_offset_to_scan(cell quot_, cell offset) {
-  data_root<quotation> quot(quot_, this);
-  data_root<array> array(quot->array, this);
+  array* elements = untag<array>(untag<quotation>(quot_)->array);
+  cell length = array_capacity(elements);
 
-  quotation_jit compiler(quot.value(), false, false, this);
-  compiler.init_quotation(quot.value());
-  compiler.compute_position(offset);
-  compiler.iterate_quotation();
+  cell jit_if_word = special_objects[JIT_IF_WORD];
+  cell jit_primitive_word = special_objects[JIT_PRIMITIVE_WORD];
+  cell jit_dip_word = special_objects[JIT_DIP_WORD];
+  cell jit_2dip_word = special_objects[JIT_2DIP_WORD];
+  cell jit_3dip_word = special_objects[JIT_3DIP_WORD];
+  cell jit_declare_word = special_objects[JIT_DECLARE_WORD];
+  cell mega_lookup_word = special_objects[MEGA_LOOKUP_WORD];
+  cell sig_word = special_objects[SIGNAL_HANDLER_WORD];
+  cell leaf_sig_word = special_objects[LEAF_SIGNAL_HANDLER_WORD];
+  cell unwind_word = special_objects[UNWIND_NATIVE_FRAMES_WORD];
+  cell pic_miss_word = special_objects[PIC_MISS_RESUME_WORD];
 
-  return compiler.get_position();
+  bool stack_frame = true;
+  for (cell i = 0; i < length; i++) {
+    cell obj = array_nth(elements, i);
+    cell tag = TAG(obj);
+    if ((tag == WORD_TYPE &&
+         (obj == sig_word || obj == leaf_sig_word || obj == unwind_word ||
+          obj == pic_miss_word)) ||
+        (tag == ARRAY_TYPE && (i + 4) <= length &&
+         TAG(array_nth(elements, i + 1)) == FIXNUM_TYPE &&
+         TAG(array_nth(elements, i + 2)) == ARRAY_TYPE &&
+         array_nth(elements, i + 3) == mega_lookup_word)) {
+      stack_frame = false;
+      break;
+    }
+  }
+
+  fixnum position = 0;
+  auto advance = [&](cell code_template_) -> bool {
+    array* code_template = untag<array>(code_template_);
+    cell size = array_capacity(untag<byte_array>(array_nth(code_template, 1)));
+    if (offset == 0) {
+      position--;
+      return true;
+    }
+    if (offset < size) {
+      position++;
+      return true;
+    }
+    offset -= size;
+    return false;
+  };
+
+  auto advance_epilog = [&]() -> bool {
+    if (!stack_frame)
+      return false;
+    return advance(special_objects[JIT_SAFEPOINT]) ||
+           advance(special_objects[JIT_EPILOG]);
+  };
+
+  if (stack_frame) {
+    if (advance(special_objects[JIT_SAFEPOINT]) ||
+        advance(special_objects[JIT_PROLOG]))
+      return position;
+  }
+
+  bool tail_call = false;
+  for (cell i = 0; i < length; i++) {
+    position = (fixnum)i;
+    cell obj = array_nth(elements, i);
+    switch (TAG(obj)) {
+      case WORD_TYPE: {
+        word* w = untag<word>(obj);
+        if (to_boolean(w->subprimitive)) {
+          array* code_template = untag<array>(w->subprimitive);
+          if (advance(array_nth(code_template, 2)))
+            return position;
+          if (array_capacity(code_template) == 5) {
+            if (i == length - 1) {
+              if (stack_frame && advance(special_objects[JIT_EPILOG]))
+                return position;
+              if (advance(array_nth(code_template, 4)))
+                return position;
+              tail_call = true;
+            } else {
+              if (advance(array_nth(code_template, 3)))
+                return position;
+            }
+          }
+        } else if (i == length - 1) {
+          if (advance_epilog())
+            return position;
+          tail_call = true;
+          if (advance(special_objects[JIT_WORD_JUMP]))
+            return position;
+        } else {
+          if (advance(special_objects[JIT_WORD_CALL]))
+            return position;
+        }
+        break;
+      }
+      case WRAPPER_TYPE:
+        if (advance(special_objects[JIT_PUSH_LITERAL]))
+          return position;
+        break;
+      case BYTE_ARRAY_TYPE:
+        if ((i + 2) <= length && array_nth(elements, i + 1) == jit_primitive_word) {
+          if (advance(special_objects[JIT_PRIMITIVE]))
+            return position;
+          i++;
+        } else {
+          if (advance(special_objects[JIT_PUSH_LITERAL]))
+            return position;
+        }
+        break;
+      case QUOTATION_TYPE:
+        if ((i + 3) == length &&
+            TAG(array_nth(elements, i + 1)) == QUOTATION_TYPE &&
+            array_nth(elements, i + 2) == jit_if_word) {
+          if (advance_epilog())
+            return position;
+          tail_call = true;
+          if (advance(special_objects[JIT_IF]))
+            return position;
+          i += 2;
+        } else if ((i + 2) <= length && array_nth(elements, i + 1) == jit_dip_word) {
+          if (advance(special_objects[JIT_DIP]))
+            return position;
+          i++;
+        } else if ((i + 2) <= length && array_nth(elements, i + 1) == jit_2dip_word) {
+          if (advance(special_objects[JIT_2DIP]))
+            return position;
+          i++;
+        } else if ((i + 2) <= length && array_nth(elements, i + 1) == jit_3dip_word) {
+          if (advance(special_objects[JIT_3DIP]))
+            return position;
+          i++;
+        } else {
+          if (advance(special_objects[JIT_PUSH_LITERAL]))
+            return position;
+        }
+        break;
+      case ARRAY_TYPE:
+        if ((i + 4) <= length &&
+            TAG(array_nth(elements, i + 1)) == FIXNUM_TYPE &&
+            TAG(array_nth(elements, i + 2)) == ARRAY_TYPE &&
+            array_nth(elements, i + 3) == mega_lookup_word) {
+          tail_call = true;
+          if (advance(special_objects[PIC_LOAD]) ||
+              advance(special_objects[MEGA_LOOKUP]) ||
+              advance(special_objects[JIT_PROLOG]) ||
+              advance(special_objects[JIT_PUSH_LITERAL]) ||
+              advance(special_objects[JIT_PUSH_LITERAL]) ||
+              advance(special_objects[JIT_PUSH_LITERAL]) ||
+              advance(special_objects[JIT_WORD_CALL]) ||
+              advance(special_objects[JIT_EPILOG]) ||
+              advance(special_objects[JIT_EXECUTE]))
+            return position;
+          i += 3;
+        } else if ((i + 2) <= length && array_nth(elements, i + 1) == jit_declare_word) {
+          i++;
+        } else {
+          if (advance(special_objects[JIT_PUSH_LITERAL]))
+            return position;
+        }
+        break;
+      default:
+        if (advance(special_objects[JIT_PUSH_LITERAL]))
+          return position;
+        break;
+    }
+  }
+
+  if (!tail_call) {
+    position = (fixnum)length;
+    if (advance_epilog() || advance(special_objects[JIT_RETURN]))
+      return position;
+  }
+
+  return -1;
 }
 
 // Allocates memory

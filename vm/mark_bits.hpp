@@ -32,6 +32,7 @@ struct mark_bits {
   }
 
   cell block_line(cell address) {
+    FACTOR_ASSERT(address >= start && address <= start + size);
     return (address - start) / data_alignment;
   }
 
@@ -64,8 +65,9 @@ struct mark_bits {
       FACTOR_ASSERT(bitmap_start.first < bits_size);
       bits[bitmap_start.first] |= ~start_mask;
 
-      for (cell index = bitmap_start.first + 1; index < end.first; index++)
-        bits[index] = (cell)-1;
+      if (end.first > bitmap_start.first + 1)
+        memset(&bits[bitmap_start.first + 1], 0xff,
+               (end.first - bitmap_start.first - 1) * sizeof(cell));
 
       if (end_mask != 0) {
         FACTOR_ASSERT(end.first < bits_size);
@@ -74,9 +76,13 @@ struct mark_bits {
     }
   }
 
-  bool marked_p(const cell address) { return bitmap_elt(marked, address); }
+  bool marked_p(const cell address) {
+    FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
+    return bitmap_elt(marked, address);
+  }
 
   void set_marked_p(const cell address, const cell dsize) {
+    FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
     set_bitmap_range(marked, address, dsize);
   }
 

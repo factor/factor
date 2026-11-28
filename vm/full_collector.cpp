@@ -16,23 +16,26 @@ struct full_collection_copier : no_fixup {
     if (tenured->contains_p(obj)) {
       if (!tenured->state.marked_p((cell)obj)) {
         tenured->state.set_marked_p((cell)obj, obj->size());
-        mark_stack->push_back((cell)obj);
+        if (!obj->leaf_p())
+          mark_stack->push_back((cell)obj);
       }
       return obj;
     }
 
     // Is there another forwarding pointer?
-    while (obj->forwarding_pointer_p()) {
-      object* dest = obj->forwarding_pointer();
-      obj = dest;
-    }
+    if (obj->forwarding_pointer_p()) {
+      do {
+        obj = obj->forwarding_pointer();
+      } while (obj->forwarding_pointer_p());
 
-    if (tenured->contains_p(obj)) {
-      if (!tenured->state.marked_p((cell)obj)) {
-        tenured->state.set_marked_p((cell)obj, obj->size());
-        mark_stack->push_back((cell)obj);
+      if (tenured->contains_p(obj)) {
+        if (!tenured->state.marked_p((cell)obj)) {
+          tenured->state.set_marked_p((cell)obj, obj->size());
+          if (!obj->leaf_p())
+            mark_stack->push_back((cell)obj);
+        }
+        return obj;
       }
-      return obj;
     }
 
     cell size = obj->size();
@@ -42,8 +45,9 @@ struct full_collection_copier : no_fixup {
     memcpy(newpointer, obj, size);
     obj->forward_to(newpointer);
 
-    tenured->state.set_marked_p((cell)newpointer, newpointer->size());
-    mark_stack->push_back((cell)newpointer);
+    tenured->state.set_marked_p((cell)newpointer, size);
+    if (!newpointer->leaf_p())
+      mark_stack->push_back((cell)newpointer);
     return newpointer;
   }
 
@@ -99,7 +103,7 @@ void factor_vm::collect_sweep_impl() {
   mark_bits* state = &code->allocator->state;
   FACTOR_FOR_EACH(code_roots) {
     code_root* root = *iter;
-    cell block = root->value & (~data_alignment - 1);
+    cell block = root->value & ~(data_alignment - 1);
     if (root->valid && !state->marked_p(block))
       root->valid = false;
   }
@@ -119,11 +123,15 @@ void factor_vm::collect_full() {
     // Full GC did not free up enough memory. Grow the heap.
     set_current_gc_op(COLLECT_GROWING_DATA_HEAP_OP);
     collect_growing_data_heap(0);
+    return;
   } else if (data->high_fragmentation_p()) {
     // Enough free memory, but it is not contiguous. Perform a
     // compaction.
     set_current_gc_op(COLLECT_COMPACT_OP);
     collect_compact_impl();
+    factor::flush_icache(code->allocator->start,
+                         code->allocator->occupied_space());
+    return;
   }
 
   code->flush_icache();

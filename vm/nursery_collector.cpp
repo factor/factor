@@ -9,7 +9,7 @@ struct nursery_copier : no_fixup {
   nursery_copier(bump_allocator* nursery, aging_space* aging)
       : nursery(nursery), aging(aging) { }
 
-  object* fixup_data(object* obj) {
+  inline object* fixup_data(object* obj) {
     if (!nursery->contains_p(obj)) {
       return obj;
     }
@@ -47,8 +47,9 @@ void factor_vm::collect_nursery() {
 
   if (event)
     event->reset_timer();
-  visitor.visit_cards(data->tenured, card_points_to_nursery,
-                      card_points_to_nursery);
+  visitor.template visit_cards<true>(data->tenured, card_points_to_nursery,
+                                     card_points_to_nursery,
+                                     data->aging->start, data->aging->end);
   visitor.visit_cards(data->aging, card_points_to_nursery, 0xff);
   if (event) {
     event->ended_phase(PHASE_CARD_SCAN);
@@ -67,7 +68,7 @@ void factor_vm::collect_nursery() {
   visitor.cheneys_algorithm(data->aging, scan);
 
   data->reset_nursery();
-  code->points_to_nursery.clear();
+  code->clear_points_to_nursery();
 }
 
 }

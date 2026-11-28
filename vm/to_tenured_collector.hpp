@@ -8,19 +8,20 @@ struct from_tenured_refs_copier : no_fixup {
                            std::vector<cell> *mark_stack)
       : tenured(tenured), mark_stack(mark_stack) { }
 
-  object* fixup_data(object* obj) {
+  inline object* fixup_data(object* obj) {
     if (tenured->contains_p(obj)) {
       return obj;
     }
 
     // Is there another forwarding pointer?
-    while (obj->forwarding_pointer_p()) {
-      object* dest = obj->forwarding_pointer();
-      obj = dest;
-    }
+    if (obj->forwarding_pointer_p()) {
+      do {
+        obj = obj->forwarding_pointer();
+      } while (obj->forwarding_pointer_p());
 
-    if (tenured->contains_p(obj)) {
-      return obj;
+      if (tenured->contains_p(obj)) {
+        return obj;
+      }
     }
 
     cell size = obj->size();
@@ -31,7 +32,8 @@ struct from_tenured_refs_copier : no_fixup {
     memcpy(newpointer, obj, size);
     obj->forward_to(newpointer);
 
-    mark_stack->push_back((cell)newpointer);
+    if (!newpointer->leaf_p())
+      mark_stack->push_back((cell)newpointer);
     return newpointer;
   }
 };

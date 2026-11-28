@@ -114,82 +114,63 @@ bool factor_vm::pic_references_words(code_block* compiled,
   return stale;
 }
 
-void factor_vm::update_word_references(code_block* compiled,
-                                       bool reset_inline_caches,
-                                       const std::set<cell>* redefined_words) {
-  if (code->uninitialized_p(compiled)) {
-    initialize_code_block(compiled);
-    // update_word_references() is always applied to every block in
-    // the code heap. Since it resets all call sites to point to
-    // their canonical entry point (cold entry point for non-tail calls,
-    // standard entry point for tail calls), it means that no PICs
-    // are referenced after this is done. So instead of polluting
-    // the code heap with dead PICs that will be freed on the next
-    // GC, we add them to the free list immediately.
-    //
-    // When the set of redefined words is known, only PICs that reference
-    // one of them can hold stale dispatch decisions; those were already
-    // freed by update_code_heap_words before this pass, and unrelated PICs
-    // are kept (their embedded entry points still get patched below). This
-    // avoids re-warming every inline cache in the image on each redefining
-    // compilation unit.
-  } else if (reset_inline_caches && !redefined_words && compiled->pic_p()) {
-    code->free(compiled);
-  } else {
-    // Most blocks already point at the correct entry points, so only store
-    // when the value changes and only flush the icache when a store happened.
-    bool modified = false;
-    auto store_if_changed = [&](instruction_operand& op, cell value) {
-      if (op.load_value(op.pointer) != (fixnum)value) {
-        op.store_value(value);
-        modified = true;
-      }
-    };
-    // With a redefined-word set, stale PICs were already freed by
-    // update_code_heap_words, so a call site is reset exactly when its
-    // target PIC is gone; sites of surviving PICs are left alone. A freed
-    // block's header holds its size, so free_p() must be checked before
-    // pic_p(). The owner cell of a freed PIC is not clobbered by
-    // make_free(), so resetting through code_block_owner() still works.
-    bool selective = (redefined_words != NULL);
-    auto visit_func = [&](instruction_operand op) {
+void factor_vm::update_word_references(
+    code_block* compiled,
+    bool reset_inline_caches,
+    const std::unordered_set<code_block*>* stale_pics) {
+  // Most blocks already point at the correct entry points, so only store
+  // when the value changes and only flush the icache when a store happened.
+  bool modified = false;
+  auto store_if_changed = [&](instruction_operand& op, fixnum old_val, cell value) {
+    if (old_val != (fixnum)value) {
+      op.store_value(value);
+      modified = true;
+    }
+  };
+  // With a stale_pics set (selective invalidation), a call site is reset
+  // when its target PIC is in stale_pics (or is not a PIC). Invalidated PICs
+  // are freed after this pass finishes so dest->owner is always read live.
+  bool selective = (stale_pics != NULL);
+  auto visit_func = [&](instruction_operand op) {
 
-      switch (op.rel.type()) {
-        case RT_ENTRY_POINT: {
-          code_block* dest = op.load_code_block();
-          cell owner = dest->owner;
-          if (to_boolean(owner))
-            store_if_changed(op, compute_entry_point_address(owner));
-          break;
-        }
-        case RT_ENTRY_POINT_PIC:  {
-          code_block* dest = op.load_code_block();
-          if (selective ? (dest->free_p() || !dest->pic_p())
-                        : (reset_inline_caches || !dest->pic_p())) {
-            cell owner = code_block_owner(dest);
-            if (to_boolean(owner))
-              store_if_changed(op, compute_entry_point_pic_address(owner));
-          }
-          break;
-        }
-        case RT_ENTRY_POINT_PIC_TAIL: {
-          code_block* dest = op.load_code_block();
-          if (selective ? (dest->free_p() || !dest->pic_p())
-                        : (reset_inline_caches || !dest->pic_p())) {
-            cell owner = code_block_owner(dest);
-            if (to_boolean(owner))
-              store_if_changed(op, compute_entry_point_pic_tail_address(owner));
-          }
-          break;
-        }
-        default:
-          break;
+    switch (op.rel.type()) {
+      case RT_ENTRY_POINT: {
+        fixnum old_val = op.load_value(op.pointer);
+        code_block* dest = ((code_block*)old_val) - 1;
+        cell owner = dest->owner;
+        if (to_boolean(owner))
+          store_if_changed(op, old_val, compute_entry_point_address(owner));
+        break;
       }
-    };
-    compiled->each_instruction_operand(visit_func);
-    if (modified)
-      compiled->flush_icache();
-  }
+      case RT_ENTRY_POINT_PIC: {
+        fixnum old_val = op.load_value(op.pointer);
+        code_block* dest = ((code_block*)old_val) - 1;
+        if (selective ? (stale_pics->count(dest) > 0 || !dest->pic_p())
+                      : (reset_inline_caches || !dest->pic_p())) {
+          cell owner = code_block_owner(dest);
+          if (to_boolean(owner))
+            store_if_changed(op, old_val, compute_entry_point_pic_address(owner));
+        }
+        break;
+      }
+      case RT_ENTRY_POINT_PIC_TAIL: {
+        fixnum old_val = op.load_value(op.pointer);
+        code_block* dest = ((code_block*)old_val) - 1;
+        if (selective ? (stale_pics->count(dest) > 0 || !dest->pic_p())
+                      : (reset_inline_caches || !dest->pic_p())) {
+          cell owner = code_block_owner(dest);
+          if (to_boolean(owner))
+            store_if_changed(op, old_val, compute_entry_point_pic_tail_address(owner));
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  };
+  compiled->each_instruction_operand(visit_func);
+  if (modified)
+    compiled->flush_icache();
 }
 
 // Look up an external library symbol referenced by a compiled code block
@@ -432,7 +413,59 @@ code_block* factor_vm::add_code_block(code_block_type type, cell code_,
   // compiler at the beginning of bootstrap
   this->code->uninitialized_blocks.insert(
       std::make_pair(compiled, literals.value()));
-  this->code->all_blocks.insert((cell)compiled);
+  this->code->add_block_start((cell)compiled);
+
+  return compiled;
+}
+
+// Fast path for the non-optimizing JIT & inline cache compilers: copies machine
+// code directly from a C++ scratch buffer (avoiding a transient Factor
+// byte_array) and optionally relocates immediately inside the same W^X scope.
+code_block* factor_vm::add_code_block_from_buffer(
+    code_block_type type, const uint8_t* code_data, cell code_length,
+    cell owner_, const uint8_t* reloc_data, cell reloc_length,
+    cell parameters_, cell literals_, cell frame_size_untagged,
+    bool relocate) {
+  data_root<object> owner(owner_, this);
+  data_root<object> parameters(parameters_, this);
+  data_root<object> literals(literals_, this);
+
+  if (code_length > code_length_max) {
+    initialize_uninitialized_code_blocks();
+    code_length_error(code_length);
+  }
+
+  // Allocate relocation byte_array BEFORE allot_code_block so a GC triggered
+  // here cannot touch an unrooted half-built code block.
+  data_root<object> relocation(false_object, this);
+  if (reloc_length > 0) {
+    byte_array* reloc_ba = allot_uninitialized_array<byte_array>(reloc_length);
+    memcpy(reloc_ba->data<uint8_t>(), reloc_data, reloc_length);
+    relocation.set_value(tag<byte_array>(reloc_ba));
+  }
+
+  jit_writable_scope jit_writable;
+  code_block* compiled = allot_code_block(code_length, type);
+
+  compiled->owner = owner.value();
+  compiled->relocation = relocation.value();
+
+  if (parameters.type() == ARRAY_TYPE &&
+      array_capacity(parameters.as<array>().untagged()) == 0)
+    compiled->parameters = false_object;
+  else
+    compiled->parameters = parameters.value();
+
+  memcpy(compiled + 1, code_data, code_length);
+  compiled->set_stack_frame_size(frame_size_untagged);
+  this->code->add_block_start((cell)compiled);
+
+  if (relocate) {
+    initialize_code_block(compiled, literals.value());
+  } else {
+    this->code->uninitialized_blocks.insert(
+        std::make_pair(compiled, literals.value()));
+  }
 
   return compiled;
 }

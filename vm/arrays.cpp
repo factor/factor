@@ -4,6 +4,11 @@ namespace factor {
 
 // Allocates memory
 array* factor_vm::allot_array(cell capacity, cell fill_) {
+  if (immediate_p(fill_)) {
+    array* new_array = allot_uninitialized_array<array>(capacity);
+    memset_cell(new_array->data(), fill_, capacity * sizeof(cell));
+    return new_array;
+  }
   data_root<object> fill(fill_, this);
   array* new_array = allot_uninitialized_array<array>(capacity);
   memset_cell(new_array->data(), fill.value(), capacity * sizeof(cell));
@@ -44,17 +49,14 @@ void factor_vm::primitive_resize_array() {
 cell factor_vm::std_vector_to_array(std::vector<cell>& elements) {
 
   cell element_count = elements.size();
-  cell orig_size = data_roots.size();
-  data_roots.reserve(orig_size + element_count);
+  if (element_count == 0)
+    return tag<array>(allot_uninitialized_array<array>(0));
 
-  for (cell n = 0; n < element_count; n++) {
-    data_roots.push_back(&elements[n]);
-  }
-
+  data_root_ranges.push_back(
+      std::make_pair(&elements[0], &elements[0] + element_count));
   tagged<array> objects(allot_uninitialized_array<array>(element_count));
-  if (element_count > 0)
-    memcpy(objects->data(), &elements[0], element_count * sizeof(cell));
-  data_roots.resize(orig_size);
+  data_root_ranges.pop_back();
+  memcpy(objects->data(), &elements[0], element_count * sizeof(cell));
   return objects.value();
 }
 
@@ -78,15 +80,20 @@ void growable_array::add(cell elt_) {
 // Allocates memory
 void growable_array::append(array* elts_) {
   factor_vm* parent = elements.parent;
+  cell capacity = array_capacity(elts_);
+  if (capacity == 0)
+    return;
   data_root<array> elts(elts_, parent);
-  cell capacity = array_capacity(elts.untagged());
   if (count + capacity > array_capacity(elements.untagged())) {
     reallot_array(2 * (count + capacity));
   }
 
-  for (cell index = 0; index < capacity; index++)
-    parent->set_array_nth(elements.untagged(), count++,
-                          array_nth(elts.untagged(), index));
+  array* dst = elements.untagged();
+  cell* dst_start = &dst->data()[count];
+  memcpy(dst_start, elts->data(), capacity * sizeof(cell));
+  count += capacity;
+  if (!parent->data->nursery->contains_p(dst))
+    parent->write_barrier((object*)dst_start, capacity * sizeof(cell));
 }
 
 // Allocates memory

@@ -55,6 +55,11 @@ inline double factor_vm::fixnum_to_float(cell tagged) {
 
 inline cell factor_vm::unbox_array_size() {
   cell obj = ctx->pop();
+  if (TAG(obj) == FIXNUM_TYPE) {
+    cell u = obj >> TAG_BITS;
+    if (u < array_size_max)
+      return u;
+  }
   fixnum n = to_fixnum_strict(obj);
   if (n >= 0 && n < (fixnum)array_size_max) {
     return n;

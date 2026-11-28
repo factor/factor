@@ -9,21 +9,31 @@ struct compaction_fixup {
   mark_bits* code_forwarding_map;
   const object** data_finger;
   const code_block** code_finger;
+  cell first_free_data;
+  cell first_free_code;
 
   compaction_fixup(mark_bits* data_forwarding_map,
                    mark_bits* code_forwarding_map,
                    const object** data_finger,
-                   const code_block** code_finger)
+                   const code_block** code_finger,
+                   cell first_free_data,
+                   cell first_free_code)
       : data_forwarding_map(data_forwarding_map),
         code_forwarding_map(code_forwarding_map),
         data_finger(data_finger),
-        code_finger(code_finger) {}
+        code_finger(code_finger),
+        first_free_data(first_free_data),
+        first_free_code(first_free_code) {}
 
   object* fixup_data(object* obj) {
+    if ((cell)obj < first_free_data)
+      return obj;
     return (object*)data_forwarding_map->forward_block((cell)obj);
   }
 
   code_block* fixup_code(code_block* compiled) {
+    if ((cell)compiled < first_free_code)
+      return compiled;
     return (code_block*)code_forwarding_map->forward_block((cell)compiled);
   }
 
@@ -93,12 +103,18 @@ void factor_vm::collect_compact_impl() {
   data_forwarding_map->compute_forwarding();
   code_forwarding_map->compute_forwarding();
 
+  cell first_free_data =
+      data_forwarding_map->next_unmarked_block_after(tenured->start);
+  cell first_free_code =
+      code_forwarding_map->next_unmarked_block_after(code->allocator->start);
+
   const object* data_finger = (object*)tenured->start;
   const code_block* code_finger = (code_block*)code->allocator->start;
 
   {
     compaction_fixup fixup(data_forwarding_map, code_forwarding_map,
-                           &data_finger, &code_finger);
+                           &data_finger, &code_finger,
+                           first_free_data, first_free_code);
     slot_visitor<compaction_fixup> forwarder(this, fixup);
 
     forwarder.visit_uninitialized_code_blocks();
@@ -158,18 +174,118 @@ void factor_vm::collect_compact() {
   if (data->high_fragmentation_p()) {
     set_current_gc_op(COLLECT_GROWING_DATA_HEAP_OP);
     collect_growing_data_heap(0);
+    return;
   }
 
-  code->flush_icache();
+  factor::flush_icache(code->allocator->start,
+                       code->allocator->occupied_space());
 }
 
+struct grow_heap_copier : no_fixup {
+  tenured_space* new_tenured;
+  cell bump_here;
+
+  explicit grow_heap_copier(tenured_space* new_tenured)
+      : new_tenured(new_tenured), bump_here(new_tenured->start) {}
+
+  object* fixup_data(object* obj) {
+    if (new_tenured->contains_p(obj))
+      return obj;
+
+    if (obj->forwarding_pointer_p()) {
+      do {
+        obj = obj->forwarding_pointer();
+      } while (obj->forwarding_pointer_p());
+      if (new_tenured->contains_p(obj))
+        return obj;
+    }
+
+    cell size = obj->size();
+    cell dest = bump_here;
+    FACTOR_ASSERT(dest + size <= new_tenured->end);
+    bump_here = dest + size;
+
+    object* newpointer = (object*)dest;
+    memcpy(newpointer, obj, size);
+    obj->forward_to(newpointer);
+    new_tenured->starts.record_object_start_offset(newpointer);
+    return newpointer;
+  }
+};
+
 void factor_vm::collect_growing_data_heap(cell requested_size) {
-  // Grow the data heap and copy all live objects to the new heap.
+  // Grow the data heap and bump-copy all live objects linearly into the empty
+  // new tenured space (Cheney scan), updating code-block literals and
+  // cards_offset/decks_offset in a single code-heap pass.
+  gc_event* event = current_gc->event;
+  if (event)
+    event->reset_timer();
+
   data_heap* old = data;
   set_data_heap(data->grow(&nursery, requested_size));
-  collect_mark_impl();
-  collect_compact_impl();
-  code->flush_icache();
+
+  tenured_space* new_tenured = data->tenured;
+  new_tenured->starts.clear_object_start_offsets();
+
+  slot_visitor<grow_heap_copier> visitor(this, grow_heap_copier(new_tenured));
+
+  visitor.visit_all_roots();
+
+  // Single pass over live code blocks: copy header slots & embedded literals,
+  // and patch RT_CARDS_OFFSET / RT_DECKS_OFFSET to the new data heap.
+  auto update_code_block = [&](code_block* compiled, cell size) {
+    (void)size;
+    visitor.visit_code_block_objects(compiled);
+    if (code->uninitialized_p(compiled))
+      return;
+    bool modified = false;
+    auto visit_op = [&](instruction_operand op) {
+      relocation_type rtype = op.rel.type();
+      if (rtype == RT_LITERAL) {
+        cell value = op.load_value(op.pointer);
+        if (!immediate_p(value)) {
+          cell forwarded = visitor.visit_pointer(value);
+          if (forwarded != value) {
+            op.store_value(forwarded);
+            modified = true;
+          }
+        }
+      } else if (rtype == RT_CARDS_OFFSET) {
+        if (op.load_value(op.pointer) != (fixnum)cards_offset) {
+          op.store_value(cards_offset);
+          modified = true;
+        }
+      } else if (rtype == RT_DECKS_OFFSET) {
+        if (op.load_value(op.pointer) != (fixnum)decks_offset) {
+          op.store_value(decks_offset);
+          modified = true;
+        }
+      }
+    };
+    compiled->each_instruction_operand(visit_op);
+    if (modified)
+      compiled->flush_icache();
+  };
+  each_code_block(update_code_block);
+
+  // Linear Cheney scan over the bump-copied objects in new_tenured.
+  cell scan = new_tenured->start;
+  while (scan < visitor.fixup.bump_here) {
+    object* obj = (object*)scan;
+    visitor.visit_object(obj);
+    scan += obj->size();
+  }
+
+  new_tenured->initial_free_list(visitor.fixup.bump_here - new_tenured->start);
+
+  data->reset_tenured();
+  data->reset_aging();
+  data->reset_nursery();
+  code->clear_remembered_set();
+
+  if (event)
+    event->ended_phase(PHASE_DATA_COMPACTION);
+
   delete old;
 }
 

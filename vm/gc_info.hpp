@@ -42,6 +42,15 @@ struct gc_info {
   cell return_address_index(cell return_address) {
     uint32_t* return_address_array = return_addresses();
 
+    if (return_address_count > 16) {
+      uint32_t target = (uint32_t)return_address;
+      uint32_t* end = return_address_array + return_address_count;
+      uint32_t* it = std::lower_bound(return_address_array, end, target);
+      if (it != end && *it == target)
+        return (cell)(it - return_address_array);
+      return (cell)-1;
+    }
+
     for (cell i = 0; i < return_address_count; i++) {
       if (return_address == return_address_array[i])
         return i;

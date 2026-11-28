@@ -132,6 +132,8 @@ template <typename Fixup> struct slot_visitor {
   cell visit_pointer(cell pointer);
   void visit_handle(cell* handle);
   void visit_object_array(cell* start, cell* end);
+  bool visit_object_array_precise_aging(cell* start, cell* end,
+                                        cell aging_start, cell aging_size);
   void visit_partial_objects(cell start, cell card_start, cell card_end);
   void visit_slots(object* ptr);
   void visit_stack_elements(segment* region, cell* top);
@@ -148,15 +150,16 @@ template <typename Fixup> struct slot_visitor {
 
   template <typename SourceGeneration>
   cell visit_card(SourceGeneration* gen, cell index, cell start);
-  template <typename SourceGeneration>
-  void visit_cards(SourceGeneration* gen, card mask, card unmask);
+  template <bool PreciseAging = false, typename SourceGeneration>
+  void visit_cards(SourceGeneration* gen, card mask, card unmask,
+                   cell aging_start = 0, cell aging_end = 0);
 
 
   template <typename TargetGeneration>
   void cheneys_algorithm(TargetGeneration* gen, cell scan);
 
   // Visits the data pointers in code blocks in the remembered set.
-  void visit_code_heap_roots(std::set<code_block*>* remembered_set);
+  void visit_code_heap_roots(std::vector<code_block*>* remembered_set);
 
   // Visits pointers embedded in instructions in code blocks.
   void visit_instruction_operands(code_block* block, cell rel_base);
@@ -174,8 +177,11 @@ cell slot_visitor<Fixup>::visit_pointer(cell pointer) {
 }
 
 template <typename Fixup> void slot_visitor<Fixup>::visit_handle(cell* handle) {
-  if (!immediate_p(*handle)) {
-    *handle = visit_pointer(*handle);
+  cell value = *handle;
+  if (!immediate_p(value)) {
+    cell forwarded = visit_pointer(value);
+    if (forwarded != value)
+      *handle = forwarded;
   }
 }
 
@@ -183,6 +189,28 @@ template <typename Fixup>
 void slot_visitor<Fixup>::visit_object_array(cell* start, cell* end) {
   while (start < end)
     visit_handle(start++);
+}
+
+template <typename Fixup>
+bool slot_visitor<Fixup>::visit_object_array_precise_aging(cell* start,
+                                                           cell* end,
+                                                           cell aging_start,
+                                                           cell aging_size) {
+  bool has_aging_ref = false;
+  while (start < end) {
+    cell value = *start;
+    if (!immediate_p(value)) {
+      cell forwarded = visit_pointer(value);
+      if (forwarded != value)
+        *start = forwarded;
+      if (!has_aging_ref &&
+          ((cell)untag<object>(forwarded) - aging_start) < aging_size) {
+        has_aging_ref = true;
+      }
+    }
+    start++;
+  }
+  return has_aging_ref;
 }
 
 template <typename Fixup> void slot_visitor<Fixup>::visit_slots(object* obj) {
@@ -204,12 +232,24 @@ template <typename Fixup> void slot_visitor<Fixup>::visit_all_roots() {
   FACTOR_FOR_EACH(parent->data_roots) {
     visit_handle(*iter);
   }
+  FACTOR_FOR_EACH(parent->data_root_ranges) {
+    visit_object_array(iter->first, iter->second);
+  }
 
-  auto callback_slot_visitor = [&](code_block* stub, cell size) {
-    (void)size;
-    visit_handle(&stub->owner);
-  };
-  parent->callbacks->allocator->iterate(callback_slot_visitor, no_fixup());
+  if (parent->callbacks->allocator->occupied_space() > 0) {
+    auto callback_slot_visitor = [&](code_block* stub, cell size) {
+      (void)size;
+      cell value = stub->owner;
+      if (!immediate_p(value)) {
+        cell forwarded = visit_pointer(value);
+        if (forwarded != value) {
+          jit_writable_scope jit_writable;
+          stub->owner = forwarded;
+        }
+      }
+    };
+    parent->callbacks->allocator->iterate(callback_slot_visitor, no_fixup());
+  }
 
   FACTOR_FOR_EACH(parent->code->uninitialized_blocks) {
     iter->second = visit_pointer(iter->second);
@@ -318,6 +358,71 @@ void slot_visitor<Fixup>::visit_callstack_object(callstack* stack) {
 template <typename Fixup>
 void slot_visitor<Fixup>::visit_callstack(context* ctx) {
   call_frame_slot_visitor<Fixup> call_frame_visitor(this);
+#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
+  if (std::is_base_of<no_fixup, Fixup>::value) {
+    cell top = ctx->callstack_top;
+    cell bottom = ctx->callstack_bottom;
+    code_heap* ch = parent->code;
+    uint32_t epoch = ch->callsite_cache_epoch;
+    while (top < bottom) {
+      cell addr = *(cell*)(top + FRAME_RETURN_ADDRESS);
+      FACTOR_ASSERT(addr != 0);
+      cell slot = ((addr >> 2) ^ (addr >> 11)) & (code_heap::callsite_cache_size - 1);
+      auto& entry = ch->callsite_cache[slot];
+      gc_info* info;
+      cell callsite;
+      if (entry.addr == addr && entry.epoch == epoch) {
+        fixup.translate_code(entry.owner);
+        info = entry.info;
+        callsite = (entry.callsite == (uint32_t)-1) ? (cell)-1 : (cell)entry.callsite;
+      } else {
+        code_block* owner = ch->code_block_for_address(addr);
+        fixup.translate_code(owner);
+        info = owner->block_gc_info();
+        cell return_address = owner->offset(addr);
+        FACTOR_ASSERT(return_address < owner->size());
+        callsite = info->return_address_index(return_address);
+        entry.addr = addr;
+        entry.owner = owner;
+        entry.info = info;
+        entry.callsite = (callsite == (cell)-1) ? (uint32_t)-1 : (uint32_t)callsite;
+        entry.epoch = epoch;
+      }
+      if (callsite != (cell)-1) {
+        cell* stack_pointer = (cell*)top;
+        uint8_t* bitmap = info->gc_info_bitmap();
+        for (cell spill_slot = 0; spill_slot < info->derived_root_count;
+             spill_slot++) {
+          uint32_t base_pointer = info->lookup_base_pointer(callsite, spill_slot);
+          if (base_pointer != (uint32_t)-1)
+            stack_pointer[spill_slot] -= stack_pointer[base_pointer];
+        }
+        auto restore_derived_roots = [&]() {
+          for (cell spill_slot = 0; spill_slot < info->derived_root_count;
+               spill_slot++) {
+            uint32_t base_pointer = info->lookup_base_pointer(callsite, spill_slot);
+            if (base_pointer != (uint32_t)-1)
+              stack_pointer[spill_slot] += stack_pointer[base_pointer];
+          }
+        };
+        cell callsite_gc_roots = info->callsite_gc_roots(callsite);
+        try {
+          for (cell spill_slot = 0; spill_slot < info->gc_root_count; spill_slot++) {
+            if (bitmap_p(bitmap, callsite_gc_roots + spill_slot))
+              visit_handle(stack_pointer + spill_slot);
+          }
+        } catch (...) {
+          restore_derived_roots();
+          throw;
+        }
+        restore_derived_roots();
+      }
+      top = *(cell*)top;
+    }
+    FACTOR_ASSERT(top == bottom);
+    return;
+  }
+#endif
   parent->iterate_callstack(ctx, call_frame_visitor, fixup);
 }
 
@@ -420,12 +525,14 @@ void slot_visitor<Fixup>::visit_context_code_blocks() {
 
 template <typename Fixup>
 void slot_visitor<Fixup>::visit_uninitialized_code_blocks() {
+  if (parent->code->uninitialized_blocks.empty())
+    return;
   std::map<code_block*, cell> new_uninitialized_blocks;
   FACTOR_FOR_EACH(parent->code->uninitialized_blocks) {
     new_uninitialized_blocks.insert(
         std::make_pair(fixup.fixup_code(iter->first), iter->second));
   }
-  parent->code->uninitialized_blocks = new_uninitialized_blocks;
+  parent->code->uninitialized_blocks.swap(new_uninitialized_blocks);
 }
 
 template <typename Fixup>
@@ -437,10 +544,10 @@ void slot_visitor<Fixup>::visit_embedded_code_pointers(code_block* compiled) {
     if (type == RT_ENTRY_POINT ||
         type == RT_ENTRY_POINT_PIC ||
         type == RT_ENTRY_POINT_PIC_TAIL) {
-      code_block* block = fixup.fixup_code(op.load_code_block());
-      fixnum entry_point = block->entry_point();
-      if (op.load_value(op.pointer) != entry_point)
-        op.store_value(entry_point);
+      code_block* old_block = op.load_code_block();
+      code_block* new_block = fixup.fixup_code(old_block);
+      if (new_block != old_block)
+        op.store_value(new_block->entry_point());
     }
   };
   compiled->each_instruction_operand(update_code_block_refs);
@@ -465,8 +572,27 @@ void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
     if (ptr & 1) {
       code_block* compiled = (code_block*)(ptr - 1);
       visit_code_block_objects(compiled);
-      visit_embedded_literals(compiled);
-      visit_embedded_code_pointers(compiled);
+      if (!parent->code->uninitialized_p(compiled)) {
+        auto visit_embedded = [&](instruction_operand op) {
+          relocation_type type = op.rel.type();
+          if (type == RT_LITERAL) {
+            cell value = op.load_value(op.pointer);
+            if (!immediate_p(value)) {
+              cell forwarded = visit_pointer(value);
+              if (forwarded != value)
+                op.store_value(forwarded);
+            }
+          } else if (type == RT_ENTRY_POINT ||
+                     type == RT_ENTRY_POINT_PIC ||
+                     type == RT_ENTRY_POINT_PIC_TAIL) {
+            code_block* old_block = op.load_code_block();
+            code_block* new_block = fixup.fixup_code(old_block);
+            if (new_block != old_block)
+              op.store_value(new_block->entry_point());
+          }
+        };
+        compiled->each_instruction_operand(visit_embedded);
+      }
     } else {
       object* obj = (object*)ptr;
       visit_object(obj);
@@ -483,13 +609,18 @@ void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
 template <typename Fixup>
 void slot_visitor<Fixup>::visit_instruction_operands(code_block* block,
                                                      cell rel_base) {
+  if (parent->code->uninitialized_p(block))
+    return;
+  bool block_moved = (rel_base != block->entry_point());
   auto visit_func = [&](instruction_operand op){
-    cell old_offset = rel_base + op.rel.offset();
-    cell old_value = op.load_value(old_offset);
-    switch (op.rel.type()) {
+    relocation_type rtype = op.rel.type();
+    switch (rtype) {
       case RT_LITERAL: {
+        cell old_value = op.load_value(rel_base + op.rel.offset());
         if (!immediate_p(old_value)) {
-          op.store_value(visit_pointer(old_value));
+          cell new_value = visit_pointer(old_value);
+          if (new_value != old_value || block_moved)
+            op.store_value(new_value);
         }
         break;
       }
@@ -497,20 +628,31 @@ void slot_visitor<Fixup>::visit_instruction_operands(code_block* block,
       case RT_ENTRY_POINT_PIC:
       case RT_ENTRY_POINT_PIC_TAIL:
       case RT_HERE: {
+        cell old_value = op.load_value(rel_base + op.rel.offset());
         cell offset = TAG(old_value);
         code_block* compiled = (code_block*)UNTAG(old_value);
-        op.store_value(RETAG(fixup.fixup_code(compiled), offset));
+        cell new_value = RETAG(fixup.fixup_code(compiled), offset);
+        if (new_value != old_value || block_moved)
+          op.store_value(new_value);
         break;
       }
       case RT_UNTAGGED:
         break;
+      case RT_DLSYM: {
+        if (Fixup::translated_code_block_map) {
+          op.store_value(parent->compute_external_address(op));
+        } else if (block_moved) {
+          // External C symbol addresses do not change during compaction;
+          // re-store the already-resolved address to update PC-relative offsets.
+          op.store_value(op.load_value(rel_base + op.rel.offset()));
+        }
+        break;
+      }
       default:
         op.store_value(parent->compute_external_address(op));
         break;
     }
   };
-  if (parent->code->uninitialized_p(block))
-    return;
   block->each_instruction_operand(visit_func);
 }
 
@@ -518,15 +660,19 @@ template <typename Fixup>
 void slot_visitor<Fixup>::visit_partial_objects(cell start,
                                                 cell card_start,
                                                 cell card_end) {
+  object* obj = (object*)start;
+  if (obj->free_p())
+    return;
+
   cell *scan_start = (cell*)start + 1;
-  cell *scan_end = scan_start + ((object*)start)->slot_count();
+  cell *scan_end = scan_start + obj->slot_count();
 
   scan_start = std::max(scan_start, (cell*)card_start);
   scan_end = std::min(scan_end, (cell*)card_end);
 
   visit_object_array(scan_start, scan_end);
   // become can introduce an old alien whose base is in a younger generation.
-  if (((object*)start)->type() == ALIEN_TYPE)
+  if (obj->type() == ALIEN_TYPE)
     ((alien*)start)->update_address();
 }
 
@@ -561,19 +707,50 @@ cell slot_visitor<Fixup>::visit_card(SourceGeneration* gen,
 }
 
 template <typename Fixup>
-template <typename SourceGeneration>
+template <bool PreciseAging, typename SourceGeneration>
 void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
-                                      card mask, card unmask) {
+                                      card mask, card unmask,
+                                      cell aging_start, cell aging_end) {
   card_deck* decks = parent->data->decks;
   card_deck* cards = parent->data->cards;
   cell heap_base = parent->data->start;
 
   cell first_deck = (gen->start - heap_base) / deck_size;
   cell last_deck = (gen->end - heap_base) / deck_size;
+  cell gen_start_card = (gen->start - heap_base) / card_size;
+  cell aging_size = PreciseAging ? (aging_end - aging_start) : 0;
 
-  // Address of last traced object.
-  cell start = 0;
-  for (cell di = first_deck; di < last_deck; di++) {
+  // Cached object bounds across consecutive dirty cards (fast path for large
+  // spanning objects like arrays and tuples).
+  cell cached_start = 0;
+  cell cached_end = 0;
+  cell cached_slots_end = 0;
+  bool cached_is_alien = false;
+
+  const uint64_t mask_word = (uint64_t)mask * 0x0101010101010101ULL;
+
+  cell di = first_deck;
+  while (di < last_deck) {
+    // Skip clean 16-deck and 8-deck chunks in the outer deck loop.
+    while (di + 16 <= last_deck) {
+      uint64_t w0, w1;
+      memcpy(&w0, &decks[di], sizeof(w0));
+      memcpy(&w1, &decks[di + 8], sizeof(w1));
+      if (((w0 | w1) & mask_word) != 0)
+        break;
+      di += 16;
+    }
+    if (di >= last_deck)
+      break;
+    if (di + 8 <= last_deck) {
+      uint64_t w;
+      memcpy(&w, &decks[di], sizeof(w));
+      if ((w & mask_word) == 0) {
+        di += 8;
+        continue;
+      }
+    }
+
     if (decks[di] & mask) {
       decks[di] &= ~unmask;
       decks_scanned++;
@@ -581,12 +758,105 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
       cell first_card = cards_per_deck * di;
       cell last_card = first_card + cards_per_deck;
 
-      for (cell ci = first_card; ci < last_card; ci++) {
-        if (cards[ci] & mask) {
-          cards[ci] &= ~unmask;
+      // cards_per_deck (1024) is a multiple of 8; skip clean 8-card chunks.
+      for (cell ci = first_card; ci < last_card; ci += 8) {
+        uint64_t word;
+        memcpy(&word, &cards[ci], sizeof(word));
+        if ((word & mask_word) == 0)
+          continue;
+
+        for (cell j = 0; j < 8; j++) {
+          cell idx = ci + j;
+          if (!(cards[idx] & mask))
+            continue;
+
+          if (!PreciseAging)
+            cards[idx] &= ~unmask;
           cards_scanned++;
 
-          start = visit_card(gen, ci, start);
+          cell start_addr = heap_base + idx * card_size;
+          cell end_addr = start_addr + card_size;
+          bool has_aging_ref = false;
+
+          // Spanning-object fast path: single cached object covers entire card.
+          if (cached_start != 0 && cached_start < start_addr &&
+              cached_end >= end_addr) {
+            if (cached_slots_end > start_addr) {
+              cell* scan_start = (cell*)start_addr;
+              cell* scan_end =
+                  (cell*)std::min(cached_slots_end, end_addr);
+              if (PreciseAging) {
+                has_aging_ref = visit_object_array_precise_aging(
+                    scan_start, scan_end, aging_start, aging_size);
+              } else {
+                visit_object_array(scan_start, scan_end);
+              }
+            }
+            if (cached_is_alien)
+              ((alien*)cached_start)->update_address();
+            if (PreciseAging)
+              cards[idx] = has_aging_ref ? card_points_to_aging : 0;
+            continue;
+          }
+
+          cell start;
+          if (cached_start != 0 && cached_end > start_addr) {
+            start = cached_start;
+          } else if (cached_start != 0 && cached_end == start_addr) {
+            start = gen->next_object_after(cached_start);
+          } else {
+            start = gen->starts.find_object_containing_card(
+                idx - gen_start_card);
+          }
+
+          if (!start) {
+            if (PreciseAging)
+              cards[idx] = 0;
+            // At end of generation, no need to scan more cards.
+            return;
+          }
+
+          while (start && start < end_addr) {
+            object* obj = (object*)start;
+            cell obj_size = obj->size();
+            cell obj_end = start + obj_size;
+            cell slots_end = start + sizeof(cell);
+            bool is_alien = false;
+            if (!obj->free_p()) {
+              cell sc = obj->slot_count();
+              slots_end = start + (1 + sc) * sizeof(cell);
+              if (sc > 0 && slots_end > start_addr) {
+                cell* scan_start =
+                    std::max((cell*)start + 1, (cell*)start_addr);
+                cell* scan_end =
+                    std::min((cell*)slots_end, (cell*)end_addr);
+                if (PreciseAging) {
+                  if (visit_object_array_precise_aging(
+                          scan_start, scan_end, aging_start, aging_size))
+                    has_aging_ref = true;
+                } else {
+                  visit_object_array(scan_start, scan_end);
+                }
+              }
+              if (obj->type() == ALIEN_TYPE) {
+                is_alien = true;
+                ((alien*)start)->update_address();
+              }
+            }
+
+            cached_start = start;
+            cached_end = obj_end;
+            cached_slots_end = slots_end;
+            cached_is_alien = is_alien;
+
+            if (obj_end >= end_addr)
+              break;
+            start = gen->next_object_after(start);
+          }
+
+          if (PreciseAging)
+            cards[idx] = has_aging_ref ? card_points_to_aging : 0;
+
           if (!start) {
             // At end of generation, no need to scan more cards.
             return;
@@ -594,13 +864,18 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
         }
       }
     }
+    di++;
   }
 }
 
 template <typename Fixup>
-void slot_visitor<Fixup>::visit_code_heap_roots(std::set<code_block*>* remembered_set) {
-  FACTOR_FOR_EACH(*remembered_set) {
-    code_block* compiled = *iter;
+void slot_visitor<Fixup>::visit_code_heap_roots(std::vector<code_block*>* remembered_set) {
+  if (remembered_set->empty())
+    return;
+  jit_writable_scope jit_writable;
+  for (code_block* compiled : *remembered_set) {
+    if (compiled->free_p())
+      continue;
     // visit_code_block_objects only touches header cells (owner, parameters,
     // relocation), which are data reads, so only instruction changes from
     // embedded literals require an icache flush.

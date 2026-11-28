@@ -17,8 +17,15 @@ void factor_vm::primitive_byte_array() {
 
 // Allocates memory
 void factor_vm::primitive_uninitialized_byte_array() {
-  cell size = unbox_array_size();
-  ctx->push(tag<byte_array>(allot_uninitialized_array<byte_array>(size)));
+  cell obj = ctx->peek();
+  cell size;
+  if (TAG(obj) == FIXNUM_TYPE && (obj >> TAG_BITS) < array_size_max) {
+    size = obj >> TAG_BITS;
+  } else {
+    size = unbox_array_size();
+    ctx->push(false_object);
+  }
+  ctx->replace(tag<byte_array>(allot_uninitialized_array<byte_array>(size)));
 }
 
 // Allocates memory

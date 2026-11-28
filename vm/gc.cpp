@@ -7,7 +7,7 @@ gc_event::gc_event(gc_op op, factor_vm* parent)
       cards_scanned(0),
       decks_scanned(0),
       code_blocks_scanned(0),
-      start_time(nano_count()),
+      start_time(0),
       times{0} {
   data_heap_before = parent->data_room();
   code_heap_before = parent->code->allocator->as_allocator_room();
@@ -29,7 +29,6 @@ void gc_event::ended_gc(factor_vm* parent) {
 gc_state::gc_state(gc_op op, factor_vm* parent) : op(op) {
   if (parent->gc_events) {
     event = new gc_event(op, parent);
-    start_time = nano_count();
   } else
     event = NULL;
 }
@@ -68,13 +67,6 @@ void factor_vm::gc(gc_op op, cell requested_size) {
   FACTOR_ASSERT(!gc_off);
   FACTOR_ASSERT(!current_gc);
 
-  // Compaction and the slot visitor write relocated pointers back into the
-  // MAP_JIT code heap, so make it writable for the duration. This is what lets
-  // ordinary primitives allocate without each wrapping themselves in W^X: any
-  // GC they trigger flips for itself. Re-entrant, so a GC nested inside a
-  // compile path (allot_code_block -> compact GC) is a flip-free no-op.
-  jit_writable_scope jit_writable;
-
   // Important invariant: tenured space must have enough contiguous free
   // space to fit the entire contents of the aging space and nursery. This is
   // because when doing a full collection, objects from younger generations
@@ -82,15 +74,30 @@ void factor_vm::gc(gc_op op, cell requested_size) {
   FACTOR_ASSERT(!data->high_fragmentation_p());
 
   // Guard transitions can themselves overflow a nearly full native stack.
-  // Keep GC state inactive until the extra stack space is accessible, so a
-  // fault here can still unwind as an ordinary callstack overflow (#1419).
-  if (ctx)
-    ctx->callstack_seg->set_border_locked(false);
-  current_gc = new gc_state(op, this);
+  // Only unlock the callstack guard pages when the live callstack is close to
+  // the low border (within 64 KiB) or during compaction (which can invoke
+  // native symbol lookup), avoiding 4 mprotect syscalls per ordinary nursery GC.
+  static const cell gc_stack_headroom = 65536;
+  bool need_unlock = false;
+  if (ctx) {
+    segment* seg = ctx->callstack_seg;
+    need_unlock = (op == COLLECT_COMPACT_OP) ||
+                  (ctx->callstack_top <= seg->start) ||
+                  ((ctx->callstack_top - seg->start) < gc_stack_headroom);
+    if (need_unlock)
+      seg->set_border_locked(false);
+  }
+  gc_state state(op, this);
+  current_gc = &state;
   atomic::store(&current_gc_p, true);
 
   // Keep trying to GC higher and higher generations until we don't run
   // out of space in the target generation.
+  //
+  // W^X discipline: ordinary nursery GCs rarely touch MAP_JIT (callbacks are
+  // usually empty and points_to_nursery is usually empty), so collect_nursery
+  // opens jit_writable_scope lazily only when it actually writes MAP_JIT.
+  // Higher-generation collectors open jit_writable_scope up front.
   for (;;) {
     try {
       if (gc_events)
@@ -100,7 +107,8 @@ void factor_vm::gc(gc_op op, cell requested_size) {
         case COLLECT_NURSERY_OP:
           collect_nursery();
           break;
-        case COLLECT_AGING_OP:
+        case COLLECT_AGING_OP: {
+          jit_writable_scope jit_writable;
           // We end up here if the above fails.
           collect_aging();
           if (data->high_fragmentation_p()) {
@@ -109,7 +117,9 @@ void factor_vm::gc(gc_op op, cell requested_size) {
             collect_full();
           }
           break;
-        case COLLECT_TO_TENURED_OP:
+        }
+        case COLLECT_TO_TENURED_OP: {
+          jit_writable_scope jit_writable;
           // We end up here if the above fails.
           collect_to_tenured();
           if (data->high_fragmentation_p()) {
@@ -118,15 +128,22 @@ void factor_vm::gc(gc_op op, cell requested_size) {
             collect_full();
           }
           break;
-        case COLLECT_FULL_OP:
+        }
+        case COLLECT_FULL_OP: {
+          jit_writable_scope jit_writable;
           collect_full();
           break;
-        case COLLECT_COMPACT_OP:
+        }
+        case COLLECT_COMPACT_OP: {
+          jit_writable_scope jit_writable;
           collect_compact();
           break;
-        case COLLECT_GROWING_DATA_HEAP_OP:
+        }
+        case COLLECT_GROWING_DATA_HEAP_OP: {
+          jit_writable_scope jit_writable;
           collect_growing_data_heap(requested_size);
           break;
+        }
         default:
           critical_error("in gc, bad GC op", current_gc->op);
           break;
@@ -146,7 +163,6 @@ void factor_vm::gc(gc_op op, cell requested_size) {
   }
 
   atomic::store(&current_gc_p, false);
-  delete current_gc;
   current_gc = NULL;
 
   // Check the invariant again, just in case.
@@ -154,7 +170,7 @@ void factor_vm::gc(gc_op op, cell requested_size) {
 
   // Relocking can fault before this call returns if a native frame occupies
   // the guard page. Collection and its bookkeeping must already be finished.
-  if (ctx)
+  if (need_unlock)
     ctx->callstack_seg->set_border_locked(true);
 }
 

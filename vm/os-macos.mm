@@ -116,8 +116,14 @@ static mach_timebase_info_data_t mach_timebase() {
 uint64_t nano_count() {
   static const mach_timebase_info_data_t timebase = mach_timebase();
   uint64_t time = mach_absolute_time();
+  if (timebase.numer == timebase.denom)
+    return time;
+#ifdef __SIZEOF_INT128__
+  return (uint64_t)((__uint128_t)time * timebase.numer / timebase.denom);
+#else
   return time / timebase.denom * timebase.numer +
          time % timebase.denom * timebase.numer / timebase.denom;
+#endif
 }
 
 }

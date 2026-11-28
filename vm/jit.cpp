@@ -7,21 +7,28 @@ namespace factor {
 // - megamorphic caches (dispatch.cpp),
 // - polymorphic inline caches (inline_cache.cpp)
 
-// Allocates memory (`code` and `relocation` initializers create
-// growable_byte_array)
 jit::jit(cell owner, factor_vm* vm)
     : owner(owner, vm),
-      code(vm),
-      relocation(vm),
-      parameters(vm),
-      literals(vm),
+      code(NULL),
+      relocation(NULL),
+      parameters_elements(false_object, vm),
+      parameters_count(0),
+      literals_elements(false_object, vm),
+      literals_count(0),
       computing_offset_p(false),
       position(0),
       offset(0),
       parent(vm) {
-  fixnum old_count = atomic::fetch_add(&parent->current_jit_count, 1);
-  FACTOR_ASSERT(old_count >= 0);
-  (void)old_count;
+  fixnum depth = atomic::fetch_add(&parent->current_jit_count, 1);
+  FACTOR_ASSERT(depth >= 0);
+  if ((size_t)depth >= parent->jit_buffers.size()) {
+    parent->jit_buffers.resize((size_t)depth + 1);
+  }
+  auto& scratch = parent->jit_buffers[(size_t)depth];
+  scratch.code.clear();
+  scratch.relocation.clear();
+  code = &scratch.code;
+  relocation = &scratch.relocation;
 }
 
 jit::~jit() {
@@ -30,40 +37,83 @@ jit::~jit() {
   (void)old_count;
 }
 
-// Allocates memory
-void jit::emit_relocation(cell relocation_template_) {
-  data_root<byte_array> relocation_template(relocation_template_, parent);
-  cell capacity =
-      array_capacity(relocation_template.untagged()) / sizeof(relocation_entry);
+void jit::add_to_growable(data_root<object>& elements, cell& count, cell elt_) {
+  data_root<object> elt(elt_, parent);
+  if (!to_boolean(elements.value())) {
+    elements.set_value(tag<array>(parent->allot_array(10, false_object)));
+  } else {
+    array* arr = elements.as<array>().untagged();
+    if (count == array_capacity(arr)) {
+      elements.set_value(
+          tag<array>(parent->reallot_array(arr, count * 2)));
+    }
+  }
+  parent->set_array_nth(elements.as<array>().untagged(), count++, elt.value());
+}
 
-  // Grow once before deriving either heap pointer. grow_bytes() can collect and
-  // move relocation_template; after it returns there are no allocations in the
-  // loop, so both input and output pointers remain valid. This also avoids one
-  // grow/capacity check per relocation entry.
-  cell old_count = relocation.count;
-  relocation.grow_bytes(capacity * sizeof(relocation_entry));
-  relocation_entry* relocations =
-      relocation_template->data<relocation_entry>();
-  relocation_entry* output = reinterpret_cast<relocation_entry*>(
-      &relocation.elements->data<uint8_t>()[old_count]);
+void jit::append_to_growable(data_root<object>& elements, cell& count,
+                             array* source_) {
+  cell src_cap = array_capacity(source_);
+  if (src_cap == 0)
+    return;
+  data_root<array> source(source_, parent);
+  cell needed = count + src_cap;
+  if (!to_boolean(elements.value())) {
+    elements.set_value(
+        tag<array>(parent->allot_array(std::max((cell)10, needed), false_object)));
+  } else {
+    array* arr = elements.as<array>().untagged();
+    cell cur_cap = array_capacity(arr);
+    if (needed > cur_cap) {
+      cell new_cap = std::max(cur_cap * 2, needed);
+      elements.set_value(tag<array>(parent->reallot_array(arr, new_cap)));
+    }
+  }
+  array* dest = elements.as<array>().untagged();
+  cell* dest_start = dest->data() + count;
+  memcpy(dest_start, source->data(), src_cap * sizeof(cell));
+  if (!parent->nursery.contains_p(dest))
+    parent->write_barrier((object*)dest_start, src_cap * sizeof(cell));
+  count = needed;
+}
+
+cell jit::trim_growable(data_root<object>& elements, cell count) {
+  if (count == 0 || !to_boolean(elements.value()))
+    return false_object;
+  array* arr = elements.as<array>().untagged();
+  if (array_capacity(arr) != count) {
+    elements.set_value(tag<array>(parent->reallot_array(arr, count)));
+  }
+  return elements.value();
+}
+
+void jit::emit_relocation(cell relocation_template_) {
+  byte_array* reloc_ba = untag<byte_array>(relocation_template_);
+  cell capacity = array_capacity(reloc_ba) / sizeof(relocation_entry);
+  if (capacity == 0)
+    return;
+
+  size_t old_size = relocation->size();
+  relocation->resize(old_size + capacity * sizeof(relocation_entry));
+  const relocation_entry* relocations = reloc_ba->data<relocation_entry>();
+  relocation_entry* output =
+      reinterpret_cast<relocation_entry*>(relocation->data() + old_size);
+  cell code_offset = (cell)code->size();
   for (cell i = 0; i < capacity; i++) {
     relocation_entry entry = relocations[i];
     output[i] = relocation_entry(entry.type(), entry.klass(),
-                                 entry.offset() + code.count);
+                                 entry.offset() + code_offset);
   }
 }
 
-// Allocates memory
 void jit::emit(cell code_template_) {
-  data_root<array> code_template(code_template_, parent);
+  array* code_template = untag<array>(code_template_);
+  emit_relocation(array_nth(code_template, 0));
 
-  emit_relocation(array_nth(code_template.untagged(), 0));
-
-  data_root<byte_array> insns(array_nth(code_template.untagged(), 1), parent);
+  byte_array* insns = untag<byte_array>(array_nth(code_template, 1));
+  cell size = array_capacity(insns);
 
   if (computing_offset_p) {
-    cell size = array_capacity(insns.untagged());
-
     if (offset == 0) {
       position--;
       computing_offset_p = false;
@@ -74,22 +124,24 @@ void jit::emit(cell code_template_) {
       offset -= size;
   }
 
-  code.append_byte_array(insns.value());
+  if (size > 0) {
+    size_t old_size = code->size();
+    code->resize(old_size + size);
+    memcpy(code->data() + old_size, insns->data<uint8_t>(), size);
+  }
 }
 
 // Allocates memory
 void jit::emit_with_literal(cell code_template_, cell argument_) {
   data_root<array> code_template(code_template_, parent);
-  data_root<object> argument(argument_, parent);
-  literal(argument.value());
+  literal(argument_);
   emit(code_template.value());
 }
 
 // Allocates memory
 void jit::emit_with_parameter(cell code_template_, cell argument_) {
   data_root<array> code_template(code_template_, parent);
-  data_root<object> argument(argument_, parent);
-  parameter(argument.value());
+  parameter(argument_);
   emit(code_template.value());
 }
 
@@ -97,8 +149,10 @@ void jit::emit_with_parameter(cell code_template_, cell argument_) {
 bool jit::emit_subprimitive(cell word_, bool tail_call_p, bool stack_frame_p) {
   data_root<word> word(word_, parent);
   data_root<array> code_template(word->subprimitive, parent);
-  parameters.append(untag<array>(array_nth(code_template.untagged(), 0)));
-  literals.append(untag<array>(array_nth(code_template.untagged(), 1)));
+  append_to_growable(parameters_elements, parameters_count,
+                     untag<array>(array_nth(code_template.untagged(), 0)));
+  append_to_growable(literals_elements, literals_count,
+                     untag<array>(array_nth(code_template.untagged(), 1)));
   emit(array_nth(code_template.untagged(), 2));
 
   if (array_capacity(code_template.untagged()) == 5) {
@@ -114,30 +168,26 @@ bool jit::emit_subprimitive(cell word_, bool tail_call_p, bool stack_frame_p) {
 }
 
 // Facility to convert compiled code offsets to quotation offsets.
-// Call jit_compute_offset() with the compiled code offset, then emit
-// code, and at the end jit->position is the quotation position.
 void jit::compute_position(cell offset_) {
   computing_offset_p = true;
   position = 0;
   offset = offset_;
 }
 
-// Allocates memory (trim(), add_code_block)
-code_block* jit::to_code_block(code_block_type type, cell frame_size) {
-  // Emit dummy GC info
-  code.grow_bytes(alignment_for(code.count + 4, data_alignment));
-  uint32_t dummy_gc_info = 0;
-  code.append_bytes(&dummy_gc_info, sizeof(uint32_t));
+// Allocates memory (trim, add_code_block_from_buffer)
+code_block* jit::to_code_block(code_block_type type, cell frame_size,
+                               bool relocate) {
+  // Emit dummy GC info (aligned to data_alignment with trailing 4 zero bytes)
+  size_t pad = alignment_for((cell)code->size() + 4, data_alignment);
+  code->resize(code->size() + pad + sizeof(uint32_t), 0);
 
-  code.trim();
-  relocation.trim();
-  parameters.trim();
-  literals.trim();
+  cell params_cell = trim_growable(parameters_elements, parameters_count);
+  cell lits_cell = trim_growable(literals_elements, literals_count);
 
-  return parent->add_code_block(
-      type, code.elements.value(), false_object, // no labels
-      owner.value(), relocation.elements.value(), parameters.elements.value(),
-      literals.elements.value(), frame_size);
+  return parent->add_code_block_from_buffer(
+      type, code->data(), (cell)code->size(), owner.value(),
+      relocation->data(), (cell)relocation->size(),
+      params_cell, lits_cell, frame_size, relocate);
 }
 
 }
