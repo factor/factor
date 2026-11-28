@@ -1,11 +1,11 @@
 ! Copyright (C) 2025 Giftpflanze.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: assocs bootstrap.image.private compiler.codegen.relocation
+USING: arrays assocs bootstrap.image.private compiler.codegen.relocation
 compiler.constants compiler.units cpu.arm.64.assembler
 cpu.arm.64.assembler.registers generic.single.private kernel
-kernel.private layouts locals locals.backend math math.private
-namespaces sequences slots.private strings.private threads.private vocabs
-;
+kernel.private layouts locals locals.backend make math math.bitwise
+math.private namespaces sequences slots.private strings.private
+threads.private vocabs ;
 FROM: cpu.arm.64.assembler => B ;
 FROM: cpu.arm.64.assembler.registers => cache ;
 IN: bootstrap.assembler.arm
@@ -30,7 +30,7 @@ big-endian off
 ] JIT-PROLOG jit-define
 
 [
-    FP CTX context-callstack-top-offset [+] STR
+    ! TRAMPOLINE unconditionally writes FP into ctx->callstack_top.
     DS RS CTX context-datastack-offset [+] STP
     arg1 VM MOV
     f LDR=BLR*
@@ -107,6 +107,10 @@ big-endian off
 ! Keep the register snapshot contiguous with the incoming native arguments.
 ! The Windows va_list reader can then walk X0-X7 and the native stack as one
 ! region. SIMD saves precede it for the Linux register-save-area reader.
+! Use a single SP adjustment with offset STP/LDP pairs and a trailing
+! 8-byte-aligned literal pool after RET so callback entry executes zero
+! taken branches while preserving the exact stack layout and relocation
+! indices (0..6) expected by both existing and updated VMs.
 :: jit-callback-stub ( varargs? -- )
     varargs? [
         SP SP 192 SUB
@@ -119,47 +123,66 @@ big-endian off
         X4 X5 SP 160 [+] STP
         X6 X7 SP 176 [+] STP
     ] when
-    X18 X19 SP -16 [pre] STP
-    X20 X21 SP -16 [pre] STP
-    X22 X23 SP -16 [pre] STP
-    X24 X25 SP -16 [pre] STP
-    X26 X27 SP -16 [pre] STP
-    X28 X29 SP -16 [pre] STP
-    0 VM (LDR=) rel-vm
-    CTX VM vm-context-offset [+] LDR
-    X30 CTX SP -16 [pre] STP
-    SAFEPOINT (LDR=) rel-safepoint
-    TRAMPOLINE (LDR=) rel-trampoline
-    TRAMPOLINE2 (LDR=) rel-trampoline2
-    CACHE-MISS (LDR=) rel-inline-cache-miss
-    MEGA-HITS (LDR=) rel-megamorphic-cache-hits
-    CTX VM vm-spare-context-offset [+] LDR
-    CTX VM vm-context-offset [+] STR
-    ! The new template saves CTX's stack pointer below the Windows TEB pair,
-    ! matching next-stack@. Preserve the legacy template byte-for-byte.
-    varargs? [ jit-save-teb ] when
-    temp SP MOV
-    temp CTX context-callstack-save-offset [+] STR
-    varargs? [ jit-save-teb ] unless
-    temp CTX context-callstack-bottom-offset [+] LDR
-    SP temp 16 ADD
-    FP XZR MOV
-    jit-update-teb
-    DS RS CTX context-datastack-offset [+] LDP
-    LDR=BLR rel-word
-    temp CTX context-callstack-save-offset [+] LDR
-    SP temp MOV
-    jit-restore-teb
-    X30 CTX SP 16 [post] LDP
-    CTX VM vm-context-offset [+] STR
-    X28 X29 SP 16 [post] LDP
-    X26 X27 SP 16 [post] LDP
-    X24 X25 SP 16 [post] LDP
-    X22 X23 SP 16 [post] LDP
-    X20 X21 SP 16 [post] LDP
-    X18 X19 SP 16 [post] LDP
-    varargs? [ SP SP 192 ADD ] when
-    RET ;
+    SP SP 112 SUB
+    X18 X19 SP 96 [+] STP
+    X20 X21 SP 80 [+] STP
+    X22 X23 SP 64 [+] STP
+    X24 X25 SP 48 [+] STP
+    X26 X27 SP 32 [+] STP
+    X28 X29 SP 16 [+] STP
+    [
+        VM SAFEPOINT temp 0 [+] LDP
+        TRAMPOLINE TRAMPOLINE2 temp 16 [+] LDP
+        CACHE-MISS MEGA-HITS temp 32 [+] LDP
+        CTX VM vm-context-offset [+] LDR
+        X30 CTX SP 0 [+] STP
+        CTX VM vm-spare-context-offset [+] LDR
+        CTX VM vm-context-offset [+] STR
+        ! The new template saves CTX's stack pointer below the Windows TEB pair,
+        ! matching next-stack@. Preserve the legacy template byte-for-byte.
+        varargs? [ jit-save-teb ] when
+        temp SP MOV
+        temp CTX context-callstack-save-offset [+] STR
+        varargs? [ jit-save-teb ] unless
+        temp CTX context-callstack-bottom-offset [+] LDR
+        SP temp 16 ADD
+        FP XZR MOV
+        jit-update-teb
+        DS RS CTX context-datastack-offset [+] LDP
+    ] B{ } make :> mid-code
+    [
+        temp BLR
+        temp CTX context-callstack-save-offset [+] LDR
+        SP temp MOV
+        jit-restore-teb
+        X30 CTX SP 0 [+] LDP
+        CTX VM vm-context-offset [+] STR
+        X28 X29 SP 16 [+] LDP
+        X26 X27 SP 32 [+] LDP
+        X24 X25 SP 48 [+] LDP
+        X22 X23 SP 64 [+] LDP
+        X20 X21 SP 80 [+] LDP
+        X18 X19 SP 96 [+] LDP
+        SP SP 112 ADD
+        varargs? [ SP SP 192 ADD ] when
+        RET
+    ] B{ } make :> tail-code
+    compiled-offset 4 + mid-code length + 4 + tail-code length + :> raw-pool
+    raw-pool 8 align raw-pool - :> pad
+    4 mid-code length + 4 + tail-code length + pad + :> adr-off
+    4 tail-code length + pad + 48 + :> ldr-word-off
+    temp adr-off ADR
+    mid-code %
+    temp ldr-word-off LDR
+    tail-code %
+    pad 4 = [ NOP ] when
+    0 8 0 <array> % rc-absolute-cell rel-vm
+    8 0 <array> % rc-absolute-cell rel-safepoint
+    8 0 <array> % rc-absolute-cell rel-trampoline
+    8 0 <array> % rc-absolute-cell rel-trampoline2
+    8 0 <array> % rc-absolute-cell rel-inline-cache-miss
+    8 0 <array> % rc-absolute-cell rel-megamorphic-cache-hits
+    f 8 0 <array> % rc-absolute-cell rel-word ;
 
 [ f jit-callback-stub ] CALLBACK-STUB jit-define
 
