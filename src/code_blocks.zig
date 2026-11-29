@@ -1049,7 +1049,8 @@ pub fn computeDlsymAddress(parameters: *const layouts.Array, index: Cell) Cell {
     var handle: ?*anyopaque = null;
     if (library != layouts.false_object) {
         std.debug.assert(layouts.hasTag(library, .dll));
-        const dll: *const layouts.Dll = @ptrFromInt(layouts.UNTAG(library));
+        const dll: *layouts.Dll = @ptrFromInt(layouts.UNTAG(library));
+        alien.ensureDllOpen(dll);
         if (dll.handle == null) return undef_addr;
         handle = dll.handle;
     } else {

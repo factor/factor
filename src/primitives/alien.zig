@@ -30,6 +30,28 @@ fn toFixnum(vm: *FactorVM, tagged: Cell) Fixnum {
 
 pub var null_dll: ?*anyopaque = null;
 
+// Sentinel stored in Dll.handle in saved images for lazy dlopen on first use.
+pub const dll_unopened_sentinel: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+
+pub fn ensureDllOpen(dll: *layouts.Dll) void {
+    if (dll.handle != dll_unopened_sentinel) return;
+    dll.handle = null;
+    if (dll.path != layouts.false_object and layouts.hasTag(dll.path, .byte_array)) {
+        const path_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(dll.path));
+        const path_len = layouts.untagFixnumUnsigned(path_ba.capacity);
+        const path_data = path_ba.data();
+        var path_buf: [1024]u8 align(2) = undefined;
+        if (path_len < path_buf.len) {
+            @memcpy(path_buf[0..path_len], path_data[0..path_len]);
+            path_buf[path_len] = 0;
+            var rtld_mode: platform.RTLD = .{};
+            rtld_mode.LAZY = true;
+            rtld_mode.GLOBAL = true;
+            dll.handle = platform.dlopen(@ptrCast(&path_buf), rtld_mode);
+        }
+    }
+}
+
 pub fn initFfi() void {
     var rtld_mode: platform.RTLD = .{};
     rtld_mode.LAZY = true;
@@ -502,7 +524,8 @@ pub export fn primitive_dlsym(vm_asm: *VMAssemblyFields) callconv(.c) void {
             break :blk platform.dlsym(null_dll, @ptrCast(&name_buf));
         }
         vm.checkTag(library_cell, .dll);
-        const dll: *const layouts.Dll = @ptrFromInt(layouts.UNTAG(library_cell));
+        const dll: *layouts.Dll = @ptrFromInt(layouts.UNTAG(library_cell));
+        ensureDllOpen(dll);
         if (dll.handle == null) break :blk null;
         break :blk platform.dlsym(dll.handle, @ptrCast(&name_buf));
     };
@@ -529,7 +552,9 @@ pub export fn primitive_dlclose(vm_asm: *VMAssemblyFields) callconv(.c) void {
     vm.checkTag(dll_cell, .dll);
 
     const dll: *layouts.Dll = @ptrFromInt(layouts.UNTAG(dll_cell));
-    if (dll.handle) |handle| {
+    if (dll.handle == dll_unopened_sentinel) {
+        dll.handle = null;
+    } else if (dll.handle) |handle| {
         _ = platform.dlclose(handle);
         dll.handle = null;
         // Cached addresses into the closed library are now dangling.
@@ -551,7 +576,8 @@ pub export fn primitive_dll_validp(vm_asm: *VMAssemblyFields) callconv(.c) void 
 
     vm.checkTag(library, .dll);
 
-    const dll: *const layouts.Dll = @ptrFromInt(layouts.UNTAG(library));
+    const dll: *layouts.Dll = @ptrFromInt(layouts.UNTAG(library));
+    ensureDllOpen(dll);
     vm.replace(if (dll.handle != null) canonical_true else layouts.false_object);
 }
 

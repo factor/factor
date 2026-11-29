@@ -25,8 +25,9 @@ pub const MarkBits = struct {
         errdefer allocator.free(marked);
         @memset(marked, 0);
 
+        // Forwarding offsets are written sequentially in computeForwarding before
+        // any read, so skip eager zeroing here to avoid faulting pages at startup.
         const forwarding = try allocator.alloc(Cell, cells_needed);
-        @memset(forwarding, 0);
 
         return Self{
             .allocator = allocator,

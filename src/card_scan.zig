@@ -36,6 +36,7 @@ pub fn scanCards(
     aging_start: Cell,
     aging_end: Cell,
 ) void {
+    tenured.ensureStartsValid();
     scanCardsGenerationBounded(precise_aging, gc, tenured.start, tenured.end, tenured.end, &tenured.object_start, mask, unmask, destination, aging_start, aging_end);
 }
 

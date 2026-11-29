@@ -638,6 +638,7 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
     }
 
     // Clear object start map; rebuild while compacting
+    tenured.starts_valid = true;
     tenured.object_start.clear();
 
     // Compact tenured space

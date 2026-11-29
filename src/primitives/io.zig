@@ -140,7 +140,7 @@ pub export fn primitive_save_image(vm_asm: *VMAssemblyFields) callconv(.c) void 
 
     // Save the image using the image module
     const image_mod = @import("../image.zig");
-    const success = image_mod.saveImage(vm, path1_slice, path2_slice) catch {
+    const success = image_mod.saveImage(vm, path1_slice, path2_slice, then_die) catch {
         if (then_die) {
             std.process.exit(1);
         }
