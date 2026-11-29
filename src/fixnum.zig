@@ -250,7 +250,6 @@ test "32-bit VM FFI conversions preserve signed and unsigned 64-bit values" {
     if (@sizeOf(Cell) != 4) return error.SkipZigTest;
     const data_heap_mod = @import("data_heap.zig");
     const c_api = @import("c_api.zig");
-    const primitives = @import("primitives.zig");
     const vm = try FactorVM.init(std.testing.allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
@@ -264,11 +263,11 @@ test "32-bit VM FFI conversions preserve signed and unsigned 64-bit values" {
     vm.setDataHeap(heap);
     for ([_]i64{ std.math.minInt(i64), std.math.minInt(i32), -1, 0, std.math.maxInt(i32), std.math.maxInt(i64) }) |value| {
         const tagged = c_api.from_signed_8(value, &vm.vm_asm);
-        try std.testing.expectEqual(value, primitives.to_signed_8(tagged, &vm.vm_asm));
-        try std.testing.expectEqual(@as(u64, @bitCast(value)), primitives.to_unsigned_8(tagged, &vm.vm_asm));
+        try std.testing.expectEqual(value, c_api.to_signed_8(tagged, &vm.vm_asm));
+        try std.testing.expectEqual(@as(u64, @bitCast(value)), c_api.to_unsigned_8(tagged, &vm.vm_asm));
     }
     for ([_]u64{ 0, std.math.maxInt(u32), 0x8000000000000000, std.math.maxInt(u64) }) |value| {
         const tagged = c_api.from_unsigned_8(value, &vm.vm_asm);
-        try std.testing.expectEqual(value, primitives.to_unsigned_8(tagged, &vm.vm_asm));
+        try std.testing.expectEqual(value, c_api.to_unsigned_8(tagged, &vm.vm_asm));
     }
 }

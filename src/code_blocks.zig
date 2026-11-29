@@ -979,36 +979,7 @@ fn computeEntryPointPicTailAddress(word_cell: Cell, max_pic_size: Cell, lazy_jit
 }
 
 fn lookupInternalSymbol(name: [*:0]const u8) ?usize {
-    const c = @import("c_api.zig");
-    const eql = struct {
-        fn f(a: [*:0]const u8, b: [*:0]const u8) bool {
-            return std.mem.orderZ(u8, a, b) == .eq;
-        }
-    }.f;
-    if (eql(name, "begin_callback")) return @intFromPtr(&c.begin_callback);
-    if (eql(name, "end_callback")) return @intFromPtr(&c.end_callback);
-    if (eql(name, "new_context")) return @intFromPtr(&c.new_context);
-    if (eql(name, "delete_context")) return @intFromPtr(&c.delete_context);
-    if (eql(name, "reset_context")) return @intFromPtr(&c.reset_context);
-    if (eql(name, "lazy_jit_compile")) return @intFromPtr(&c.lazy_jit_compile);
-    if (eql(name, "inline_cache_miss")) return @intFromPtr(&c.inline_cache_miss);
-    if (eql(name, "overflow_fixnum_add")) return @intFromPtr(&c.overflow_fixnum_add);
-    if (eql(name, "overflow_fixnum_subtract")) return @intFromPtr(&c.overflow_fixnum_subtract);
-    if (eql(name, "overflow_fixnum_multiply")) return @intFromPtr(&c.overflow_fixnum_multiply);
-    if (eql(name, "divide_by_zero")) return @intFromPtr(&c.divide_by_zero);
-    if (eql(name, "from_signed_cell")) return @intFromPtr(&c.from_signed_cell);
-    if (eql(name, "from_unsigned_cell")) return @intFromPtr(&c.from_unsigned_cell);
-    if (eql(name, "from_signed_8")) return @intFromPtr(&c.from_signed_8);
-    if (eql(name, "from_unsigned_8")) return @intFromPtr(&c.from_unsigned_8);
-    if (eql(name, "from_signed_4")) return @intFromPtr(&c.from_signed_4);
-    if (eql(name, "from_unsigned_4")) return @intFromPtr(&c.from_unsigned_4);
-    if (eql(name, "err_no")) return @intFromPtr(&c.err_no);
-    if (eql(name, "set_err_no")) return @intFromPtr(&c.set_err_no);
-    if (eql(name, "factor_memcpy")) return @intFromPtr(&c.factor_memcpy);
-    if (eql(name, "minor_gc")) return @intFromPtr(&c.minor_gc);
-    if (eql(name, "full_gc")) return @intFromPtr(&c.full_gc);
-    if (eql(name, "undefined_symbol")) return @intFromPtr(&c.undefined_symbol);
-    return null;
+    return @import("primitives.zig").lookupInternalSymbol(std.mem.span(name));
 }
 
 // Runtime dlsym cache. dlsym walks the dyld export trie on every call, and

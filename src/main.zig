@@ -22,7 +22,6 @@ const math = @import("fixnum.zig");
 const object_start_map = @import("object_start_map.zig");
 const objects = @import("objects.zig");
 const primitives = @import("primitives.zig");
-const primitives_io = @import("primitives/io.zig");
 const primitives_ffi = @import("primitives/alien.zig");
 const segments = @import("segments.zig");
 const signals = @import("signals.zig");
@@ -465,17 +464,9 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
-    // Force keep all primitives in release builds
-    keepPrimitives();
-
     // Create VM instance
     const vm = try vm_mod.FactorVM.init(allocator);
     defer vm.deinit();
-
-    // Pre-allocate data_roots: primitives push/pop roots but aren't recursive
-    // via Factor (JIT handles recursion), so the max depth is bounded by the
-    // deepest C call chain nesting (~10-15 roots). 32 is generous.
-    try vm.data_roots.ensureTotalCapacity(allocator, 32);
 
     // Set global VM for callbacks and error handlers
     c_api.setGlobalVM(vm);
@@ -666,7 +657,6 @@ test {
     _ = gc;
     _ = math;
     _ = primitives;
-    _ = primitives_io;
     _ = execution;
     _ = code_blocks;
     _ = callbacks;
@@ -676,31 +666,7 @@ test {
     _ = image.ImageLoader;
 }
 
-// Force linker to keep exported symbols by referencing them
+// Reference the exported symbol anchor table so the linker retains all VM exports.
 comptime {
-    // C API exports
-    if (builtin.os.tag == .windows) {
-        _ = @import("windows_process_wait.zig");
-    }
-    _ = &c_api.begin_callback;
-    _ = &c_api.end_callback;
-    _ = &c_api.inline_cache_miss;
-    _ = &primitives.getAllPrimitives;
+    _ = &primitives.vm_symbol_anchors;
 }
-
-// Force keep all primitives at runtime - this prevents LLVM from optimizing them away
-// The function is marked noinline and uses doNotOptimizeAway
-pub fn keepPrimitives() void {
-    const prims = primitives.getAllPrimitives();
-    for (prims) |p| {
-        std.mem.doNotOptimizeAway(p);
-    }
-    // Also keep FFI conversion helpers
-    std.mem.doNotOptimizeAway(&primitives.to_unsigned_8);
-    std.mem.doNotOptimizeAway(&primitives.to_signed_8);
-    std.mem.doNotOptimizeAway(&primitives.to_unsigned_4);
-    std.mem.doNotOptimizeAway(&primitives.to_signed_4);
-}
-
-// Export primitive table
-pub export var primitive_table: [primitives.primitive_count]primitives.PrimitiveFn = primitives.getAllPrimitives();
