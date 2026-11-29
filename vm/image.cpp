@@ -97,14 +97,24 @@ void vm_parameters::init_from_args(int argc, vm_char** argv) {
   }
 }
 
-void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p) {
+void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
+                               bool pre_fixed) {
+  cell preferred_tenured_start = preferred_data_heap_base;
+#if !defined(WINDOWS) && defined(FACTOR_64)
+  if (pre_fixed && h->data_relocation_base != 0 &&
+      (h->data_relocation_base % deck_size) == 0) {
+    preferred_tenured_start = h->data_relocation_base;
+  }
+#endif
+
   p->tenured_size = std::max((h->data_size * 3) / 2, p->tenured_size);
 
-  data_heap *d = new data_heap(&nursery,
-                               p->young_size, p->aging_size, p->tenured_size);
+  data_heap* d = new data_heap(&nursery, p->young_size, p->aging_size,
+                               p->tenured_size, preferred_tenured_start,
+                               pre_fixed);
   set_data_heap(d);
 
-  auto uncompress = h->data_size != h->compressed_data_size;
+  bool uncompress = h->data_size != h->compressed_data_size;
   auto uncompressed_data_size = uncompress ? align_page(h->data_size) : 0;
   auto temp = uncompress && uncompressed_data_size+h->compressed_data_size > data->tenured->size;
   auto buf = temp ? malloc(h->compressed_data_size) : (char*)data->tenured->start+uncompressed_data_size;
@@ -134,8 +144,19 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p) {
   data->tenured->initial_free_list(h->data_size);
 }
 
-void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p) {
-  code = new code_heap(p->code_size);
+void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
+                               bool pre_fixed) {
+  cell preferred_code_start = preferred_code_heap_base;
+#if !defined(WINDOWS) && defined(FACTOR_64)
+  if (pre_fixed && h->code_relocation_base != 0 &&
+      (h->code_relocation_base % getpagesize()) == 0) {
+    preferred_code_start = h->code_relocation_base;
+  }
+#else
+  (void)pre_fixed;
+#endif
+
+  code = new code_heap(p->code_size, preferred_code_start);
 
   if (h->code_size > code->allocator->size)
     fatal_error("Code heap too small to fit image", h->code_size);
@@ -145,49 +166,74 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p) {
     auto uncompressed_code_size = uncompress ? align_page(h->code_size) : 0;
 
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
-    auto temp = true;
-#else
-    auto temp = uncompress && uncompressed_code_size+h->compressed_code_size > code->allocator->size;
+    if (!uncompress) {
+      // Apple Silicon MAP_JIT pages cannot be passed directly to read(2);
+      // stream in 512 KB chunks instead of allocating a full-size copy buffer.
+      const size_t chunk_size = 512 * 1024;
+      void* chunk = malloc(chunk_size);
+      if (!chunk) fatal_error("Out of memory in load_code_heap", 0);
+      size_t remaining = h->code_size;
+      char* dst = (char*)code->allocator->start;
+      while (remaining > 0) {
+        size_t to_read = std::min(remaining, chunk_size);
+        size_t got = raw_fread(chunk, 1, to_read, file);
+        if (got != to_read) {
+          free(chunk);
+          std::cout << "truncated image: " << (h->code_size - remaining + got)
+                    << " bytes read, " << h->code_size << " bytes expected\n";
+          fatal_error("load_code_heap failed", 0);
+        }
+        memcpy(dst, chunk, got);
+        dst += got;
+        remaining -= got;
+      }
+      free(chunk);
+    } else
 #endif
-
-    auto buf = temp ? malloc(h->compressed_code_size) : (char*)code->allocator->start+uncompressed_code_size;
-    if (!buf) fatal_error("Out of memory in load_code_heap", 0);
-
-    size_t bytes_read = raw_fread(buf, 1, h->compressed_code_size, file);
-
-    if (bytes_read != h->compressed_code_size) {
-      std::cout << "truncated image: " << bytes_read << " bytes read, ";
-      std::cout << h->compressed_code_size << " bytes expected\n";
-      fatal_error("load_code_heap failed", 0);
-    }
-
-    if (uncompress) {
-      lib::zstd::zstd_lib zstd;
-      zstd.open();
+    {
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
-      auto buf2 = malloc(uncompressed_code_size);
+      auto temp = true;
 #else
-      auto buf2 = (void*)code->allocator->start;
+      auto temp = uncompress && uncompressed_code_size+h->compressed_code_size > code->allocator->size;
 #endif
-      size_t result = zstd.decompress(buf2, h->code_size, buf, h->compressed_code_size);
-      if (zstd.is_error(result)) {
-        std::cout << "code heap decompression: " << zstd.get_error_name(result) << '\n';
+
+      auto buf = temp ? malloc(h->compressed_code_size) : (char*)code->allocator->start+uncompressed_code_size;
+      if (!buf) fatal_error("Out of memory in load_code_heap", 0);
+
+      size_t bytes_read = raw_fread(buf, 1, h->compressed_code_size, file);
+
+      if (bytes_read != h->compressed_code_size) {
+        std::cout << "truncated image: " << bytes_read << " bytes read, ";
+        std::cout << h->compressed_code_size << " bytes expected\n";
         fatal_error("load_code_heap failed", 0);
       }
-      zstd.close();
-      if (temp) free(buf);
-      buf = buf2;
-    }
+
+      if (uncompress) {
+        lib::zstd::zstd_lib zstd;
+        zstd.open();
+#if defined(__APPLE__) && defined(FACTOR_ARM64)
+        auto buf2 = malloc(uncompressed_code_size);
+#else
+        auto buf2 = (void*)code->allocator->start;
+#endif
+        size_t result = zstd.decompress(buf2, h->code_size, buf, h->compressed_code_size);
+        if (zstd.is_error(result)) {
+          std::cout << "code heap decompression: " << zstd.get_error_name(result) << '\n';
+          fatal_error("load_code_heap failed", 0);
+        }
+        zstd.close();
+        if (temp) free(buf);
+        buf = buf2;
+      }
 
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
-    memcpy((void*)(code->allocator->start), buf, h->code_size);
-    free(buf);
+      memcpy((void*)(code->allocator->start), buf, h->code_size);
+      free(buf);
 #endif
-
+    }
   }
 
   code->allocator->initial_free_list(h->code_size);
-  code->initialize_all_blocks_set();
 }
 
 struct startup_fixup {
@@ -224,7 +270,94 @@ struct startup_fixup {
   }
 };
 
-void factor_vm::fixup_heaps(cell data_offset, cell code_offset) {
+// Forward-shifting fixup for save_image: slots are updated by +data_delta,
+// while translate_data stays identity because objects still reside at their
+// live unshifted addresses while being iterated.
+struct save_image_fixup {
+  static const bool translated_code_block_map = true;
+
+  cell data_delta;
+
+  save_image_fixup(cell data_delta) : data_delta(data_delta) {}
+
+  object* fixup_data(object* obj) {
+    return (object*)((cell)obj + data_delta);
+  }
+
+  code_block* fixup_code(code_block* obj) {
+    return obj;
+  }
+
+  object* translate_data(const object* obj) {
+    return (object*)obj;
+  }
+
+  code_block* translate_code(const code_block* compiled) {
+    return (code_block*)compiled;
+  }
+
+  cell size(const object* obj) {
+    return obj->size(*this);
+  }
+
+  cell size(code_block* compiled) {
+    return compiled->size(*this);
+  }
+};
+
+void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
+                            bool pre_fixed) {
+  startup_dlsym_table dlsym_table;
+  startup_dlsym_cache = &dlsym_table;
+
+  if (pre_fixed && data_offset == 0 && code_offset == 0) {
+    // Fast zero-relocation path: tenured objects, special_objects, aliens, and
+    // lazy DLL sentinels are already valid at their loaded addresses, and
+    // object_start_map will be populated lazily on the first GC that needs it.
+    // We only build block_starts and patch external runtime relocations.
+    auto fast_updater = [&](code_block* compiled, cell size) {
+      (void)size;
+      code->add_block_start_no_invalidate((cell)compiled);
+      if (!to_boolean(compiled->relocation))
+        return;
+
+      byte_array* rels = untag<byte_array>(compiled->relocation);
+      cell index = 0;
+      cell length = untag_fixnum(rels->capacity) / sizeof(relocation_entry);
+      relocation_entry* entries = rels->data<relocation_entry>();
+
+      for (cell i = 0; i < length; i++) {
+        relocation_entry rel = entries[i];
+        relocation_type rtype = rel.type();
+        switch (rtype) {
+          case RT_LITERAL:
+          case RT_ENTRY_POINT:
+          case RT_ENTRY_POINT_PIC:
+          case RT_ENTRY_POINT_PIC_TAIL:
+          case RT_HERE:
+          case RT_UNTAGGED:
+          case RT_THIS:
+            break;
+          default: {
+            instruction_operand op(rel, compiled, index);
+            op.store_value(compute_external_address(op));
+            break;
+          }
+        }
+        index += rel.number_of_parameters();
+      }
+    };
+    code->allocator->iterate(fast_updater, no_fixup());
+    code->invalidate_callsite_cache();
+    startup_dlsym_cache = NULL;
+    return;
+  }
+
+  if (!data->tenured->starts_valid) {
+    data->tenured->starts.clear_object_start_offsets();
+    data->tenured->starts_valid = true;
+  }
+
   startup_fixup fixup(data_offset, code_offset);
   slot_visitor<startup_fixup> visitor(this, fixup);
   visitor.visit_all_roots();
@@ -256,11 +389,14 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset) {
 
   auto updater = [&](code_block* compiled, cell size) {
     (void)size;
+    code->add_block_start_no_invalidate((cell)compiled);
     visitor.visit_code_block_objects(compiled);
     cell rel_base = compiled->entry_point() - fixup.code_offset;
     visitor.visit_instruction_operands(compiled, rel_base);
   };
   code->allocator->iterate(updater, fixup);
+  code->invalidate_callsite_cache();
+  startup_dlsym_cache = NULL;
 }
 
 bool factor_vm::read_embedded_image_footer(FILE* file,
@@ -314,15 +450,17 @@ void factor_vm::load_image(vm_parameters* p) {
   if (h.version != image_version)
     fatal_error("Bad image: version number check failed", h.version);
 
+  bool pre_fixed = false;
   if (!h.version4_escape) {
     h.data_size = h.escaped_data_size;
+    pre_fixed = (h.reserved_4 & image_flag_pre_fixed) != 0;
   } else {
     h.compressed_data_size = h.data_size;
     h.compressed_code_size = h.code_size;
   }
 
-  load_data_heap(file, &h, p);
-  load_code_heap(file, &h, p);
+  load_data_heap(file, &h, p, pre_fixed);
+  load_code_heap(file, &h, p, pre_fixed);
 
   raw_fclose(file);
 
@@ -331,14 +469,15 @@ void factor_vm::load_image(vm_parameters* p) {
 
   cell data_offset = data->tenured->start - h.data_relocation_base;
   cell code_offset = code->allocator->start - h.code_relocation_base;
-  fixup_heaps(data_offset, code_offset);
+  fixup_heaps(data_offset, code_offset, pre_fixed);
 }
 
 // Save the current image to disk. We don't throw any exceptions here
 // because if the 'then-die' argument is t it is not safe to do
 // so. Instead we signal failure by returning false.
 bool factor_vm::save_image(const vm_char* saving_filename,
-                           const vm_char* filename) {
+                           const vm_char* filename,
+                           bool then_die) {
   image_header h = {};
 
   h.magic = image_magic;
@@ -355,18 +494,148 @@ bool factor_vm::save_image(const vm_char* saving_filename,
   FILE* file = OPEN_WRITE(saving_filename);
   if (file == NULL)
     return false;
+
+  bool pre_fix = false;
+  cell data_delta = 0;
+  std::vector<alien*> newly_expired_aliens;
+  std::vector<std::pair<dll*, void*>> saved_dll_handles;
+
+  if (h.escaped_data_size > 0) {
+    pre_fix = true;
+    h.reserved_4 = image_flag_pre_fixed;
+    if (preferred_data_heap_base != 0) {
+      data_delta = preferred_data_heap_base - data->tenured->start;
+      h.data_relocation_base = preferred_data_heap_base;
+    }
+
+    if (data_delta != 0) {
+      for (cell i = 0; i < special_object_count; i++) {
+        if (!immediate_p(h.special_objects[i]))
+          h.special_objects[i] += data_delta;
+      }
+
+      save_image_fixup save_fixup(data_delta);
+      slot_visitor<save_image_fixup> save_visitor(this, save_fixup);
+
+      // Shift embedded RT_LITERALs while compiled->relocation is still a live
+      // pointer, then shift code block header slots.
+      auto code_shifter = [&](code_block* compiled, cell size) {
+        (void)size;
+        save_visitor.visit_embedded_literals(compiled);
+        save_visitor.visit_code_block_objects(compiled);
+      };
+      code->allocator->iterate(code_shifter, no_fixup());
+
+      cell shifted_canonical_true = h.special_objects[OBJ_CANONICAL_TRUE];
+      auto data_shifter = [&](object* obj, cell size) {
+        (void)size;
+        if (obj->type() == ALIEN_TYPE) {
+          alien* ptr = (alien*)obj;
+          if (!then_die && !to_boolean(ptr->base) && !to_boolean(ptr->expired))
+            newly_expired_aliens.push_back(ptr);
+        }
+        save_visitor.visit_slots(obj);
+        switch (obj->type()) {
+          case ALIEN_TYPE: {
+            alien* ptr = (alien*)obj;
+            if (to_boolean(ptr->base))
+              ptr->update_address();
+            else
+              ptr->expired = shifted_canonical_true;
+            break;
+          }
+          case DLL_TYPE: {
+            dll* d = (dll*)obj;
+            if (!then_die)
+              saved_dll_handles.push_back(std::make_pair(d, d->handle));
+            d->handle = dll_unopened_sentinel();
+            break;
+          }
+          default:
+            break;
+        }
+      };
+      data->tenured->iterate(data_shifter, save_fixup);
+    } else {
+      cell canonical_true = h.special_objects[OBJ_CANONICAL_TRUE];
+      auto data_preparer = [&](object* obj, cell size) {
+        (void)size;
+        switch (obj->type()) {
+          case ALIEN_TYPE: {
+            alien* ptr = (alien*)obj;
+            if (!to_boolean(ptr->base)) {
+              if (!then_die && !to_boolean(ptr->expired))
+                newly_expired_aliens.push_back(ptr);
+              ptr->expired = canonical_true;
+            }
+            break;
+          }
+          case DLL_TYPE: {
+            dll* d = (dll*)obj;
+            if (!then_die)
+              saved_dll_handles.push_back(std::make_pair(d, d->handle));
+            d->handle = dll_unopened_sentinel();
+            break;
+          }
+          default:
+            break;
+        }
+      };
+      data->tenured->iterate(data_preparer, no_fixup());
+    }
+  }
+
+  bool write_ok = true;
+  int saved_errno = 0;
   if (raw_fwrite(&h, 1, sizeof(image_header), file) != sizeof(image_header) ||
       (h.escaped_data_size > 0 &&
        raw_fwrite((void*)data->tenured->start, 1, h.escaped_data_size, file) != h.escaped_data_size) ||
       (h.code_size > 0 &&
        raw_fwrite((void*)code->allocator->start, 1, h.code_size, file) != h.code_size)) {
-    int error = errno;
-    raw_fclose(file);
-    errno = error;
+    saved_errno = errno;
+    write_ok = false;
+  }
+  if (raw_fclose(file) == -1 && write_ok) {
+    saved_errno = errno;
+    write_ok = false;
+  }
+
+  if (pre_fix && !then_die) {
+    if (data_delta != 0) {
+      startup_fixup undo_fixup((cell)0 - data_delta, 0);
+      slot_visitor<startup_fixup> undo_visitor(this, undo_fixup);
+
+      auto data_unshifter = [&](object* obj, cell size) {
+        (void)size;
+        undo_visitor.visit_slots(obj);
+        if (obj->type() == ALIEN_TYPE) {
+          alien* ptr = (alien*)obj;
+          if (to_boolean(ptr->base))
+            ptr->update_address();
+        }
+      };
+      data->tenured->iterate(data_unshifter, undo_fixup);
+
+      auto code_unshifter = [&](code_block* compiled, cell size) {
+        (void)size;
+        undo_visitor.visit_code_block_objects(compiled);
+        undo_visitor.visit_embedded_literals(compiled);
+      };
+      code->allocator->iterate(code_unshifter, no_fixup());
+      if (h.code_size > 0)
+        factor::flush_icache(code->allocator->start, h.code_size);
+    }
+
+    for (alien* ptr : newly_expired_aliens)
+      ptr->expired = false_object;
+    for (const auto& entry : saved_dll_handles)
+      entry.first->handle = entry.second;
+  }
+
+  if (!write_ok) {
+    errno = saved_errno;
     return false;
   }
-  if (raw_fclose(file) == -1)
-    return false;
   if (!move_file(saving_filename, filename))
     return false;
   return true;
@@ -411,7 +680,7 @@ void factor_vm::primitive_save_image() {
   primitive_compact_gc();
 
   // Save the image
-  bool ret = save_image(path1_saved, path2_saved);
+  bool ret = save_image(path1_saved, path2_saved, then_die);
   if (then_die) {
     exit(ret ? 0 : 1);
   }

@@ -104,7 +104,9 @@ void factor_vm::primitive_existsp() {
   ctx->push(tag_boolean(windows_stat(path)));
 }
 
-segment::segment(cell size_, bool executable_p, cell low_guard_size_) {
+segment::segment(cell size_, bool executable_p, cell low_guard_size_,
+                 cell preferred_start) {
+  (void)preferred_start;
   const cell page_size = getpagesize();
   const cell max_size = std::numeric_limits<cell>::max();
   if (size_ == 0 || size_ % page_size != 0 ||

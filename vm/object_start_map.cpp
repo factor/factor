@@ -2,12 +2,13 @@
 
 namespace factor {
 
-object_start_map::object_start_map(cell size, cell start)
+object_start_map::object_start_map(cell size, cell start, bool clear)
     : size(size), start(start) {
   cell card_count = size / card_size;
   object_start_offsets = new card[card_count];
   object_start_offsets_end = object_start_offsets + card_count;
-  clear_object_start_offsets();
+  if (clear)
+    clear_object_start_offsets();
 }
 
 object_start_map::~object_start_map() { delete[] object_start_offsets; }

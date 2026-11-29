@@ -127,6 +127,85 @@ struct factor_vm {
   // cached so a later dlopen can resolve a previously missing symbol.
   std::unordered_map<std::string, cell> dlsym_cache;
 
+  // Fast pointer-keyed dlsym cache active only during fixup_heaps (gc_off=true)
+  // to avoid per-operand std::string allocations at startup.
+  struct startup_dlsym_entry {
+    cell symbol;
+    void* handle;
+    cell value;
+    bool toc;
+  };
+  struct startup_dlsym_table {
+    std::vector<startup_dlsym_entry> entries;
+    cell count;
+
+    startup_dlsym_table() : entries(1024), count(0) {}
+
+    static inline cell hash_key(cell symbol, void* handle, bool toc) {
+      cell h = symbol ^ ((cell)handle * 0x9e3779b97f4a7c15ULL) ^ (toc ? 1 : 0);
+      h ^= h >> 33;
+      h *= 0xff51afd7ed558ccdULL;
+      h ^= h >> 33;
+      return h;
+    }
+
+    inline bool find(cell symbol, void* handle, bool toc, cell& out) const {
+      cell mask = entries.size() - 1;
+      cell idx = hash_key(symbol, handle, toc) & mask;
+      while (true) {
+        const startup_dlsym_entry& e = entries[idx];
+        if (e.symbol == 0)
+          return false;
+        if (e.symbol == symbol && e.handle == handle && e.toc == toc) {
+          out = e.value;
+          return true;
+        }
+        idx = (idx + 1) & mask;
+      }
+    }
+
+    void insert(cell symbol, void* handle, bool toc, cell value) {
+      if ((count + 1) * 2 >= entries.size()) {
+        std::vector<startup_dlsym_entry> old;
+        old.swap(entries);
+        entries.resize(old.size() * 2);
+        count = 0;
+        for (const auto& e : old) {
+          if (e.symbol != 0)
+            insert(e.symbol, e.handle, e.toc, e.value);
+        }
+      }
+      cell mask = entries.size() - 1;
+      cell idx = hash_key(symbol, handle, toc) & mask;
+      while (true) {
+        startup_dlsym_entry& e = entries[idx];
+        if (e.symbol == 0) {
+          e.symbol = symbol;
+          e.handle = handle;
+          e.toc = toc;
+          e.value = value;
+          count++;
+          return;
+        }
+        if (e.symbol == symbol && e.handle == handle && e.toc == toc) {
+          e.value = value;
+          return;
+        }
+        idx = (idx + 1) & mask;
+      }
+    }
+  };
+  startup_dlsym_table* startup_dlsym_cache;
+
+  // Sentinel stored in dll::handle in saved images for lazy dlopen on demand.
+  inline static void* dll_unopened_sentinel() {
+    return (void*)(~(uintptr_t)0);
+  }
+  inline void ensure_dll_open(dll* d) {
+    if (d->handle == dll_unopened_sentinel())
+      ffi_dlopen(d);
+  }
+
   // Pinned callback stubs
   callback_heap* callbacks;
 
@@ -650,11 +729,14 @@ struct factor_vm {
   void primitive_callback_room();
 
   // image
-  void load_data_heap(FILE* file, image_header* h, vm_parameters* p);
-  void load_code_heap(FILE* file, image_header* h, vm_parameters* p);
-  bool save_image(const vm_char* saving_filename, const vm_char* filename);
+  void load_data_heap(FILE* file, image_header* h, vm_parameters* p,
+                      bool pre_fixed = false);
+  void load_code_heap(FILE* file, image_header* h, vm_parameters* p,
+                      bool pre_fixed = false);
+  bool save_image(const vm_char* saving_filename, const vm_char* filename,
+                  bool then_die = false);
   void primitive_save_image();
-  void fixup_heaps(cell data_offset, cell code_offset);
+  void fixup_heaps(cell data_offset, cell code_offset, bool pre_fixed = false);
   void load_image(vm_parameters* p);
   bool read_embedded_image_footer(FILE* file, embedded_image_footer* footer);
   bool embedded_image_p();

@@ -8,7 +8,7 @@ namespace factor {
 thread_local bool jit_thread_writable = false;
 #endif
 
-code_heap::code_heap(cell size) {
+code_heap::code_heap(cell size, cell preferred_start) {
   if (size > ((uint64_t)1 << (sizeof(cell) * 8 - 5)))
     fatal_error("Heap too large", size);
 #if defined(FACTOR_ARM64)
@@ -21,7 +21,17 @@ code_heap::code_heap(cell size) {
   if (align_page(size) > UINT32_MAX)
     fatal_error("Heap too large", size);
 #endif
-  seg = new segment(align_page(size), true);
+  cell seg_hint = 0;
+  if (preferred_start != 0) {
+#ifdef FACTOR_AMD64
+    cell prefix = getpagesize() + seh_area_size;
+#else
+    cell prefix = seh_area_size;
+#endif
+    if (preferred_start > prefix)
+      seg_hint = preferred_start - prefix;
+  }
+  seg = new segment(align_page(size), true, 0, seg_hint);
   if (!seg)
     fatal_error("Out of memory in code_heap constructor", size);
 
@@ -45,19 +55,22 @@ code_heap::code_heap(cell size) {
   block_starts_size =
       (allocator->size / data_alignment + mark_bits_granularity - 1) /
       mark_bits_granularity;
-  block_starts = new cell[block_starts_size]();
-  nursery_bits = new cell[block_starts_size]();
-  aging_bits = new cell[block_starts_size]();
+  block_starts = (cell*)calloc(block_starts_size, sizeof(cell));
+  nursery_bits = (cell*)calloc(block_starts_size, sizeof(cell));
+  aging_bits = (cell*)calloc(block_starts_size, sizeof(cell));
+  if (!block_starts || !nursery_bits || !aging_bits)
+    fatal_error("Out of memory in code_heap bitmaps",
+                block_starts_size * sizeof(cell));
   memset(callsite_cache, 0, sizeof(callsite_cache));
   callsite_cache_epoch = 1;
 }
 
 code_heap::~code_heap() {
-  delete[] block_starts;
+  std::free(block_starts);
   block_starts = NULL;
-  delete[] nursery_bits;
+  std::free(nursery_bits);
   nursery_bits = NULL;
-  delete[] aging_bits;
+  std::free(aging_bits);
   aging_bits = NULL;
   delete allocator;
   allocator = NULL;
@@ -68,10 +81,7 @@ code_heap::~code_heap() {
 }
 
 void code_heap::add_block_start(cell addr) {
-  FACTOR_ASSERT(addr >= allocator->start && addr < allocator->end);
-  cell line = (addr - allocator->start) / data_alignment;
-  block_starts[line / mark_bits_granularity] |=
-      (cell)1 << (line & mark_bits_mask);
+  add_block_start_no_invalidate(addr);
   invalidate_callsite_cache();
 }
 
@@ -252,12 +262,12 @@ cell code_heap::frame_predecessor(cell frame_top) {
 // Recomputes the block_starts bitmap of live code blocks
 void code_heap::initialize_all_blocks_set() {
   memset(block_starts, 0, block_starts_size * sizeof(cell));
-  invalidate_callsite_cache();
   auto all_blocks_set_inserter = [&](code_block* block, cell size) {
     (void)size;
-    add_block_start((cell)block);
+    add_block_start_no_invalidate((cell)block);
   };
   allocator->iterate(all_blocks_set_inserter, no_fixup());
+  invalidate_callsite_cache();
 #ifdef FACTOR_DEBUG
   verify_all_blocks_set();
 #endif
