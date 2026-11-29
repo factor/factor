@@ -118,3 +118,35 @@ IN: compiler.cfg.memory-optimization.tests
     0 get block>cfg check-memory
     1 get instructions>> first ##slot-imm?
 ] unit-test
+
+! A safepoint does not mutate object slots and preserves dominating loads.
+{ t t 1 } [
+    V{ T{ ##peek { dst 0 } { loc D: 0 } }
+       T{ ##slot-imm { dst 1 } { obj 0 } { slot 1 } { tag 0 } }
+       T{ ##branch } } 0 test-bb
+    V{ T{ ##safepoint }
+       T{ ##slot-imm { dst 2 } { obj 0 } { slot 1 } { tag 0 } }
+       T{ ##branch } } 1 test-bb
+    0 1 edge 1 1 edge
+    0 get block>cfg check-memory
+    1 get instructions>> second [ ##copy? ] [ src>> ] bi
+] unit-test
+
+! Stores to a different slot or tag do not invalidate unrelated slot loads,
+! and a store to the same object/slot/tag forwards its value.
+{ t t 1 t 5 } [
+    V{ T{ ##peek { dst 0 } { loc D: 0 } }
+       T{ ##peek { dst 4 } { loc D: 1 } }
+       T{ ##peek { dst 5 } { loc D: 2 } }
+       T{ ##slot-imm { dst 1 } { obj 0 } { slot 1 } { tag 2 } }
+       T{ ##set-slot-imm { src 5 } { obj 4 } { slot 2 } { tag 2 } }
+       T{ ##set-slot-imm { src 5 } { obj 4 } { slot 1 } { tag 7 } }
+       T{ ##branch } } 0 test-bb
+    V{ T{ ##slot-imm { dst 2 } { obj 0 } { slot 1 } { tag 2 } }
+       T{ ##slot-imm { dst 3 } { obj 4 } { slot 2 } { tag 2 } }
+       T{ ##branch } } 1 test-bb
+    0 1 edge
+    0 get block>cfg check-memory
+    1 get instructions>> [ first [ ##copy? ] [ src>> ] bi ]
+    [ second [ ##copy? ] [ src>> ] bi ] bi
+] unit-test
