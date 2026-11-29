@@ -73,10 +73,12 @@ M: ##dispatch generate-insn
         V{ } clone label-table set
         V{ } clone binary-literal-table set
         t dlsym-literal-table set
+        t reference-literal-table set
         [
             @
             emit-binary-literals
             emit-dlsym-literals
+            emit-reference-literals
             emit-gc-maps
             label-table [ compute-labels ] change
             parameter-table get >array

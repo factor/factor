@@ -82,8 +82,15 @@ M: arm.64 %load-immediate
         ] if
     ] if ;
 
+: %load-reference-pool ( DST obj -- )
+    reference-literal-table get [
+        [ 0 LDR ] [ rc-relative-arm-b.cond/ldr rel-reference-literal ] bi*
+    ] [
+        swap (LDR=) rel-literal
+    ] if ;
+
 M: arm.64 %load-reference
-    [ swap (LDR=) rel-literal ] [ \ f type-number MOV ] if* ;
+    [ %load-reference-pool ] [ \ f type-number MOV ] if* ;
 
 M: arm.64 %load-float
     [ >S 0 LDR ] [
@@ -233,7 +240,7 @@ M:: arm.64 %bit-count ( DST SRC -- )
 
 :: (%boolean) ( DST TEMP -- )
     DST \ f type-number MOV
-    t TEMP (LDR=) rel-literal ;
+    TEMP t %load-reference-pool ;
 
 :: %boolean ( DST cc TEMP -- )
     DST TEMP (%boolean)
@@ -853,8 +860,13 @@ M: arm.64 %store-memory or* [ (%memory) ] dip STR* ;
 M: arm.64 %store-memory-imm or* [ extend-offset ] dip STR* ;
 
 M:: arm.64 %alien-global ( DST symbol library -- )
-    DST (LDR=) :> class
-    symbol library class rel-dlsym ;
+    dlsym-literal-table get [
+        DST 0 LDR
+        symbol library rc-relative-arm-b.cond/ldr rel-dlsym-literal
+    ] [
+        DST (LDR=) :> class
+        symbol library class rel-dlsym
+    ] if ;
 
 M: arm.64 %vm-field [ VM ] dip [+] LDR ;
 M: arm.64 %set-vm-field [ VM ] dip [+] STR ;
