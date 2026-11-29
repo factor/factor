@@ -3,8 +3,8 @@
 
 USING: accessors alien.c-types arrays assocs classes
 classes.algebra classes.algebra.private classes.maybe
-classes.tuple combinators.short-circuit generic kernel math
-namespaces sequences sets words ;
+classes.tuple combinators combinators.short-circuit generic
+kernel math namespaces sequences sets words ;
 
 FROM: classes.tuple.private => tuple-layout ;
 IN: stack-checker.dependencies
@@ -13,19 +13,33 @@ SYMBOL: dependencies
 
 SYMBOLS: +effect+ +conditional+ +definition+ ;
 
-: index>= ( obj1 obj2 seq -- ? )
-    [ index ] curry bi@ >= ;
+: dependency-rank ( how -- n )
+    {
+        { +effect+ [ 0 ] }
+        { +conditional+ [ 1 ] }
+        { +definition+ [ 2 ] }
+        [ drop -1 ]
+    } case ; inline
 
 : dependency>= ( how1 how2 -- ? )
-    { +effect+ +conditional+ +definition+ } index>= ;
+    [ dependency-rank ] bi@ >= ;
 
 : strongest-dependency ( how1 how2 -- how )
-    [ +effect+ or ] bi@ [ dependency>= ] most ;
+    [ +effect+ or ] bi@
+    2dup dependency>= [ drop ] [ nip ] if ;
+
+: stronger-dependency? ( new old/f -- ? )
+    dup [
+        2dup eq? [ 2drop f ] [ [ dependency-rank ] bi@ > ] if
+    ] [ 2drop t ] if ; inline
 
 : depends-on ( word how -- )
     over primitive? [ 2drop ] [
         dependencies get [
-            swap '[ _ strongest-dependency ] change-at
+            [ swap ] dip
+            [ at ] 2keep
+            [ dupd stronger-dependency? ] 2dip
+            rot [ set-at ] [ 3drop ] if
         ] [ 2drop ] if*
     ] if ;
 

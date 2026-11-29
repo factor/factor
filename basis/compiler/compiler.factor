@@ -4,7 +4,8 @@ USING: accessors arrays assocs classes classes.algebra combinators
 combinators.short-circuit compiler.cfg compiler.cfg.build-stack-frame
 compiler.cfg.builder compiler.cfg.builder.alien compiler.cfg.finalization
 compiler.cfg.optimizer compiler.cfg.registers compiler.codegen compiler.crossref
-compiler.errors compiler.tree.builder compiler.tree.optimizer
+compiler.errors compiler.tree.builder compiler.tree.finalization
+compiler.tree.optimizer
 compiler.units compiler.utilities continuations definitions
 generic generic.single hashtables.private io kernel macros make namespaces
 sequences sets stack-checker.dependencies stack-checker.errors
@@ -155,10 +156,12 @@ M: optimizing-compiler update-call-sites ( class generic -- words )
     ] filter ;
 
 M: optimizing-compiler recompile ( words -- definitions )
-    H{ } clone compiled [
-        [ compile? ] filter
-        [ compile-word yield-hook get call( -- ) ] each
-        compiled get [ 2array ] collect-pairs
+    H{ } clone predicate-expansion-cache [
+        H{ } clone compiled [
+            [ compile? ] filter
+            [ compile-word yield-hook get call( -- ) ] each
+            compiled get [ 2array ] collect-pairs
+        ] with-variable
     ] with-variable
     "--- compile done" compiler-message ;
 

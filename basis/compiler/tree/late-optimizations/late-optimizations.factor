@@ -13,7 +13,7 @@ IN: compiler.tree.late-optimizations
         normalize
         propagate
         cleanup-tree
-        compute-def-use
+        compute-defs
         remove-dead-code
         but-last
     ] with-scope ;
