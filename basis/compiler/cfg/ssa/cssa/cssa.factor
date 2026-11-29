@@ -56,13 +56,19 @@ SYMBOLS: edge-copies phi-copies ;
 : insert-copies ( bb -- )
     [ insert-all-edge-copies ] [ insert-phi-copies ] bi ;
 
+SYMBOL: cssa-changed?
+
 : convert-phis ( bb -- )
-    [ init-copies ]
-    [ dup predecessors>> '[ _ convert-phi ] each-phi ]
-    [ insert-copies ]
-    tri ;
+    dup has-phis? [
+        cssa-changed? on
+        [ init-copies ]
+        [ dup predecessors>> '[ _ convert-phi ] each-phi ]
+        [ insert-copies ]
+        tri
+    ] [ drop ] if ;
 
 : construct-cssa ( cfg -- )
+    cssa-changed? off
     [ needs-predecessors ]
     [ [ convert-phis ] each-basic-block ]
-    [ cfg-changed ] tri ;
+    [ cssa-changed? get [ cfg-changed ] [ drop ] if ] tri ;

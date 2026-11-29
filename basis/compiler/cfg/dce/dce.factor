@@ -1,8 +1,8 @@
 ! Copyright (C) 2008, 2010 Slava Pestov, Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors arrays assocs combinators compiler.cfg.def-use
-compiler.cfg.instructions compiler.cfg.predecessors
-compiler.cfg.rpo kernel namespaces sequences sets ;
+compiler.cfg.instructions compiler.cfg.rpo kernel namespaces
+sequences sets vectors ;
 IN: compiler.cfg.dce
 
 ! Maps vregs to sequences of vregs
@@ -28,7 +28,19 @@ SYMBOL: allocations
 GENERIC: build-liveness-graph ( insn -- )
 
 : add-edges ( uses def -- )
-    liveness-graph get [ union ] change-at ;
+    over empty? [ 2drop ] [
+        liveness-graph get
+        2dup at [
+            dup vector? [
+                [ 2drop ] dip
+            ] [
+                >vector dup [ -rot set-at ] dip
+            ] if
+            push-all
+        ] [
+            set-at
+        ] if*
+    ] if ;
 
 : setter-liveness-graph ( insn vreg -- )
     dup allocation? [ [ uses-vregs ] dip add-edges ] [ 2drop ] if ;
@@ -116,7 +128,6 @@ M: insn live-insn? drop t ;
 : eliminate-dead-code ( cfg -- )
     init-dead-code
     {
-        [ needs-predecessors ]
         [ [ [ build-liveness-graph ] each ] simple-analysis ]
         [ [ [ compute-live-vregs ] each ] simple-analysis ]
         [ [ [ live-insn? ] filter! ] simple-optimization ]

@@ -37,7 +37,6 @@ PRIVATE>
 : destruct-ssa ( cfg -- )
     f leader-map set
     {
-        needs-dominance
         construct-cssa
         compute-defs
         compute-live-sets
