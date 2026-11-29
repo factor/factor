@@ -104,20 +104,8 @@ fn flushICacheLinuxARM64(start: Cell, end: Cell) void {
     gcc_clear_cache(start_ptr, end_ptr);
 }
 
-/// Flush instruction cache for a pointer + size
-/// Convenience wrapper for common use case
-pub fn flushICachePtr(ptr: *const anyopaque, size: usize) void {
-    const start = @intFromPtr(ptr);
-    flushICache(start, size);
-}
-
-test "icache flush pointer" {
-    // Allocate some memory to test flushing
-    // We can't test the actual effect, but we can verify it doesn't crash
+test "icache flush" {
     const data = [_]u8{ 0x90, 0x90, 0x90, 0x90 }; // NOPs
-    flushICachePtr(&data, data.len);
-
-    // Also test the Cell-based version with the same memory
     const addr = @intFromPtr(&data);
     flushICache(addr, data.len);
 }

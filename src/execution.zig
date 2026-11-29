@@ -367,28 +367,6 @@ pub const Interpreter = struct {
         return true;
     }
 
-    pub fn call(self: *Self) ExecutionError!void {
-        const quot = self.vm.pop();
-        try self.executeQuotation(quot);
-    }
-
-    pub fn execute(self: *Self) ExecutionError!void {
-        const word = self.vm.pop();
-        try self.executeWord(word);
-    }
-
-    pub fn ifCombinator(self: *Self) ExecutionError!void {
-        const false_quot = self.vm.pop();
-        const true_quot = self.vm.pop();
-        const cond = self.vm.pop();
-
-        if (cond != layouts.false_object) {
-            try self.executeQuotation(true_quot);
-        } else {
-            try self.executeQuotation(false_quot);
-        }
-    }
-
     pub fn dip(self: *Self) ExecutionError!void {
         const ctx = self.vm.vm_asm.ctx;
         const quot = ctx.pop();

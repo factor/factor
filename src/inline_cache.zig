@@ -353,12 +353,6 @@ fn generateInlineCache(vm: *FactorVM, index: Fixnum, generic_word_in: Cell, meth
     return 0;
 }
 
-/// Hash a class into a mega-cache pair index (even slot). Live miss path is
-/// primitives/code.updateMethodCache; lookup/update helpers were never wired.
-pub fn megaCacheHashcode(klass: Cell, capacity_mask: Cell) Cell {
-    return ((klass >> layouts.tag_bits) & capacity_mask) << 1;
-}
-
 // Call site patching for supported JIT backends.
 pub const CallSitePatcher = struct {
     const call_opcode: u8 = 0xe8;
@@ -491,14 +485,6 @@ test "object class" {
     const fixnum = layouts.tagFixnum(42);
     const fixnum_class = dispatch.objectClass(fixnum);
     try std.testing.expectEqual(layouts.tagFixnum(0), fixnum_class);
-}
-
-test "megamorphic cache hashcode" {
-    const klass = layouts.tagFixnum(5);
-    const capacity_mask: Cell = 14;
-    const slot = megaCacheHashcode(klass, capacity_mask);
-    try std.testing.expect(slot < 16);
-    try std.testing.expect(slot % 2 == 0);
 }
 
 test "call site patcher" {

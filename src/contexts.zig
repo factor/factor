@@ -166,38 +166,6 @@ pub const Context = extern struct {
         @as(*Cell, @ptrFromInt(self.retainstack)).* = tagged;
     }
 
-    pub fn datastackDepth(self: *const Self) Cell {
-        if (self.datastack_seg) |seg| {
-            return (self.datastack - (seg.start - @sizeOf(Cell))) / @sizeOf(Cell);
-        }
-        return 0;
-    }
-
-    pub fn retainstackDepth(self: *const Self) Cell {
-        if (self.retainstack_seg) |seg| {
-            return (self.retainstack - (seg.start - @sizeOf(Cell))) / @sizeOf(Cell);
-        }
-        return 0;
-    }
-
-    pub fn datastackInBounds(self: *const Self, ptr: *const Cell) bool {
-        const seg = self.datastack_seg orelse return false;
-        const addr = @intFromPtr(ptr);
-        return addr >= seg.start and addr < seg.end;
-    }
-
-    pub fn retainstackInBounds(self: *const Self, ptr: *const Cell) bool {
-        const seg = self.retainstack_seg orelse return false;
-        const addr = @intFromPtr(ptr);
-        return addr >= seg.start and addr < seg.end;
-    }
-
-    pub fn callstackInBounds(self: *const Self, ptr: *const Cell) bool {
-        const seg = self.callstack_seg orelse return false;
-        const addr = @intFromPtr(ptr);
-        return addr >= seg.start and addr < seg.end;
-    }
-
     pub fn fixStacks(self: *Self) void {
         if (self.datastack_seg) |seg| {
             std.debug.assert(self.datastack <= std.math.maxInt(Cell) - @sizeOf(Cell));

@@ -143,11 +143,6 @@ pub const Bignum = extern struct {
     }
 };
 
-// Static bignum values (for common cases).
-pub const BIGNUM_ZERO_DATA = [_]Cell{ 0, 0 };
-pub const BIGNUM_ONE_POS_DATA = [_]Cell{ 0, 0, 1 };
-pub const BIGNUM_ONE_NEG_DATA = [_]Cell{ 0, 1, 1 };
-
 pub const DivisionResult = struct {
     quotient: *Bignum,
     remainder: *Bignum,
@@ -435,31 +430,6 @@ pub fn fromFixnum(vm: *FactorVM, n: Fixnum) !*Bignum {
     while (abs_n != 0) : (i += 1) {
         bn.setDigit(i, abs_n & DIGIT_MASK);
         abs_n >>= DIGIT_BITS;
-    }
-
-    return bn;
-}
-
-// Create bignum from unsigned cell using VM nursery
-pub fn fromCell(vm: *FactorVM, n: Cell) !*Bignum {
-    if (n == 0) {
-        return zeroBignum(vm);
-    }
-
-    if (n < RADIX) {
-        const bn = try allocBignum(vm, 1, false);
-        bn.setDigit(0, @intCast(n & DIGIT_MASK));
-        return bn;
-    }
-
-    const count: Cell = countDigitsUnsigned(n);
-
-    const bn = try allocBignum(vm, count, false);
-    var val = n;
-    var i: Cell = 0;
-    while (val != 0) : (i += 1) {
-        bn.setDigit(i, @intCast(val & DIGIT_MASK));
-        val >>= DIGIT_BITS;
     }
 
     return bn;
@@ -2439,29 +2409,6 @@ fn divideKnuthCore(
     }
 
     return out;
-}
-
-// Shift right in place (for unnormalization)
-fn shiftRightInPlace(x: *Bignum, shift_bits: Cell) !*Bignum {
-    if (shift_bits == 0) return x;
-
-    const bit_shift: layouts.CellShift = @intCast(shift_bits % DIGIT_BITS);
-    if (bit_shift == 0) return x;
-
-    const x_len = x.length();
-    const d = x.digits();
-    // Process all elements except the last without a branch,
-    const complement_shift: layouts.CellShift = @as(layouts.CellShift, DIGIT_BITS) - bit_shift;
-    if (x_len > 1) {
-        for (0..x_len - 1) |i| {
-            d[i] = (d[i] >> bit_shift) | ((d[i + 1] << complement_shift) & DIGIT_MASK);
-        }
-    }
-    if (x_len > 0) {
-        d[x_len - 1] = d[x_len - 1] >> bit_shift;
-    }
-
-    return x;
 }
 
 fn shiftLeft(vm: *FactorVM, x_in: *const Bignum, shift_bits: Cell) !*Bignum {

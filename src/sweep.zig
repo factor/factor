@@ -79,8 +79,6 @@ pub fn sweepPhase(gc: *GC) void {
         addFreeRegion(tenured.free_list, free_start, tenured.end);
     }
 
-    tenured.free_list.sortLargeBlocks();
-
     resetTenuredCards(gc);
 
     if (gc.current_event) |event| event.endedPhase(.data_sweep);
@@ -99,7 +97,7 @@ pub fn sweepPhase(gc: *GC) void {
 fn addFreeRegion(fl: *free_list_mod.FreeListAllocator, start: Cell, end_addr: Cell) void {
     const size = end_addr - start;
     if (size >= free_list_mod.min_block_size) {
-        fl.addFreeBlockUnsorted(start, size);
+        fl.addFreeBlock(start, size);
     }
 }
 
@@ -177,12 +175,11 @@ pub fn sweepCodePhase(gc: *GC, code: *vm_mod.CodeHeap, marks: *mark_bits.MarkBit
             const size = marks.unmarkedBlockSize(current);
             if (size == 0) break;
             if (size >= free_list_mod.min_block_size) {
-                free_list.addFreeBlockUnsorted(current, size);
+                free_list.addFreeBlock(current, size);
             }
             current += size;
         }
     }
-    free_list.sortLargeBlocks();
 
     // Incrementally drop dead code blocks from metadata.
     // Check upfront whether maps have entries — most are empty during sweep,

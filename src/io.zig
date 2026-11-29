@@ -22,21 +22,6 @@ extern "c" fn fseeko(stream: *std.c.FILE, offset: std.c.off_t, whence: c_int) c_
 // C constants
 const EOF: c_int = -1;
 
-// Error type for I/O operations
-pub const IOError = error{
-    ReadError,
-    WriteError,
-    PipeError,
-    FcntlError,
-    CloseError,
-    OpenError,
-    SeekError,
-    FlushError,
-    EINTR,
-    EAGAIN,
-    UnexpectedEOF,
-};
-
 // C constants for fcntl/errno
 const EINTR = @backingInt(std.posix.E.INTR);
 const EAGAIN = @backingInt(std.posix.E.AGAIN);
@@ -97,18 +82,6 @@ pub fn initSignalPipe(vm: *vm_mod.FactorVM) !void {
 
     // Store input pipe fd in special objects so Factor code can poll it
     vm.setSpecialObject(objects.SpecialObject.signal_pipe, layouts.tagFixnum(vm.signal_pipe_input));
-}
-
-// Clean up signal pipe
-pub fn deinitSignalPipe(vm: *vm_mod.FactorVM) void {
-    if (vm.signal_pipe_input != -1) {
-        _ = std.c.close(vm.signal_pipe_input);
-        vm.signal_pipe_input = -1;
-    }
-    if (vm.signal_pipe_output != -1) {
-        _ = std.c.close(vm.signal_pipe_output);
-        vm.signal_pipe_output = -1;
-    }
 }
 
 // Safe fopen - retries on EINTR
@@ -308,18 +281,6 @@ pub fn getErrno() i32 {
 // Set errno value
 pub fn setErrno(err: i32) void {
     std.c._errno().* = err;
-}
-
-// Initialize I/O subsystem
-// Called once at VM startup
-pub fn initIO(vm: *vm_mod.FactorVM) !void {
-    // Initialize signal pipe for async signal delivery
-    try initSignalPipe(vm);
-}
-
-// Shutdown I/O subsystem
-pub fn deinitIO(vm: *vm_mod.FactorVM) void {
-    deinitSignalPipe(vm);
 }
 
 test "stdio positioning supports offsets beyond signed 32 bits" {

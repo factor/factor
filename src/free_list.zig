@@ -185,16 +185,6 @@ pub const FreeListAllocator = struct {
         }
     }
 
-    // With O(1) TLSF insertion, unsorted sweep addition is identical to addFreeBlock
-    // and sortLargeBlocks is a no-op.
-    pub fn addFreeBlockUnsorted(self: *Self, address: Cell, block_size: Cell) void {
-        self.addFreeBlock(address, block_size);
-    }
-
-    pub fn sortLargeBlocks(self: *Self) void {
-        _ = self;
-    }
-
     // Allocate a block of at least 'requested_size' bytes.
     pub fn allocate(self: *Self, requested_size: Cell) ?Cell {
         const size = @max(layouts.alignCell(requested_size, block_granularity), min_block_size);

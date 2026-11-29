@@ -156,10 +156,6 @@ pub const CodeBlock = extern struct {
         self.header = (self.header & 0xFFFFFF) | (frame_size << 20);
     }
 
-    pub fn setType(self: *Self, block_type: CodeBlockType) void {
-        self.header = (self.header & ~@as(Cell, 0x7)) | (@as(Cell, @backingInt(block_type)) << 1);
-    }
-
     pub fn markFree(self: *Self, total_size: Cell) void {
         self.header = (total_size & ~@as(Cell, 7)) | 1;
     }
@@ -490,11 +486,6 @@ pub const CodeBlockScanFlags = struct {
     has_code_ptrs: bool = false,
 };
 
-pub const LiteralRelocationSite = struct {
-    rel: RelocationEntry,
-    param_index: u32,
-};
-
 pub fn scanRelocationFlags(block: *const CodeBlock) CodeBlockScanFlags {
     var flags = CodeBlockScanFlags{};
 
@@ -519,53 +510,6 @@ pub fn scanRelocationFlags(block: *const CodeBlock) CodeBlockScanFlags {
     }
 
     return flags;
-}
-
-pub fn collectLiteralRelocationSites(
-    block: *const CodeBlock,
-    out: *std.ArrayListUnmanaged(LiteralRelocationSite),
-    allocator: std.mem.Allocator,
-) !void {
-    out.clearRetainingCapacity();
-
-    if (block.relocation == layouts.false_object) return;
-    if (!layouts.hasTag(block.relocation, .byte_array)) return;
-
-    const reloc_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(block.relocation));
-    const reloc_cap = layouts.untagFixnumUnsigned(reloc_ba.capacity);
-    if (reloc_cap == 0) return;
-
-    const reloc_data = reloc_ba.data();
-    const reloc_count = reloc_cap / @sizeOf(RelocationEntry);
-
-    var literal_count: usize = 0;
-    for (0..reloc_count) |i| {
-        const entry_ptr: *const RelocationEntry = @ptrCast(@alignCast(reloc_data + i * @sizeOf(RelocationEntry)));
-        if (entry_ptr.getType() == .literal) literal_count += 1;
-    }
-    if (literal_count == 0) return;
-
-    try out.ensureTotalCapacity(allocator, literal_count);
-
-    var param_index: u32 = 0;
-    for (0..reloc_count) |i| {
-        const entry_ptr: *const RelocationEntry = @ptrCast(@alignCast(reloc_data + i * @sizeOf(RelocationEntry)));
-        const entry = entry_ptr.*;
-        const rel_type = entry.getType();
-
-        if (rel_type == .literal) {
-            out.appendAssumeCapacity(.{
-                .rel = entry,
-                .param_index = param_index,
-            });
-        }
-
-        switch (rel_type) {
-            .vm => param_index += 1,
-            .dlsym => param_index += 2,
-            else => {},
-        }
-    }
 }
 
 pub const InstructionOperand = struct {

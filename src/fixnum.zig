@@ -10,38 +10,12 @@ const Fixnum = layouts.Fixnum;
 pub const fixnum_max: Fixnum = (@as(Fixnum, 1) << @as(layouts.CellShift, @intCast(layouts.word_size - layouts.tag_bits - 1))) - 1;
 pub const fixnum_min: Fixnum = -fixnum_max - 1;
 
-// Fixnum arithmetic with overflow detection
-pub const FixnumResult = union(enum) {
-    fixnum: Fixnum,
-    overflow: struct { a: Fixnum, b: Fixnum },
-};
-
 // Fixnum division (no overflow possible except div by zero)
 pub fn div(a: Fixnum, b: Fixnum) ?Fixnum {
     if (b == 0) return null;
     // Handle special case: MIN / -1 overflows
     if (a == fixnum_min and b == -1) return null;
     return @divTrunc(a, b);
-}
-
-// Shift operations
-pub fn shiftLeft(a: Fixnum, shift: Fixnum) FixnumResult {
-    if (shift < 0) {
-        // Right shift
-        return .{ .fixnum = a >> @intCast(-shift) };
-    }
-    if (shift >= layouts.word_size - layouts.tag_bits) {
-        return .{ .overflow = .{ .a = a, .b = shift } };
-    }
-
-    // mask has all bits set from bit (WORD_SIZE - 1 - TAG_BITS - shift) upward
-    const mask_shift: layouts.CellShift = @intCast(@as(Fixnum, @intCast(layouts.word_size - 1 - layouts.tag_bits)) - shift);
-    const mask = -%(@as(Fixnum, 1) << mask_shift);
-    if ((if (a < 0) -a else a) & mask != 0) {
-        return .{ .overflow = .{ .a = a, .b = shift } };
-    }
-
-    return .{ .fixnum = a << @intCast(shift) };
 }
 
 pub fn shiftRight(a: Fixnum, shift: Fixnum) Fixnum {
@@ -198,7 +172,6 @@ test "fixnum division" {
 }
 
 test "fixnum shifts" {
-    try std.testing.expectEqual(FixnumResult{ .fixnum = 8 }, shiftLeft(2, 2));
     try std.testing.expectEqual(@as(Fixnum, 2), shiftRight(8, 2));
     try std.testing.expectEqual(@as(Fixnum, -1), shiftRight(-1, 10)); // Sign extension
 }
