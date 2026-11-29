@@ -211,193 +211,133 @@ inline fn alienPointer(vm: *FactorVM) [*]u8 {
     vm.generalError(.memory, layouts.tagFixnum(0), layouts.false_object);
 }
 
+inline fn alienIntGetter(comptime T: type, vm_asm: *VMAssemblyFields) void {
+    const vm = vm_asm.getVM();
+    const ptr = alienPointer(vm);
+    const value = @as(*align(1) const T, @ptrCast(ptr)).*;
+    if (@bitSizeOf(T) < 32) {
+        vm.push(layouts.tagFixnum(@intCast(value)));
+    } else if (T == i32 or T == i64) {
+        vm.push(math_mod.fromSignedCell(vm, value));
+    } else if (T == u32) {
+        vm.push(math_mod.fromUnsignedCell(vm, value));
+    } else if (T == u64) {
+        vm.push(math_mod.fromUnsigned64(vm, value));
+    } else {
+        @compileError("unsupported alien integer type");
+    }
+}
+
+inline fn alienIntSetter(comptime T: type, vm_asm: *VMAssemblyFields) void {
+    const vm = vm_asm.getVM();
+    const ptr = alienPointer(vm);
+    const value_cell = vm.pop();
+    const typed_ptr: *align(1) T = @ptrCast(ptr);
+    if (@bitSizeOf(T) <= 32) {
+        const value: Fixnum = if (layouts.hasTag(value_cell, .fixnum))
+            layouts.untagFixnum(value_cell)
+        else
+            @call(.never_inline, toFixnum, .{ vm, value_cell });
+        if (@typeInfo(T).int.signedness == .signed) {
+            typed_ptr.* = @truncate(value);
+        } else {
+            typed_ptr.* = @truncate(@as(u64, @bitCast(@as(i64, value))));
+        }
+    } else {
+        const value = math_mod.toSignedCell(vm, value_cell);
+        typed_ptr.* = if (T == i64) value else @bitCast(value);
+    }
+}
+
+inline fn alienFloatGetter(comptime T: type, vm_asm: *VMAssemblyFields) void {
+    const vm = vm_asm.getVM();
+    const ptr = alienPointer(vm);
+    const value: f64 = @floatCast(@as(*align(1) const T, @ptrCast(ptr)).*);
+    const boxed = float_mod.allocBoxedFloat(vm, value) catch vm.memoryError();
+    vm.push(@intFromPtr(boxed) | @backingInt(layouts.TypeTag.float));
+}
+
+inline fn alienFloatSetter(comptime T: type, vm_asm: *VMAssemblyFields) void {
+    const vm = vm_asm.getVM();
+    const ptr = alienPointer(vm);
+    const value_cell = vm.pop();
+    vm.checkTag(value_cell, .float);
+    const boxed: *const layouts.BoxedFloat = @ptrFromInt(layouts.UNTAG(value_cell));
+    @as(*align(1) T, @ptrCast(ptr)).* = @floatCast(boxed.n);
+}
+
 pub export fn primitive_alien_signed_1(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *const i8 = @ptrCast(@alignCast(ptr));
-    vm.push(layouts.tagFixnum(@intCast(typed_ptr.*)));
+    alienIntGetter(i8, vm_asm);
 }
-
 pub export fn primitive_set_alien_signed_1(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const value: Fixnum = if (layouts.hasTag(value_cell, .fixnum))
-        layouts.untagFixnum(value_cell)
-    else
-        @call(.never_inline, toFixnum, .{ vm, value_cell });
-    const typed_ptr: *i8 = @ptrCast(ptr);
-    typed_ptr.* = @truncate(value);
+    alienIntSetter(i8, vm_asm);
 }
-
 pub export fn primitive_alien_signed_2(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const i16 = @ptrCast(ptr);
-    vm.push(layouts.tagFixnum(@intCast(typed_ptr.*)));
+    alienIntGetter(i16, vm_asm);
 }
-
 pub export fn primitive_set_alien_signed_2(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) i16 = @ptrCast(ptr);
-    typed_ptr.* = @truncate(toFixnum(vm, value_cell));
+    alienIntSetter(i16, vm_asm);
 }
-
 pub export fn primitive_alien_signed_4(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const i32 = @ptrCast(ptr);
-    vm.push(math_mod.fromSignedCell(vm, typed_ptr.*));
+    alienIntGetter(i32, vm_asm);
 }
-
 pub export fn primitive_set_alien_signed_4(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) i32 = @ptrCast(ptr);
-    typed_ptr.* = @truncate(toFixnum(vm, value_cell));
+    alienIntSetter(i32, vm_asm);
 }
-
 pub export fn primitive_alien_signed_8(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const i64 = @ptrCast(ptr);
-    vm.push(math_mod.fromSignedCell(vm, typed_ptr.*));
+    alienIntGetter(i64, vm_asm);
 }
-
 pub export fn primitive_set_alien_signed_8(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) i64 = @ptrCast(ptr);
-    typed_ptr.* = math_mod.toSignedCell(vm, value_cell);
+    alienIntSetter(i64, vm_asm);
 }
 
 pub export fn primitive_alien_unsigned_1(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *const u8 = @ptrCast(@alignCast(ptr));
-    vm.push(layouts.tagFixnum(@intCast(typed_ptr.*)));
+    alienIntGetter(u8, vm_asm);
 }
-
 pub export fn primitive_set_alien_unsigned_1(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const value: Fixnum = if (layouts.hasTag(value_cell, .fixnum))
-        layouts.untagFixnum(value_cell)
-    else
-        @call(.never_inline, toFixnum, .{ vm, value_cell });
-    const typed_ptr: *u8 = @ptrCast(ptr);
-    typed_ptr.* = @truncate(@as(u64, @bitCast(@as(i64, value))));
+    alienIntSetter(u8, vm_asm);
 }
-
 pub export fn primitive_alien_unsigned_2(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const u16 = @ptrCast(ptr);
-    vm.push(layouts.tagFixnum(@intCast(typed_ptr.*)));
+    alienIntGetter(u16, vm_asm);
 }
-
 pub export fn primitive_set_alien_unsigned_2(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) u16 = @ptrCast(ptr);
-    typed_ptr.* = @truncate(@as(u64, @bitCast(@as(i64, toFixnum(vm, value_cell)))));
+    alienIntSetter(u16, vm_asm);
 }
-
 pub export fn primitive_alien_unsigned_4(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const u32 = @ptrCast(ptr);
-    vm.push(math_mod.fromUnsignedCell(vm, typed_ptr.*));
+    alienIntGetter(u32, vm_asm);
 }
-
 pub export fn primitive_set_alien_unsigned_4(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) u32 = @ptrCast(ptr);
-    typed_ptr.* = @truncate(@as(u64, @bitCast(@as(i64, toFixnum(vm, value_cell)))));
+    alienIntSetter(u32, vm_asm);
 }
-
 pub export fn primitive_alien_unsigned_8(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const u64 = @ptrCast(ptr);
-    vm.push(math_mod.fromUnsigned64(vm, typed_ptr.*));
+    alienIntGetter(u64, vm_asm);
 }
-
 pub export fn primitive_set_alien_unsigned_8(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) u64 = @ptrCast(ptr);
-    typed_ptr.* = @bitCast(math_mod.toSignedCell(vm, value_cell));
+    alienIntSetter(u64, vm_asm);
 }
 
 pub export fn primitive_alien_float(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const f32 = @ptrCast(ptr);
-    const boxed = float_mod.allocBoxedFloat(vm, @floatCast(typed_ptr.*)) catch
-        vm.memoryError();
-    vm.push(@intFromPtr(boxed) | @backingInt(layouts.TypeTag.float));
+    alienFloatGetter(f32, vm_asm);
 }
-
 pub export fn primitive_set_alien_float(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) f32 = @ptrCast(ptr);
-    if (layouts.hasTag(value_cell, .float)) {
-        const boxed: *const layouts.BoxedFloat = @ptrFromInt(layouts.UNTAG(value_cell));
-        typed_ptr.* = @floatCast(boxed.n);
-    }
+    alienFloatSetter(f32, vm_asm);
 }
-
 pub export fn primitive_alien_double(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const f64 = @ptrCast(ptr);
-    const boxed = float_mod.allocBoxedFloat(vm, typed_ptr.*) catch
-        vm.memoryError();
-    vm.push(@intFromPtr(boxed) | @backingInt(layouts.TypeTag.float));
+    alienFloatGetter(f64, vm_asm);
 }
-
 pub export fn primitive_set_alien_double(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ptr = alienPointer(vm);
-    const value_cell = vm.pop();
-    const typed_ptr: *align(1) f64 = @ptrCast(ptr);
-    if (layouts.hasTag(value_cell, .float)) {
-        const boxed: *const layouts.BoxedFloat = @ptrFromInt(layouts.UNTAG(value_cell));
-        typed_ptr.* = boxed.n;
-    }
+    alienFloatSetter(f64, vm_asm);
 }
 
 pub export fn primitive_alien_cell(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     const ptr = alienPointer(vm);
-    const typed_ptr: *align(1) const Cell = @ptrCast(ptr);
-    const value = typed_ptr.*;
-
+    const value = @as(*align(1) const Cell, @ptrCast(ptr)).*;
     if (value == 0) {
         vm.push(layouts.false_object);
         return;
     }
-
-    const tagged = vm.allotObject(.alien, @sizeOf(layouts.Alien)) orelse
-        vm.memoryError();
-    const alien: *layouts.Alien = @ptrFromInt(layouts.UNTAG(tagged));
-    alien.base = layouts.false_object;
-    alien.expired = layouts.false_object;
-    alien.displacement = value;
-    alien.address = value;
-    vm.push(tagged);
+    vm.push(vm.allotAlien(layouts.false_object, value));
 }
 
 pub export fn primitive_set_alien_cell(vm_asm: *VMAssemblyFields) callconv(.c) void {
@@ -523,6 +463,10 @@ pub export fn primitive_dlsym(vm_asm: *VMAssemblyFields) callconv(.c) void {
 
     const sym_addr: ?*anyopaque = blk: {
         if (library_cell == layouts.false_object) {
+            const name_slice = std.mem.sliceTo(name_buf[0..name_len], 0);
+            if (@import("../primitives.zig").lookupInternalSymbol(name_slice)) |addr| {
+                break :blk @ptrFromInt(addr);
+            }
             break :blk platform.dlsym(null_dll, @ptrCast(&name_buf));
         }
         vm.checkTag(library_cell, .dll);
@@ -533,15 +477,7 @@ pub export fn primitive_dlsym(vm_asm: *VMAssemblyFields) callconv(.c) void {
     };
 
     if (sym_addr) |addr| {
-        const tagged = vm.allotObject(.alien, @sizeOf(layouts.Alien)) orelse
-            vm.memoryError();
-        const alien: *layouts.Alien = @ptrFromInt(layouts.UNTAG(tagged));
-        alien.base = layouts.false_object;
-        alien.expired = layouts.false_object;
-        const addr_val = @intFromPtr(addr);
-        alien.displacement = addr_val;
-        alien.address = addr_val;
-        vm.replace(tagged);
+        vm.replace(vm.allotAlien(layouts.false_object, @intFromPtr(addr)));
     } else {
         vm.replace(layouts.false_object);
     }
@@ -597,8 +533,9 @@ pub export fn primitive_callback(vm_asm: *VMAssemblyFields) callconv(.c) void {
     // ( word return-rewind -- alien )
     const return_rewind_cell = vm.pop();
     const word_cell = vm.pop();
+    vm.checkTag(word_cell, .word);
 
-    const return_rewind: Cell = layouts.untagFixnumUnsigned(return_rewind_cell);
+    const return_rewind: Cell = math_mod.toUnsignedCell(vm, return_rewind_cell);
 
     const callback_heap = vm.callbacks orelse {
         vm.generalError(.callback_space_overflow, layouts.false_object, layouts.false_object);
@@ -610,16 +547,7 @@ pub export fn primitive_callback(vm_asm: *VMAssemblyFields) callconv(.c) void {
         vm.generalError(.callback_space_overflow, layouts.false_object, layouts.false_object);
     };
 
-    const func = stub.entryPoint();
-
-    const tagged = vm.allotObject(.alien, @sizeOf(layouts.Alien)) orelse
-        vm.memoryError();
-    const alien: *layouts.Alien = @ptrFromInt(layouts.UNTAG(tagged));
-    alien.base = layouts.false_object;
-    alien.expired = layouts.false_object;
-    alien.displacement = func;
-    alien.address = func;
-    vm.push(tagged);
+    vm.push(vm.allotAlien(layouts.false_object, stub.entryPoint()));
 }
 
 pub export fn primitive_free_callback(vm_asm: *VMAssemblyFields) callconv(.c) void {

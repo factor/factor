@@ -250,7 +250,7 @@ pub const Interpreter = struct {
             ctx.push(x);
             ctx.push(z);
         } else if (wordNameEquals(word, "die")) {
-            primitives.callPrimitive(self.vm, @backingInt(primitives.PrimitiveIndex.die));
+            primitives.diag.primitive_die(&self.vm.vm_asm);
         } else if (wordNameEquals(word, "call")) {
             try self.executeQuotation(ctx.pop());
         } else if (wordNameEquals(word, "dip")) {
@@ -268,16 +268,23 @@ pub const Interpreter = struct {
             const cond = ctx.pop();
             ctx.push(if (cond == layouts.false_object) false_val else true_val);
         } else if (wordNameEquals(word, "do-primitive")) {
-            const prim_idx = ctx.pop();
-            primitives.callPrimitive(self.vm, @intCast(layouts.untagFixnum(prim_idx)));
+            const name_cell = ctx.pop();
+            if (layouts.hasTag(name_cell, .byte_array)) {
+                const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(name_cell));
+                const cap = layouts.untagFixnumUnsigned(ba.capacity);
+                const name = std.mem.sliceTo(ba.data()[0..cap], 0);
+                if (primitives.lookupPrimitive(name)) |prim_fn| {
+                    prim_fn(&self.vm.vm_asm);
+                }
+            }
         } else if (wordNameEquals(word, "all-instances")) {
-            primitives.callPrimitive(self.vm, @backingInt(primitives.PrimitiveIndex.all_instances));
+            primitives.diag.primitive_all_instances(&self.vm.vm_asm);
         } else if (wordNameEquals(word, "special-object")) {
-            primitives.callPrimitive(self.vm, @backingInt(primitives.PrimitiveIndex.special_object));
+            primitives.ctx.primitive_special_object(&self.vm.vm_asm);
         } else if (wordNameEquals(word, "fwrite")) {
-            primitives.callPrimitive(self.vm, @backingInt(primitives.PrimitiveIndex.fwrite));
+            primitives.io_prims.primitive_fwrite(&self.vm.vm_asm);
         } else if (wordNameEquals(word, "fflush")) {
-            primitives.callPrimitive(self.vm, @backingInt(primitives.PrimitiveIndex.fflush));
+            primitives.io_prims.primitive_fflush(&self.vm.vm_asm);
         } else if (wordNameEquals(word, "tag")) {
             ctx.push(layouts.tagFixnum(@intCast(layouts.TAG(ctx.pop()))));
         } else if (wordNameEquals(word, "length")) {
@@ -503,7 +510,11 @@ test "interpreter roots remaining literals and dip values across moving GC" {
     const dip_word = testWord(vm, "dip");
     const saved = vm.allotByteArray(8);
     const literal = vm.allotByteArray(8);
-    const inner = testQuotation(vm, &.{ layouts.tagFixnum(@backingInt(primitives.PrimitiveIndex.minor_gc)), do_primitive, literal });
+    const prim_name_bytes = "primitive_minor_gc\x00";
+    const prim_name = vm.allotByteArray(prim_name_bytes.len);
+    const prim_name_ba: *layouts.ByteArray = @ptrFromInt(layouts.UNTAG(prim_name));
+    @memcpy(prim_name_ba.data()[0..prim_name_bytes.len], prim_name_bytes);
+    const inner = testQuotation(vm, &.{ prim_name, do_primitive, literal });
     const outer = testQuotation(vm, &.{ saved, inner, dip_word });
     var interp = Interpreter.init(vm);
     try interp.executeQuotation(outer);

@@ -144,11 +144,7 @@ pub export fn primitive_size(vm_asm: *VMAssemblyFields) callconv(.c) void {
     }
 }
 
-// --- Stub / Ctrl-Break ---
-
-pub export fn primitive_stub(_: *VMAssemblyFields) callconv(.c) void {
-    std.process.exit(1);
-}
+// --- Ctrl-Break ---
 
 pub export fn primitive_enable_ctrl_break(vm_asm: *VMAssemblyFields) callconv(.c) void {
     // Matches C++ os-unix.cpp: a Ctrl-Break/SIGINT then raises a catchable

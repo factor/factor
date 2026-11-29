@@ -118,18 +118,6 @@ pub export fn primitive_wrapper(vm_asm: *VMAssemblyFields) callconv(.c) void {
 
 // --- Slot Access ---
 
-pub export fn primitive_slot(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const ctx = vm_asm.ctx;
-    // ( obj n -- value )
-    const n = layouts.untagFixnum(ctx.pop());
-    const obj = ctx.pop();
-    const obj_ptr: *const layouts.Object = @ptrFromInt(layouts.UNTAG(obj));
-    const slots = obj_ptr.slots();
-    const value = slots[@intCast(n)];
-
-    ctx.push(value);
-}
-
 pub export fn primitive_set_slot(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     const ctx = vm_asm.ctx;

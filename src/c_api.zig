@@ -24,17 +24,9 @@ const VMAssemblyFields = vm_mod.VMAssemblyFields;
 
 const PTHREAD_CANCEL_ASYNCHRONOUS: c_int = if (builtin.os.tag == .macos or builtin.os.tag == .ios or builtin.os.tag == .freebsd) 0 else 1;
 
-pub extern "c" fn pthread_setcanceltype(ty: c_int, old_ty: ?*c_int) c_int;
+extern "c" fn pthread_setcanceltype(ty: c_int, old_ty: ?*c_int) c_int;
 const pthread_mutex_lock = if (builtin.os.tag != .windows) std.c.pthread_mutex_lock else undefined;
 const pthread_mutex_unlock = if (builtin.os.tag != .windows) std.c.pthread_mutex_unlock else undefined;
-
-// Fixnum range (60 bits on 64-bit systems, accounting for 4-bit tag)
-const fixnum_min: Fixnum = std.math.minInt(Fixnum) >> @intCast(layouts.tag_bits);
-const fixnum_max: Fixnum = std.math.maxInt(Fixnum) >> @intCast(layouts.tag_bits);
-
-// Force the linker to retain all exported functions that Factor resolves via dlsym.
-// Without this, Release builds eliminate these "unused" functions via dead code elimination,
-// causing dlsym failures at runtime. The exported symbol table is referenced from main.zig.
 
 // Global VM pointer for C callbacks
 var global_vm: ?*FactorVM = null;
@@ -49,18 +41,18 @@ pub var global_io_initialized: bool = false;
 
 /// Pipe for stdin data: stdin_thread reads from fd 0, writes to stdin_write; Factor reads from stdin_read
 pub export var stdin_read: c_int = -1;
-pub export var stdin_write: c_int = -1;
+var stdin_write: c_int = -1;
 
 /// Pipe for control: Factor writes 'X' to control_write to request a read; stdin_thread reads from control_read
-pub export var control_read: c_int = -1;
+var control_read: c_int = -1;
 pub export var control_write: c_int = -1;
 
 /// Pipe for size: stdin_thread writes byte count to size_write after reading; Factor reads from size_read
 pub export var size_read: c_int = -1;
-pub export var size_write: c_int = -1;
+var size_write: c_int = -1;
 
 /// Whether the stdin thread has been initialized
-pub export var stdin_thread_initialized_p: bool = false;
+var stdin_thread_initialized_p: bool = false;
 
 // Stdin thread handle
 var stdin_thread: ?std.Thread = null;
@@ -178,7 +170,7 @@ fn safePipe() ?[2]c_int {
 }
 
 /// Initialize stdin handling pipes
-pub export fn open_console() callconv(.c) void {
+pub fn open_console() void {
     if (builtin.os.tag == .windows) return @import("windows_signals.zig").handleCtrlC();
     if (stdin_thread_initialized_p) return;
 
@@ -227,7 +219,7 @@ pub export fn open_console() callconv(.c) void {
 }
 
 /// Close stdin handling pipes and stop the thread
-pub export fn close_console() callconv(.c) void {
+pub fn close_console() void {
     if (builtin.os.tag == .windows) return;
     if (!stdin_thread_initialized_p) return;
 
@@ -264,7 +256,7 @@ pub export fn close_console() callconv(.c) void {
 }
 
 /// Lock the console - used by FEP (debugger) to interrupt stdin reads
-pub export fn lock_console() callconv(.c) void {
+pub fn lock_console() void {
     if (builtin.os.tag == .windows) return;
     if (!stdin_thread_initialized_p) return;
     _ = pthread_mutex_lock(&stdin_mutex);
@@ -272,7 +264,7 @@ pub export fn lock_console() callconv(.c) void {
 }
 
 /// Unlock the console - allows stdin reads to resume
-pub export fn unlock_console() callconv(.c) void {
+pub fn unlock_console() void {
     if (builtin.os.tag == .windows) return;
     if (!stdin_thread_initialized_p) return;
     _ = pthread_mutex_unlock(&stdin_mutex);
@@ -460,33 +452,12 @@ pub export fn overflow_fixnum_multiply(x: Fixnum, y: Fixnum, vm_asm: *VMAssembly
 
 /// Convert signed cell to Factor integer
 pub export fn from_signed_cell(integer: Fixnum, vm_asm: *VMAssemblyFields) callconv(.c) Cell {
-    if (integer >= fixnum_min and integer <= fixnum_max) {
-        return layouts.tagFixnum(integer);
-    }
-    const vm = vm_asm.getVM();
-    const bn = fixnum.toBignum(vm, integer) catch
-        @panic("from_signed_cell: out of memory");
-    return layouts.tagBignum(bn);
+    return fixnum.fromSignedCell(vm_asm.getVM(), integer);
 }
 
 /// Convert unsigned cell to Factor integer
 pub export fn from_unsigned_cell(integer: Cell, vm_asm: *VMAssemblyFields) callconv(.c) Cell {
-    if (integer <= @as(Cell, @intCast(fixnum_max))) {
-        return layouts.tagFixnum(@intCast(integer));
-    }
-    const vm = vm_asm.getVM();
-    const signed_val: Fixnum = @bitCast(integer);
-    if (signed_val >= 0) {
-        const bn = fixnum.toBignum(vm, signed_val) catch
-            @panic("from_unsigned_cell: out of memory");
-        return layouts.tagBignum(bn);
-    }
-    // Value has high bit set (> i64 max). Need a 2-digit bignum.
-    const bn = bignum.allocBignum(vm, 2, false) catch
-        @panic("from_unsigned_cell: out of memory");
-    bn.setDigit(0, integer & bignum.DIGIT_MASK);
-    bn.setDigit(1, integer >> bignum.DIGIT_BITS);
-    return layouts.tagBignum(bn);
+    return fixnum.fromUnsignedCell(vm_asm.getVM(), integer);
 }
 
 /// Convert signed 64-bit to Factor integer
@@ -501,12 +472,60 @@ pub export fn from_unsigned_8(n: u64, vm_asm: *VMAssemblyFields) callconv(.c) Ce
 
 /// Convert signed 32-bit to Factor integer
 pub export fn from_signed_4(n: i32, vm_asm: *VMAssemblyFields) callconv(.c) Cell {
-    return from_signed_cell(n, vm_asm);
+    return fixnum.fromSignedCell(vm_asm.getVM(), n);
 }
 
 /// Convert unsigned 32-bit to Factor integer
 pub export fn from_unsigned_4(n: u32, vm_asm: *VMAssemblyFields) callconv(.c) Cell {
-    return from_unsigned_cell(n, vm_asm);
+    return fixnum.fromUnsignedCell(vm_asm.getVM(), n);
+}
+
+/// Convert Factor integer to unsigned 64-bit
+pub export fn to_unsigned_8(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) u64 {
+    switch (layouts.typeTag(n)) {
+        .fixnum => return @bitCast(@as(i64, layouts.untagFixnum(n))),
+        .bignum => {
+            const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
+            return bignum.toUint64(bn);
+        },
+        else => vm_asm.getVM().typeError(.fixnum, n),
+    }
+}
+
+/// Convert Factor integer to signed 64-bit
+pub export fn to_signed_8(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) i64 {
+    switch (layouts.typeTag(n)) {
+        .fixnum => return layouts.untagFixnum(n),
+        .bignum => {
+            const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
+            return bignum.toInt64(bn);
+        },
+        else => vm_asm.getVM().typeError(.fixnum, n),
+    }
+}
+
+/// Convert Factor integer to unsigned 32-bit
+pub export fn to_unsigned_4(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) u32 {
+    switch (layouts.typeTag(n)) {
+        .fixnum => return @truncate(layouts.untagFixnumUnsigned(n)),
+        .bignum => {
+            const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
+            return @truncate(bignum.toUint64(bn));
+        },
+        else => vm_asm.getVM().typeError(.fixnum, n),
+    }
+}
+
+/// Convert Factor integer to signed 32-bit
+pub export fn to_signed_4(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) i32 {
+    switch (layouts.typeTag(n)) {
+        .fixnum => return @truncate(layouts.untagFixnum(n)),
+        .bignum => {
+            const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
+            return @truncate(bignum.toInt64(bn));
+        },
+        else => vm_asm.getVM().typeError(.fixnum, n),
+    }
 }
 
 // ============================================================================
@@ -532,22 +551,6 @@ pub export fn factor_memcpy(dst: ?*anyopaque, src: ?*const anyopaque, len: usize
     const s: [*]const u8 = @ptrCast(s_ptr);
     @memcpy(d[0..len], s[0..len]);
     return d_ptr;
-}
-
-// ============================================================================
-// GC Functions
-// ============================================================================
-
-/// Trigger minor GC
-pub export fn minor_gc(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const parent = vm_asm.getVM();
-    parent.minorGc();
-}
-
-/// Trigger full GC
-pub export fn full_gc(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const parent = vm_asm.getVM();
-    parent.fullGc();
 }
 
 // ============================================================================
@@ -584,24 +587,8 @@ pub export fn undefined_symbol() callconv(.c) void {
 
     if (symbol == layouts.false_object) {
         std.debug.print("\nFATAL: Cannot find RT_DLSYM at return address 0x{x}\n", .{return_address});
-        std.debug.print("Entering low-level debugger (factorbug)...\n", .{});
         vm.factorbug();
         @import("signals.zig").abort();
-    }
-
-    // Print what symbol is missing
-    std.debug.print("\nUndefined symbol at 0x{x}: ", .{return_address});
-    if (layouts.hasTag(symbol, .byte_array)) {
-        const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(symbol));
-        const cap = layouts.untagFixnum(ba.capacity);
-        if (cap > 0 and cap < 256) {
-            const name = ba.data()[0..@intCast(cap)];
-            std.debug.print("{s}\n", .{name});
-        } else {
-            std.debug.print("(capacity={d})\n", .{cap});
-        }
-    } else {
-        std.debug.print("(symbol=0x{x})\n", .{symbol});
     }
 
     // Raise a Factor-level error that can be caught

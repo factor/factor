@@ -53,39 +53,6 @@ pub export fn primitive_bignum_to_fixnum_strict(vm_asm: *VMAssemblyFields) callc
     ctx.replace(layouts.tagFixnum(result));
 }
 
-pub export fn primitive_bignum_to_float(vm_asm: *VMAssemblyFields) callconv(.c) void {
-    const vm = vm_asm.getVM();
-    const ctx = vm_asm.ctx;
-    const bn_cell = ctx.peek();
-    if (!layouts.hasTag(bn_cell, .bignum)) {
-        ctx.replace(layouts.tagFixnum(0));
-        return;
-    }
-    const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(bn_cell));
-
-    // Convert bignum to float
-    // Start with 0.0 and accumulate: for each digit from MSB to LSB: result = result * radix + digit
-    var result: f64 = 0.0;
-    const len = bn.length();
-
-    // Iterate from most significant to least significant digit
-    var i: Cell = len;
-    while (i > 0) {
-        i -= 1;
-        const digit = bn.getDigit(i);
-        // result = result * 2^DIGIT_BITS + digit
-        result = result * @as(f64, @floatFromInt(bignum.RADIX)) + @as(f64, @floatFromInt(digit));
-    }
-
-    // Apply sign
-    if (bn.isNegative()) {
-        result = -result;
-    }
-
-    const boxed = float_mod.allocBoxedFloat(vm, result) catch vm.memoryError();
-    ctx.replace(layouts.tagFloat(boxed));
-}
-
 pub export fn primitive_fixnum_to_float(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     const ctx = vm_asm.ctx;
