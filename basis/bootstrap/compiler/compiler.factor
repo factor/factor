@@ -172,10 +172,17 @@ gc
         { "eliminate-clobber-spills" "compiler.cfg.finalization" }
         { "cfg-has-clobber-spill?" "compiler.cfg.finalization.private" }
         { "block-has-clobber-spill?" "compiler.cfg.finalization.private" }
+        { "has-write-barrier?" "compiler.cfg.write-barrier" }
+        { "write-barriers-step" "compiler.cfg.write-barrier" }
     } [ first2 lookup-word ] map compile-unoptimized
 
     ! Optimize the compiler passes before using them for the full sweep.
-    { "compiler.tree" "compiler.cfg" } [
+    {
+        "compiler.codegen"
+        "stack-checker"
+        "compiler.tree"
+        "compiler.cfg"
+    } [
         loaded-vocab-names swap [ head? ] curry filter
         [ vocab-words compile-unoptimized ] each
     ] each
