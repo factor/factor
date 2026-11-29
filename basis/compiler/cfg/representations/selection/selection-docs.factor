@@ -4,9 +4,9 @@ IN: compiler.cfg.representations.selection
 HELP: costs
 { $var-description "Maps vreg to representation to cost. The costs for each vreg is represented as a hashtable where the keys are representation singletons and the values the costs of using that representation." } ;
 
-HELP: increase-cost
-{ $values { "rep" "representation symbol" } { "scc" "?" } { "factor" integer } }
-{ $description "Increase cost of keeping vreg in rep, making a choice of rep less likely. If the rep is not in the cost alist, it means this representation is prohibited." } ;
+HELP: increase-costs
+{ $values { "vreg" "virtual register" } { "preferred" "representation symbol" } { "factor" integer } }
+{ $description "Increase the cost of keeping vreg in every possible representation other than preferred." } ;
 
 HELP: inert-tag-untag-insn
 { $class-description "Class of instructions that are binary and inert with respect to tagging. Those instructions often doesn't need untagging and retagging because the operations can be performed on their tagged representations." } ;
