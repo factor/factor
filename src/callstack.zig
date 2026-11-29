@@ -70,7 +70,8 @@ pub fn iterateCallstack(vm: *FactorVM, ctx: *const contexts.Context, comptime It
             const block = code.codeBlockForAddress(ret_addr) orelse break;
 
             const next_frame = @as(*const Cell, @ptrFromInt(top)).*;
-            const frame_size = next_frame -| top;
+            if (next_frame <= top) break;
+            const frame_size = next_frame - top;
 
             iterator.call(top, frame_size, block, ret_addr);
 

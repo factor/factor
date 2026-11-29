@@ -135,10 +135,8 @@ pub fn enqueueSamples(vm: *vm_mod.FactorVM, samples: Cell, pc: Cell, foreign_thr
             _ = current_sample.jit_sample_count.fetchAdd(samples, .monotonic);
         }
         const code_heap = vm.code orelse return;
-        if (code_heap.seg) |seg| {
-            if (!seg.contains(pc)) {
-                _ = current_sample.foreign_sample_count.fetchAdd(samples, .monotonic);
-            }
+        if (!code_heap.contains(pc)) {
+            _ = current_sample.foreign_sample_count.fetchAdd(samples, .monotonic);
         }
     }
 
@@ -179,11 +177,9 @@ pub fn handleSafepoint(vm: *vm_mod.FactorVM, pc: Cell) !void {
     else if (sampling_profiler_p.load(.monotonic)) {
         const code_heap = vm.code orelse return;
 
-        // Verify we're in the code segment
-        if (code_heap.seg) |seg| {
-            if (!seg.contains(pc)) {
-                return;
-            }
+        // Verify we're in the code heap
+        if (!code_heap.contains(pc)) {
+            return;
         }
 
         // Find the code block and check if we're at a prolog

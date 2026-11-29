@@ -519,6 +519,11 @@ pub fn updateCodeHeapWords(vm: *FactorVM, reset_inline_caches: bool, redefined_a
         code_heap.all_blocks_sorted.items.len = write;
         code_heap.invalidateCallsiteCache();
     }
+
+    // Keep live C-to-Factor callback stubs pointing at redefined words' new entry points.
+    if (vm.callbacks) |cb| {
+        cb.updateAll(vm);
+    }
 }
 
 // Pre-compile quotation literals in uninitialized code blocks.
@@ -595,10 +600,12 @@ fn preCompileQuotationLiterals(vm: *FactorVM) void {
         }
 
         for (to_compile.items) |quot_cell| {
-            // Re-check entry_point (may have been compiled as a dependency)
+            // Re-check entry_point and lazy_ep on each iteration (compilation
+            // can trigger code-heap compaction and move lazy_jit_compile).
             if (layouts.hasTag(quot_cell, .quotation)) {
                 const q: *const layouts.Quotation = @ptrFromInt(layouts.UNTAG(quot_cell));
-                if (q.entry_point == 0 or q.entry_point == lazy_ep) {
+                const cur_lazy_ep = vm.lazyJitCompileEntryPoint();
+                if (q.entry_point == 0 or q.entry_point == cur_lazy_ep) {
                     vm.jitCompileQuotation(quot_cell, true);
                 }
             }
