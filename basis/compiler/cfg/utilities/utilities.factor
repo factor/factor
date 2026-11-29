@@ -54,7 +54,7 @@ IN: compiler.cfg.utilities
     from to bb update-successors ;
 
 : has-phis? ( bb -- ? )
-    instructions>> first ##phi? ;
+    instructions>> ?first ##phi? ;
 
 : cfg-has-phis? ( cfg -- ? )
     post-order [ has-phis? ] any? ;

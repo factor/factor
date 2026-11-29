@@ -158,16 +158,27 @@ M: insn visit-insn 2drop ;
         '[ inputs>> [ swap _ conjoin-at ] assoc-each ] each-phi
     ] keep ;
 
+CONSTANT: empty-edge-live-in H{ }
+
+: update-edge-live-in ( basic-block -- changed? )
+    dup edge-live-ins get key? [ drop f ] [
+        [ dup has-phis? [ compute-edge-live-in ] [ drop empty-edge-live-in ] if ] keep
+        edge-live-ins get set-at t
+    ] if ;
+
 : update-live-in ( basic-block -- changed? )
     [ [ compute-live-in ] keep live-ins get maybe-set-at ]
-    [ [ compute-edge-live-in ] keep edge-live-ins get maybe-set-at ]
+    [ update-edge-live-in ]
     bi or ;
 
 :: compute-live-out ( basic-block -- live-out )
     H{ } clone :> result
     basic-block successors>> :> succs
     succs [ live-in result swap assoc-union! drop ] each
-    succs [ basic-block swap edge-live-in result swap assoc-union! drop ] each
+    succs [
+        basic-block swap edge-live-in
+        [ result swap assoc-union! drop ] when*
+    ] each
     result ;
 
 : update-live-out ( basic-block -- changed? )
