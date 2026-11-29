@@ -102,11 +102,17 @@ SYMBOL: active-allocation-base-context
 GENERIC: prepare-allocation-bases ( cfg -- context/f )
 M: object prepare-allocation-bases drop f ;
 
+: derived-origin-insn? ( insn -- ? )
+    dup ##tagged>integer? [ drop t ] [ ##unbox-any-c-ptr? ] if ;
+
 M:: cfg prepare-allocation-bases ( cfg -- context/f )
     cfg cfg-has-phis? [
-        cfg post-order [ instructions>> [ gc-map-insn? ] any? ] any? [
+        cfg post-order [ instructions>> [ gc-map-insn? ] any? ] any?
+        cfg post-order [ instructions>> [ derived-origin-insn? ] any? ] any? and [
             f leader-map set
             cfg (construct-ssa-bases)
-            cfg phi-bases get clone allocation-base-context boa
+            phi-bases get assoc-empty? [ f ] [
+                cfg phi-bases get clone allocation-base-context boa
+            ] if
         ] [ f ] if
     ] [ f ] if ;

@@ -53,11 +53,16 @@ M: ##copy eliminate-write-barrier
 
 M: insn eliminate-write-barrier drop t ;
 
+: has-write-barrier? ( insns -- ? )
+    [ dup ##write-barrier? [ drop t ] [ ##write-barrier-imm? ] if ] any? ;
+
 : write-barriers-step ( insns -- insns' )
-    HS{ } clone fresh-allocations namespaces:set
-    HS{ } clone mutated-objects namespaces:set
-    H{ } clone copies namespaces:set
-    [ eliminate-write-barrier ] filter! ;
+    dup has-write-barrier? [
+        HS{ } clone fresh-allocations namespaces:set
+        HS{ } clone mutated-objects namespaces:set
+        H{ } clone copies namespaces:set
+        [ eliminate-write-barrier ] filter!
+    ] when ;
 
 : eliminate-write-barriers ( cfg -- )
     [ write-barriers-step ] simple-optimization ;

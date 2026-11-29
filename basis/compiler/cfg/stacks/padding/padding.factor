@@ -12,17 +12,26 @@ IN: compiler.cfg.stacks.padding
 ! !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 : register-write ( n stack -- stack' )
-    first2 swapd remove 2array ;
+    dup second empty? [ nip ] [ first2 swapd remove 2array ] if ;
 
 : combine-stacks ( stacks -- stack )
-    [ first first ] [ [ second ] map sets:union-all ] bi 2array ;
+    dup length 1 = [ first ] [
+        [ first first ] [
+            dup [ second empty? ] all?
+            [ drop { } ] [ [ second ] map sets:union-all ] if
+        ] bi 2array
+    ] if ;
 
 : classify-read ( stack n -- val )
     swap 2dup second member? [ 2drop 2 ] [ first >= [ 1 ] [ 0 ] if ] if ;
 
 : shift-stack ( n stack -- stack' )
-    first2 pick '[ _ + ] map [ 0 >= ] filter pick 0 max <iota> sets:union
-    [ + ] dip 2array ;
+    over 0 <= over second empty? and [
+        first2 [ + ] dip 2array
+    ] [
+        first2 pick '[ _ + ] map [ 0 >= ] filter pick 0 max <iota> sets:union
+        [ + ] dip 2array
+    ] if ;
 
 ! !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! !! States
@@ -36,7 +45,9 @@ CONSTANT: initial-state { { 0 { } } { 0 { } } }
     [ '[ rot @ swap ] ] [ '[ swap @ ] ] bi if 2array ; inline
 
 : combine-states ( states -- state )
-    [ initial-state ] [ flip [ combine-stacks ] map ] if-empty ;
+    dup empty? [ drop initial-state ] [
+        dup length 1 = [ first ] [ flip [ combine-stacks ] map ] if
+    ] if ;
 
 : live-location ( state insn -- state' )
     [ register-write ] apply-stack-op ;
@@ -45,7 +56,7 @@ CONSTANT: initial-state { { 0 { } } { 0 { } } }
     [ second ] map dup { { } { } } = [ drop ] [ vacant-when-calling ] if ;
 
 : all-live ( state -- state' )
-    [ first { } 2array ] map ;
+    dup [ second empty? ] all? [ ] [ [ first { } 2array ] map ] if ;
 
 GENERIC: visit-insn ( state insn -- state' )
 
@@ -80,9 +91,16 @@ M: insn visit-insn ( state insn -- state' )
 FORWARD-ANALYSIS: padding
 
 SYMBOL: stack-record
+SYMBOL: record-all-stack-states?
 
 : register-stack-state ( state insn -- )
-    insn#>> stack-record get set-at ;
+    record-all-stack-states? get [
+        insn#>> stack-record get set-at
+    ] [
+        dup dup ##peek? [ drop t ] [ gc-map-insn? ] if [
+            insn#>> stack-record get set-at
+        ] [ 2drop ] if
+    ] if ;
 
 : visit-insns ( insns state -- state' )
     [ [ register-stack-state ] [ visit-insn ] 2bi ] reduce ;
@@ -99,7 +117,14 @@ M: padding join-sets ( sets bb dfa -- set )
 : uniquely-number-instructions ( cfg -- )
     cfg>insns [ swap insn#<< ] each-index ;
 
-: trace-stack-state ( cfg -- assoc )
+: (trace-stack-state) ( cfg record-all? -- assoc )
+    record-all-stack-states? set
     H{ } clone stack-record set
     [ uniquely-number-instructions ] [ compute-padding-sets ] bi
     stack-record get ;
+
+: trace-stack-state ( cfg -- assoc )
+    t (trace-stack-state) ;
+
+: trace-clearing-stack-state ( cfg -- assoc )
+    f (trace-stack-state) ;
