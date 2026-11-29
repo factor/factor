@@ -2,7 +2,7 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors combinators combinators.short-circuit
 compiler.cfg compiler.cfg.predecessors compiler.cfg.rpo
-compiler.cfg.utilities kernel sequences ;
+compiler.cfg.utilities kernel namespaces sequences ;
 IN: compiler.cfg.block-joining
 
 : join-block? ( bb -- ? )
@@ -23,15 +23,16 @@ IN: compiler.cfg.block-joining
 : join-block ( bb pred -- )
     [ join-instructions ] [ update-successors ] 2bi ;
 
+SYMBOL: blocks-joined?
+
 : join-blocks ( cfg -- )
-    {
-        [ needs-predecessors ]
-        [
-            post-order [
-                dup join-block?
-                [ dup predecessor join-block ] [ drop ] if
-            ] each
-        ]
-        [ cfg-changed ]
-        [ predecessors-changed ]
-    } cleave ;
+    blocks-joined? off
+    dup needs-predecessors
+    dup post-order [
+        dup join-block? [
+            blocks-joined? on
+            dup predecessor join-block
+        ] [ drop ] if
+    ] each
+    blocks-joined? get
+    [ [ cfg-changed ] [ predecessors-changed ] bi ] [ drop ] if ;

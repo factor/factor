@@ -69,18 +69,29 @@ SYMBOL: costs
 SYMBOL: conversion-aware-representation-costs?
 SYMBOL: costed-use-conversions
 
-: init-costs ( -- )
-    possibilities get [ [ 0 ] H{ } map>assoc ] assoc-map costs namespaces:set ;
+SYMBOL: block-weight
 
-: increase-cost ( rep scc factor -- )
-    [ costs get at 2dup key? ] dip
-    '[ [ current-loop-nesting 10^ _ * + ] change-at ] [ 2drop ] if ;
+: init-costs ( -- )
+    f block-weight namespaces:set
+    possibilities get [
+        dup length 1 = [ drop f ] [ [ 0 ] H{ } map>assoc ] if
+    ] assoc-map costs namespaces:set ;
+
+: current-block-weight ( -- n )
+    block-weight get [ current-loop-nesting 10^ ] unless* ; inline
 
 :: increase-costs ( vreg preferred factor -- )
     vreg vreg>scc :> scc
-    scc possibilities get at [
-        dup preferred eq? [ drop ] [ scc factor increase-cost ] if
-    ] each ; inline
+    scc possibilities get at :> reps
+    reps length 1 > [
+        scc costs get at :> cost-table
+        current-block-weight factor * :> delta
+        reps [| rep |
+            rep preferred eq? [
+                rep cost-table [ delta + ] change-at
+            ] unless
+        ] each
+    ] when ; inline
 
 UNION: inert-tag-untag-insn
     ##add
@@ -154,12 +165,14 @@ M: vreg-insn compute-shared-conversion-costs
 
 : compute-block-costs ( bb -- )
     [ basic-block namespaces:set ]
-    [ [ compute-insn-costs ] each-non-phi ] bi ;
+    [ drop current-loop-nesting 10^ block-weight namespaces:set ]
+    [ [ compute-insn-costs ] each-non-phi ] tri ;
 
 : compute-shared-block-costs ( bb -- )
     costed-use-conversions get clear-set
     [ basic-block namespaces:set ]
-    [ [ compute-shared-conversion-costs ] each-non-phi ] bi ;
+    [ drop current-loop-nesting 10^ block-weight namespaces:set ]
+    [ [ compute-shared-conversion-costs ] each-non-phi ] tri ;
 
 : compute-costs ( cfg -- )
     init-costs
@@ -168,9 +181,15 @@ M: vreg-insn compute-shared-conversion-costs
         [ compute-shared-block-costs ] each-basic-block
     ] [ [ compute-block-costs ] each-basic-block ] if ;
 
-: minimize-costs ( costs -- representations )
-    [ assoc-empty? ] reject-values
-    [ >alist alist-min first-unsafe ] assoc-map ;
+:: minimize-costs ( costs -- representations )
+    possibilities get [| scc reps |
+        scc
+        reps length 1 = [
+            reps first
+        ] [
+            scc costs at >alist alist-min first-unsafe
+        ] if
+    ] assoc-map ;
 
 : compute-representations ( cfg -- )
     compute-costs costs get minimize-costs

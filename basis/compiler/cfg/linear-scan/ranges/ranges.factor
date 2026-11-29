@@ -1,5 +1,5 @@
-USING: arrays combinators.short-circuit grouping kernel math
-math.order sequences ;
+USING: arrays combinators.short-circuit grouping kernel locals math
+math.order sequences sequences.private ;
 IN: compiler.cfg.linear-scan.ranges
 
 ! Range utilities
@@ -26,8 +26,34 @@ IN: compiler.cfg.linear-scan.ranges
 : ranges-cover? ( n ranges -- ? )
     [ first2 between? ] with any? ;
 
-: intersect-ranges ( ranges1 ranges2 -- n/f )
-    '[ _ [ intersect-range ] with map-find drop ] map-find drop ;
+:: (intersect-ranges) ( r1 r2 i1 i2 len1 len2 -- n/f )
+    i1 len1 < i2 len2 < and [
+        i1 r1 nth-unsafe :> a
+        i2 r2 nth-unsafe :> b
+        a first :> a0
+        b first :> b0
+        a second :> a1
+        b second :> b1
+        a1 b0 < [
+            r1 r2 i1 1 + i2 len1 len2 (intersect-ranges)
+        ] [
+            b1 a0 < [
+                r1 r2 i1 i2 1 + len1 len2 (intersect-ranges)
+            ] [
+                a0 b0 max
+            ] if
+        ] if
+    ] [ f ] if ;
+
+:: intersect-ranges ( ranges1 ranges2 -- n/f )
+    ranges1 length :> len1
+    ranges2 length :> len2
+    len1 0 = len2 0 = or [ f ] [
+        ranges1 first first ranges2 last second >
+        ranges2 first first ranges1 last second > or [ f ] [
+            ranges1 ranges2 0 0 len1 len2 (intersect-ranges)
+        ] if
+    ] if ;
 
 : shorten-ranges ( n ranges -- )
     [ empty? ]

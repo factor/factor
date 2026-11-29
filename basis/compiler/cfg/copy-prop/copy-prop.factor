@@ -92,9 +92,16 @@ PRIVATE>
 ! Input phis form a block-entry prefix and have current predecessor
 ! mappings. Removing copies does not change edges or invalidate them.
 
+: has-copies-or-phis? ( cfg -- ? )
+    post-order [
+        instructions>> [ dup ##copy? [ drop t ] [ ##phi? ] if ] any?
+    ] any? ;
+
 : copy-propagation ( cfg -- )
-    {
-        needs-predecessors
-        collect-copies
-        rename-copies
-    } apply-passes ;
+    dup has-copies-or-phis? [
+        {
+            needs-predecessors
+            collect-copies
+            rename-copies
+        } apply-passes
+    ] [ drop ] if ;

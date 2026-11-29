@@ -3,7 +3,7 @@
 USING: accessors compiler.cfg compiler.cfg.instructions
 compiler.cfg.rpo compiler.cfg.stacks.global
 compiler.cfg.stacks.local compiler.cfg.utilities kernel make
-math sequences sets ;
+math namespaces sequences sets ;
 IN: compiler.cfg.stacks.finalize
 
 :: inserting-peeks ( from to -- set )
@@ -30,9 +30,12 @@ ERROR: bad-peek dst loc ;
     [ inserting-replaces ] keep
     [ dup n>> 0 < [ 2drop ] [ ##replace, ] if ] each-insertion ;
 
+SYMBOL: stack-shuffling-changed?
+
 : visit-edge ( from to -- )
     2dup [ [ insert-replaces ] [ insert-peeks ] 2bi ##branch, ] V{ } make
     dup length 1 > [
+        stack-shuffling-changed? on
         insert-basic-block
     ] [ 3drop ] if ;
 
@@ -40,4 +43,6 @@ ERROR: bad-peek dst loc ;
     [ predecessors>> ] keep '[ _ visit-edge ] each ;
 
 : finalize-stack-shuffling ( cfg -- )
-    [ [ visit-block ] each-basic-block ] [ cfg-changed ] bi ;
+    stack-shuffling-changed? off
+    [ [ visit-block ] each-basic-block ]
+    [ stack-shuffling-changed? get [ cfg-changed ] [ drop ] if ] bi ;
