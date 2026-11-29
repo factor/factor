@@ -18,12 +18,18 @@ pub const ObjectStartMap = struct {
     const Self = @This();
 
     pub fn init(allocator: std.mem.Allocator, start: Cell, size: Cell) !Self {
+        return initWithClear(allocator, start, size, true);
+    }
+
+    pub fn initWithClear(allocator: std.mem.Allocator, start: Cell, size: Cell, clear_entries: bool) !Self {
         const start_offset = start & (vm.card_size - 1);
         const card_count = (start_offset + size + vm.card_size - 1) / vm.card_size;
         const entries = try allocator.alloc(u8, card_count);
 
-        // Initialize all entries to invalid
-        @memset(entries, invalid_offset);
+        if (clear_entries) {
+            // Initialize all entries to invalid
+            @memset(entries, invalid_offset);
+        }
 
         return Self{
             .start = start,

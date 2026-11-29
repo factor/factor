@@ -5,18 +5,21 @@ const std = @import("std");
 const platform = @import("platform.zig");
 const builtin = @import("builtin");
 
+const alien_prims = @import("primitives/alien.zig");
 const bump_allocator = @import("bump_allocator.zig");
 const c_api = @import("c_api.zig");
 const code_blocks_mod = @import("code_blocks.zig");
 const data_heap = @import("data_heap.zig");
 const free_list = @import("free_list.zig");
 const gc_mod = @import("gc.zig");
+const icache = @import("icache.zig");
 const io_mod = @import("io.zig");
 const jit_protect = @import("jit_protect.zig");
 const layouts = @import("layouts.zig");
 const object_start_map = @import("object_start_map.zig");
 const objects = @import("objects.zig");
 const segments = @import("segments.zig");
+const slot_visitor = @import("slot_visitor.zig");
 const trampolines = @import("trampolines.zig");
 const vm_mod = @import("vm.zig");
 const write_barrier = @import("write_barrier.zig");
@@ -71,6 +74,17 @@ fn mapDummyMemoryIfNeeded(address: Cell, allocator: std.mem.Allocator) void {
 pub const image_magic: Cell = 0x0f0e0d0c;
 // Integer arithmetic now normalizes results; old compiled code is incompatible.
 pub const image_version: Cell = 5;
+
+// Flag in ImageHeader.reserved_4 (when data_size == 0) indicating that non-base
+// aliens are pre-expired and DLL handles hold dll_unopened_sentinel.
+// Old v5 VMs ignore reserved_4 and run full fixupHeaps normally.
+pub const image_flag_pre_fixed: Cell = 1;
+
+// Preferred high virtual addresses for zero-relocation startup on 64-bit Unix.
+// Must match C++ vm/image.hpp so images saved by either VM load with zero
+// relocation on both VMs.
+pub const preferred_data_heap_base: Cell = if (builtin.os.tag != .windows and @sizeOf(Cell) == 8) 0x60000000000 else 0;
+pub const preferred_code_heap_base: Cell = if (builtin.os.tag != .windows and @sizeOf(Cell) == 8) 0x64000000000 else 0;
 
 // Embedded image footer (for executables with appended images)
 pub const EmbeddedImageFooter = extern struct {
@@ -267,6 +281,7 @@ pub const ImageLoader = struct {
     // Cache for dlsym lookups during image fixup (avoids redundant dlsym calls)
     dlsym_cache: std.AutoHashMapUnmanaged(DlsymKey, Cell) = .empty,
     code_writable_open: bool = false,
+    pre_fixed: bool = false,
 
     pub fn init(vm: *vm_mod.FactorVM, io: Io, params: VMParameters) Self {
         return Self{
@@ -345,6 +360,7 @@ pub const ImageLoader = struct {
         if (self.header.data_size == 0) {
             // !version4_escape: data_size was 0, so actual size is in reserved_1 (escaped_data_size)
             self.header.data_size = self.header.reserved_1; // escaped_data_size
+            self.pre_fixed = (self.header.reserved_4 & image_flag_pre_fixed) != 0;
             // In this mode, compressed_data_size and compressed_code_size are in reserved fields
             // (already in reserved_2 and reserved_3)
         } else {
@@ -352,6 +368,7 @@ pub const ImageLoader = struct {
             // Copy these to the reserved fields for consistent access
             self.header.reserved_2 = self.header.data_size; // compressed_data_size = data_size
             self.header.reserved_3 = self.header.code_size; // compressed_code_size = code_size
+            self.pre_fixed = false;
         }
 
         // Check for compression - if compressed size != uncompressed size
@@ -436,7 +453,19 @@ pub const ImageLoader = struct {
         const aging_size = self.params.aging_size;
         const tenured_size = layouts.alignCell(@max((data_size * 3) / 2, self.params.tenured_size), layouts.data_alignment);
 
-        const heap = try data_heap.DataHeap.init(self.vm.allocator, young_size, aging_size, tenured_size);
+        const preferred_tenured_start: Cell = if (self.pre_fixed and self.header.data_relocation_base != 0 and (self.header.data_relocation_base % vm_mod.deck_size) == 0)
+            self.header.data_relocation_base
+        else
+            preferred_data_heap_base;
+
+        const heap = try data_heap.DataHeap.initWithOptions(
+            self.vm.allocator,
+            young_size,
+            aging_size,
+            tenured_size,
+            preferred_tenured_start,
+            self.pre_fixed,
+        );
         self.data_heap_ptr = heap;
 
         // Set up the VM's data heap pointer and vm_asm (nursery, cards_offset, etc.)
@@ -520,8 +549,17 @@ pub const ImageLoader = struct {
             .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .JIT = true }
         else
             .{ .TYPE = .PRIVATE, .ANONYMOUS = true };
+        const preferred_code_start: Cell = if (self.pre_fixed and self.header.code_relocation_base != 0 and (self.header.code_relocation_base % page_size) == 0)
+            self.header.code_relocation_base
+        else
+            preferred_code_heap_base;
+        const code_hint: ?*align(std.heap.page_size_min) anyopaque = if (preferred_code_start > page_size and ((preferred_code_start - page_size) & (std.heap.page_size_min - 1)) == 0)
+            @ptrFromInt(preferred_code_start - page_size)
+        else
+            null;
+
         const full_region = platform.mmap(
-            null,
+            code_hint,
             total_size,
             .{ .READ = true, .WRITE = true, .EXEC = true },
             map_flags,
@@ -651,18 +689,30 @@ pub const ImageLoader = struct {
     }
 
     fn fixupHeaps(self: *Self, data_offset: Cell, code_offset: Cell) void {
-        // Fix up special objects array
-        for (&self.vm.vm_asm.special_objects) |*obj| {
-            if (!layouts.isImmediate(obj.*)) {
-                obj.* = self.fixupPointer(obj.*, data_offset, code_offset);
+        if (self.pre_fixed and data_offset == 0 and code_offset == 0) {
+            // Fast zero-relocation path: special_objects, tenured objects,
+            // pre-expired aliens, and lazy DLL sentinels are already valid at
+            // their loaded addresses, and tenured.object_start will be rebuilt
+            // lazily on the first GC that needs it.
+            self.fixupCodeHeapFast();
+        } else {
+            if (self.vm.data) |heap| {
+                heap.tenured.starts_valid = true;
             }
+
+            // Fix up special objects array
+            for (&self.vm.vm_asm.special_objects) |*obj| {
+                if (!layouts.isImmediate(obj.*)) {
+                    obj.* = self.fixupPointer(obj.*, data_offset, code_offset);
+                }
+            }
+
+            // Fix up all objects in data heap
+            self.fixupDataHeap(data_offset, code_offset);
+
+            // Fix up all code blocks in code heap
+            self.fixupCodeHeap(data_offset, code_offset);
         }
-
-        // Fix up all objects in data heap
-        self.fixupDataHeap(data_offset, code_offset);
-
-        // Fix up all code blocks in code heap
-        self.fixupCodeHeap(data_offset, code_offset);
 
         // Free the dlsym cache — only needed during fixup
         self.dlsym_cache.deinit(self.vm.allocator);
@@ -919,6 +969,120 @@ pub const ImageLoader = struct {
         }
     }
 
+    fn fixupCodeHeapFast(self: *Self) void {
+        if (self.code_region == null) return;
+
+        const code_heap = self.vm.code;
+        if (code_heap) |code| {
+            const had_flags = code.scan_literals != null and code.scan_code_ptrs != null;
+            code.ensureScanFlags(self.vm.allocator) catch {};
+            if (had_flags) code.clearScanFlags();
+        }
+
+        const code_start = @intFromPtr(self.code_region.?.ptr);
+        const code_end = code_start + self.header.code_size;
+
+        var current = code_start;
+        while (current < code_end) {
+            const block = CodeBlock.fromAddress(current);
+
+            if (block.isFree()) {
+                const free_size = block.size();
+                if (free_size == 0) break;
+                current += free_size;
+                continue;
+            }
+
+            const block_size = block.size();
+            std.debug.assert(current + block_size <= code_end);
+
+            const scan_flags = self.fixupInstructionOperandsFast(block);
+            if (code_heap) |code| {
+                const idx: usize = @intCast((current - code.code_start) / layouts.data_alignment);
+                if (scan_flags.has_literals) {
+                    if (code.scan_literals) |*set| set.set(idx);
+                }
+                if (scan_flags.has_code_ptrs) {
+                    if (code.scan_code_ptrs) |*set| set.set(idx);
+                }
+            }
+
+            current += block_size;
+        }
+    }
+
+    fn fixupInstructionOperandsFast(self: *Self, block: *CodeBlock) code_blocks_mod.CodeBlockScanFlags {
+        if (block.relocation == layouts.false_object) return .{ .has_literals = false, .has_code_ptrs = false };
+        const relocation_ptr = layouts.UNTAG(block.relocation);
+        if (relocation_ptr == 0) return .{ .has_literals = false, .has_code_ptrs = false };
+
+        const rel_array: *const layouts.ByteArray = @ptrFromInt(relocation_ptr);
+        const rel_capacity = layouts.untagFixnumUnsigned(rel_array.capacity);
+        const entry_count = rel_capacity / @sizeOf(RelocationEntry);
+        if (entry_count == 0) return .{ .has_literals = false, .has_code_ptrs = false };
+
+        const entries: [*]const RelocationEntry = @ptrCast(@alignCast(rel_array.data()));
+
+        var param_index: Cell = 0;
+        var has_literals = false;
+        var has_code_ptrs = false;
+
+        for (0..entry_count) |i| {
+            const entry = entries[i];
+            const rel_type = entry.getType();
+            switch (rel_type) {
+                .literal => {
+                    has_literals = true;
+                },
+                .entry_point, .entry_point_pic, .entry_point_pic_tail => {
+                    has_code_ptrs = true;
+                },
+                .here, .this, .untagged => {},
+                else => {
+                    const rel_class = entry.getClass();
+                    const offset = entry.getOffset();
+                    const pointer = block.entryPoint() + offset;
+
+                    const new_value: Cell = switch (rel_type) {
+                        .dlsym => blk: {
+                            const params_arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(block.parameters));
+                            const key = DlsymKey{
+                                .symbol = params_arr.data()[param_index],
+                                .library = params_arr.data()[param_index + 1],
+                            };
+                            if (self.dlsym_cache.get(key)) |cached| {
+                                break :blk cached;
+                            }
+                            const result = resolveDlsym(block, param_index);
+                            self.dlsym_cache.put(self.vm.allocator, key, result) catch {};
+                            break :blk result;
+                        },
+                        .trampoline => if (builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32) @intFromPtr(&trampolines.trampoline) else unreachable,
+                        .trampoline2 => if (builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32) @intFromPtr(&trampolines.trampoline2) else unreachable,
+                        .megamorphic_cache_hits => @intFromPtr(&self.vm.dispatch_stats.megamorphic_cache_hits),
+                        .vm => blk: {
+                            const offset_value = getParameter(block, param_index);
+                            std.debug.assert(layouts.hasTag(offset_value, .fixnum));
+                            const vm_offset: isize = layouts.untagFixnum(offset_value);
+                            const base: isize = @bitCast(@intFromPtr(&self.vm.vm_asm));
+                            break :blk @bitCast(base + vm_offset);
+                        },
+                        .cards_offset => @bitCast(self.vm.vm_asm.cards_offset),
+                        .decks_offset => @bitCast(self.vm.vm_asm.decks_offset),
+                        .inline_cache_miss => @intFromPtr(&c_api.inline_cache_miss),
+                        .safepoint => if (self.vm.code) |code| code.safepoint_page else unreachable,
+                        else => unreachable,
+                    };
+
+                    storeRelocValue(pointer, rel_class, new_value);
+                },
+            }
+            param_index += entry.numberOfParameters();
+        }
+
+        return .{ .has_literals = has_literals, .has_code_ptrs = has_code_ptrs };
+    }
+
     fn fixupCodeHeap(self: *Self, data_offset: Cell, code_offset: Cell) void {
         // Walk through code blocks, fix up embedded pointers, and populate
         // scan_literals / scan_code_ptrs in the same pass (skipping rebuildScanFlags).
@@ -926,8 +1090,9 @@ pub const ImageLoader = struct {
 
         const code_heap = self.vm.code;
         if (code_heap) |code| {
+            const had_flags = code.scan_literals != null and code.scan_code_ptrs != null;
             code.ensureScanFlags(self.vm.allocator) catch {};
-            code.clearScanFlags();
+            if (had_flags) code.clearScanFlags();
         }
 
         const code_start = @intFromPtr(self.code_region.?.ptr);
@@ -1117,10 +1282,7 @@ pub const ImageLoader = struct {
             const loaded_code_size = self.header.code_size;
             const total_heap_size = code.code_size;
 
-            // Ensure code heap mark bits are initialized for full GC.
-            code.ensureMarks(self.vm.allocator) catch {
-                return ImageError.OutOfMemory;
-            };
+            // Code heap mark bits are allocated lazily by full GC (gc.zig) when needed.
 
             // Allocate and initialize a new FreeListAllocator for the code heap
             const alloc_ptr = self.vm.allocator.create(free_list.FreeListAllocator) catch {
@@ -1135,6 +1297,9 @@ pub const ImageLoader = struct {
             // in ascending address order (eliminating initializeAllBlocksSet's two extra walks).
             code.pending_blocks.clearRetainingCapacity();
             code.all_blocks_sorted.clearRetainingCapacity();
+            if (loaded_code_size > 0) {
+                code.all_blocks_sorted.ensureTotalCapacity(self.vm.allocator, loaded_code_size / 200 + 64) catch {};
+            }
             var scan_addr = code.code_start;
             const loaded_end = code.code_start + loaded_code_size;
 
@@ -1381,22 +1546,201 @@ fn storeRelocValue(pointer: Cell, rel_class: RelocationClass, value: Cell) void 
     operand.storeValue(@bitCast(value));
 }
 
+inline fn shiftDataPointer(ptr: Cell, data_delta: Cell) Cell {
+    const type_tag = layouts.TAG(ptr);
+    if (type_tag >= @backingInt(layouts.TypeTag.array) and type_tag <= @backingInt(layouts.TypeTag.dll)) {
+        return layouts.RETAG(layouts.UNTAG(ptr) +% data_delta, type_tag);
+    }
+    return ptr;
+}
+
+const SaveShiftSlotFixup = struct {
+    delta: Cell,
+    pub fn visitSlot(self: *@This(), slot: *Cell) void {
+        if (!layouts.isImmediate(slot.*)) {
+            slot.* = shiftDataPointer(slot.*, self.delta);
+        }
+    }
+};
+
+fn shiftCodeBlockEmbeddedLiterals(block: *CodeBlock, data_delta: Cell) void {
+    if (block.relocation == layouts.false_object) return;
+    const reloc_ptr = layouts.UNTAG(block.relocation);
+    if (reloc_ptr == 0) return;
+
+    const rel_array: *const layouts.ByteArray = @ptrFromInt(reloc_ptr);
+    const entry_count = layouts.untagFixnumUnsigned(rel_array.capacity) / @sizeOf(RelocationEntry);
+    if (entry_count == 0) return;
+
+    const entries: [*]const RelocationEntry = @ptrCast(@alignCast(rel_array.data()));
+    const entry_point = block.entryPoint();
+    for (0..entry_count) |i| {
+        const entry = entries[i];
+        if (entry.getType() == .literal) {
+            const rel_class = entry.getClass();
+            const pointer = entry_point + entry.getOffset();
+            const old_value = loadRelocValue(pointer, rel_class, pointer);
+            if (!layouts.isImmediate(old_value)) {
+                const new_value = shiftDataPointer(old_value, data_delta);
+                if (new_value != old_value) {
+                    storeRelocValue(pointer, rel_class, new_value);
+                }
+            }
+        }
+    }
+}
+
+fn shiftCodeHeapForSave(heap_code: *vm_mod.CodeHeap, code_size: Cell, data_delta: Cell) void {
+    if (code_size == 0) return;
+    var scope = jit_protect.Scope.init();
+    defer scope.deinit();
+
+    var current = heap_code.code_start;
+    const code_end = heap_code.code_start + code_size;
+    while (current < code_end) {
+        const block = CodeBlock.fromAddress(current);
+        const block_size = block.size();
+        if (block_size == 0) break;
+        if (!block.isFree()) {
+            // Shift embedded literals first while block.relocation still points to live memory.
+            if (!heap_code.isBlockUninitialized(block)) {
+                shiftCodeBlockEmbeddedLiterals(block, data_delta);
+            }
+            if (!layouts.isImmediate(block.owner)) block.owner = shiftDataPointer(block.owner, data_delta);
+            if (!layouts.isImmediate(block.parameters)) block.parameters = shiftDataPointer(block.parameters, data_delta);
+            if (!layouts.isImmediate(block.relocation)) block.relocation = shiftDataPointer(block.relocation, data_delta);
+        }
+        current += block_size;
+    }
+}
+
+fn unshiftCodeHeapAfterSave(heap_code: *vm_mod.CodeHeap, code_size: Cell, data_delta: Cell) void {
+    if (code_size == 0) return;
+    const neg_delta = @as(Cell, 0) -% data_delta;
+    {
+        var scope = jit_protect.Scope.init();
+        defer scope.deinit();
+
+        var current = heap_code.code_start;
+        const code_end = heap_code.code_start + code_size;
+        while (current < code_end) {
+            const block = CodeBlock.fromAddress(current);
+            const block_size = block.size();
+            if (block_size == 0) break;
+            if (!block.isFree()) {
+                // Restore block.relocation first so shiftCodeBlockEmbeddedLiterals reads live memory.
+                if (!layouts.isImmediate(block.owner)) block.owner = shiftDataPointer(block.owner, neg_delta);
+                if (!layouts.isImmediate(block.parameters)) block.parameters = shiftDataPointer(block.parameters, neg_delta);
+                if (!layouts.isImmediate(block.relocation)) block.relocation = shiftDataPointer(block.relocation, neg_delta);
+                if (!heap_code.isBlockUninitialized(block)) {
+                    shiftCodeBlockEmbeddedLiterals(block, neg_delta);
+                }
+            }
+            current += block_size;
+        }
+    }
+    icache.flushICache(heap_code.code_start, code_size);
+}
+
+fn shiftObjectSlotsForSave(
+    obj: *layouts.Object,
+    obj_type: layouts.TypeTag,
+    heap_code: *vm_mod.CodeHeap,
+    data_delta: Cell,
+    layout_translate_delta: Cell,
+) void {
+    switch (obj_type) {
+        .array => {
+            const arr: *layouts.Array = @ptrCast(obj);
+            if (!layouts.hasTag(arr.capacity, .fixnum)) return;
+            const cap = layouts.untagFixnumUnsigned(arr.capacity);
+            const arr_data = arr.data();
+            for (0..cap) |i| {
+                if (!layouts.isImmediate(arr_data[i])) {
+                    arr_data[i] = shiftDataPointer(arr_data[i], data_delta);
+                }
+            }
+        },
+        .tuple => {
+            const tup: *layouts.Tuple = @ptrCast(obj);
+            const old_layout_addr = layouts.UNTAG(tup.layout);
+            var slot_count: Cell = 0;
+            if (old_layout_addr != 0) {
+                const layout: *const layouts.TupleLayout = @ptrFromInt(old_layout_addr +% layout_translate_delta);
+                slot_count = layouts.untagFixnumUnsigned(layout.size);
+            }
+            if (!layouts.isImmediate(tup.layout)) {
+                tup.layout = shiftDataPointer(tup.layout, data_delta);
+            }
+            const data = tup.data();
+            for (0..slot_count) |i| {
+                if (!layouts.isImmediate(data[i])) {
+                    data[i] = shiftDataPointer(data[i], data_delta);
+                }
+            }
+        },
+        .word => {
+            const w: *layouts.Word = @ptrCast(obj);
+            if (!layouts.isImmediate(w.name)) w.name = shiftDataPointer(w.name, data_delta);
+            if (!layouts.isImmediate(w.vocabulary)) w.vocabulary = shiftDataPointer(w.vocabulary, data_delta);
+            if (!layouts.isImmediate(w.def)) w.def = shiftDataPointer(w.def, data_delta);
+            if (!layouts.isImmediate(w.props)) w.props = shiftDataPointer(w.props, data_delta);
+            if (!layouts.isImmediate(w.pic_def)) w.pic_def = shiftDataPointer(w.pic_def, data_delta);
+            if (!layouts.isImmediate(w.pic_tail_def)) w.pic_tail_def = shiftDataPointer(w.pic_tail_def, data_delta);
+            if (!layouts.isImmediate(w.subprimitive)) w.subprimitive = shiftDataPointer(w.subprimitive, data_delta);
+        },
+        .quotation => {
+            const q: *layouts.Quotation = @ptrCast(obj);
+            if (!layouts.isImmediate(q.array)) q.array = shiftDataPointer(q.array, data_delta);
+            if (!layouts.isImmediate(q.cached_effect)) q.cached_effect = shiftDataPointer(q.cached_effect, data_delta);
+        },
+        .wrapper => {
+            const w: *layouts.Wrapper = @ptrCast(obj);
+            if (!layouts.isImmediate(w.object)) w.object = shiftDataPointer(w.object, data_delta);
+        },
+        .string => {
+            const s: *layouts.String = @ptrCast(obj);
+            if (!layouts.isImmediate(s.aux)) s.aux = shiftDataPointer(s.aux, data_delta);
+        },
+        .alien => {
+            const a: *layouts.Alien = @ptrCast(obj);
+            if (!layouts.isImmediate(a.base)) a.base = shiftDataPointer(a.base, data_delta);
+            if (!layouts.isImmediate(a.expired)) a.expired = shiftDataPointer(a.expired, data_delta);
+        },
+        .dll => {
+            const d: *layouts.Dll = @ptrCast(obj);
+            if (!layouts.isImmediate(d.path)) d.path = shiftDataPointer(d.path, data_delta);
+        },
+        .callstack => {
+            var fixup = SaveShiftSlotFixup{ .delta = data_delta };
+            slot_visitor.visitCallstackObjectRoots(SaveShiftSlotFixup, &fixup, heap_code, @ptrCast(obj));
+        },
+        .bignum, .byte_array, .float, .fixnum, .f => {},
+    }
+}
+
+const SavedDllHandle = struct {
+    dll: *layouts.Dll,
+    handle: ?*anyopaque,
+};
+
 // Save the current heap to an image file
-pub fn saveImage(vm: *vm_mod.FactorVM, temp_path: [:0]const u8, final_path: [:0]const u8) !bool {
+pub fn saveImage(vm: *vm_mod.FactorVM, temp_path: [:0]const u8, final_path: [:0]const u8, then_die: bool) !bool {
     // Get heap information - cast from opaque pointers to real types
     const heap_data_ptr = vm.data orelse return error.AllocationFailed;
     const heap_data: *data_heap.DataHeap = @ptrCast(@alignCast(heap_data_ptr));
     const heap_code = vm.code orelse return error.AllocationFailed;
 
     // Create image header
-    var header: ImageHeader = undefined;
+    var header: ImageHeader = std.mem.zeroes(ImageHeader);
     header.magic = image_magic;
     header.version = image_version;
 
-    // Data heap info - use tenured space
-    header.data_relocation_base = heap_data.tenured.start;
+    // Data heap info - use tenured space (v4 escape mode matching C++ save_image)
+    const tenured_start = heap_data.tenured.start;
     const data_size = heap_data.tenured.usedBytes();
-    header.data_size = data_size; // Uncompressed (version4_escape mode)
+    header.data_relocation_base = tenured_start;
+    header.data_size = 0; // !version4_escape
     header.reserved_1 = data_size; // escaped_data_size
     header.reserved_2 = data_size; // compressed_data_size
     header.reserved_4 = 0;
@@ -1412,10 +1756,15 @@ pub fn saveImage(vm: *vm_mod.FactorVM, temp_path: [:0]const u8, final_path: [:0]
     header.code_size = code_size;
     header.reserved_3 = code_size; // compressed_code_size
 
-    // Copy special objects
-    @memcpy(&header.special_objects, &vm.vm_asm.special_objects);
+    // Copy only persistent special objects (matching C++ save_image)
+    for (0..objects.special_object_count) |i| {
+        header.special_objects[i] = if (objects.isSaveSpecial(i))
+            vm.vm_asm.special_objects[i]
+        else
+            layouts.false_object;
+    }
 
-    // Open temporary file for writing
+    // Open temporary file for writing before mutating heaps
     const file = io_mod.safeFopen(temp_path, "wb") catch {
         return false;
     };
@@ -1427,6 +1776,147 @@ pub fn saveImage(vm: *vm_mod.FactorVM, temp_path: [:0]const u8, final_path: [:0]
         io_mod.setErrno(saved_errno);
     };
 
+    var newly_expired_aliens: std.ArrayListUnmanaged(*layouts.Alien) = .empty;
+    defer newly_expired_aliens.deinit(vm.allocator);
+    var saved_dll_handles: std.ArrayListUnmanaged(SavedDllHandle) = .empty;
+    defer saved_dll_handles.deinit(vm.allocator);
+
+    var pre_fix = false;
+    var data_delta: Cell = 0;
+
+    if (data_size > 0) {
+        pre_fix = true;
+        header.reserved_4 = image_flag_pre_fixed;
+        if (preferred_data_heap_base != 0) {
+            data_delta = preferred_data_heap_base -% tenured_start;
+            header.data_relocation_base = preferred_data_heap_base;
+        }
+
+        if (data_delta != 0) {
+            for (&header.special_objects) |*slot| {
+                if (!layouts.isImmediate(slot.*)) {
+                    slot.* = shiftDataPointer(slot.*, data_delta);
+                }
+            }
+
+            shiftCodeHeapForSave(heap_code, code_size, data_delta);
+
+            const shifted_canonical_true = header.special_objects[@backingInt(objects.SpecialObject.canonical_true)];
+            var current = tenured_start;
+            const data_end = tenured_start + data_size;
+            while (current < data_end) {
+                const obj: *layouts.Object = @ptrFromInt(current);
+                if (obj.isFree()) {
+                    const free_size = obj.header & ~@as(Cell, 7);
+                    if (free_size == 0) break;
+                    current += free_size;
+                    continue;
+                }
+                const obj_type = obj.getType();
+                const size = objectSize(obj, obj_type, 0);
+
+                if (obj_type == .alien) {
+                    const a: *layouts.Alien = @ptrCast(obj);
+                    if (!then_die and a.base == layouts.false_object and a.expired == layouts.false_object) {
+                        newly_expired_aliens.append(vm.allocator, a) catch {};
+                    }
+                }
+                shiftObjectSlotsForSave(obj, obj_type, heap_code, data_delta, 0);
+                switch (obj_type) {
+                    .alien => {
+                        const a: *layouts.Alien = @ptrCast(obj);
+                        if (a.base != layouts.false_object) {
+                            a.updateAddress();
+                        } else {
+                            a.expired = shifted_canonical_true;
+                        }
+                    },
+                    .dll => {
+                        const d: *layouts.Dll = @ptrCast(obj);
+                        if (!then_die) {
+                            saved_dll_handles.append(vm.allocator, .{ .dll = d, .handle = d.handle }) catch {};
+                        }
+                        d.handle = alien_prims.dll_unopened_sentinel;
+                    },
+                    else => {},
+                }
+                current += layouts.alignCell(size, layouts.data_alignment);
+            }
+        } else {
+            const canonical_true = header.special_objects[@backingInt(objects.SpecialObject.canonical_true)];
+            var current = tenured_start;
+            const data_end = tenured_start + data_size;
+            while (current < data_end) {
+                const obj: *layouts.Object = @ptrFromInt(current);
+                if (obj.isFree()) {
+                    const free_size = obj.header & ~@as(Cell, 7);
+                    if (free_size == 0) break;
+                    current += free_size;
+                    continue;
+                }
+                const obj_type = obj.getType();
+                const size = objectSize(obj, obj_type, 0);
+                switch (obj_type) {
+                    .alien => {
+                        const a: *layouts.Alien = @ptrCast(obj);
+                        if (a.base == layouts.false_object) {
+                            if (!then_die and a.expired == layouts.false_object) {
+                                newly_expired_aliens.append(vm.allocator, a) catch {};
+                            }
+                            a.expired = canonical_true;
+                        }
+                    },
+                    .dll => {
+                        const d: *layouts.Dll = @ptrCast(obj);
+                        if (!then_die) {
+                            saved_dll_handles.append(vm.allocator, .{ .dll = d, .handle = d.handle }) catch {};
+                        }
+                        d.handle = alien_prims.dll_unopened_sentinel;
+                    },
+                    else => {},
+                }
+                current += layouts.alignCell(size, layouts.data_alignment);
+            }
+        }
+    }
+
+    // Always restore live heaps before returning when !then_die (even on write error).
+    defer if (pre_fix and !then_die) {
+        if (data_delta != 0) {
+            const neg_delta = @as(Cell, 0) -% data_delta;
+            var current = tenured_start;
+            const data_end = tenured_start + data_size;
+            while (current < data_end) {
+                const obj: *layouts.Object = @ptrFromInt(current);
+                if (obj.isFree()) {
+                    const free_size = obj.header & ~@as(Cell, 7);
+                    if (free_size == 0) break;
+                    current += free_size;
+                    continue;
+                }
+                const obj_type = obj.getType();
+                const size = objectSize(obj, obj_type, neg_delta);
+                shiftObjectSlotsForSave(obj, obj_type, heap_code, neg_delta, neg_delta);
+                if (obj_type == .alien) {
+                    const a: *layouts.Alien = @ptrCast(obj);
+                    if (a.base != layouts.false_object) {
+                        a.updateAddress();
+                    }
+                }
+                current += layouts.alignCell(size, layouts.data_alignment);
+            }
+
+            unshiftCodeHeapAfterSave(heap_code, code_size, data_delta);
+        }
+
+        for (newly_expired_aliens.items) |a| {
+            a.expired = layouts.false_object;
+        }
+        for (saved_dll_handles.items) |entry| {
+            entry.dll.handle = entry.handle;
+        }
+    };
+
     // Write header
     const header_bytes = std.mem.asBytes(&header);
     _ = io_mod.safeFwrite(@ptrCast(header_bytes.ptr), 1, header_bytes.len, file) catch {
@@ -1435,7 +1925,7 @@ pub fn saveImage(vm: *vm_mod.FactorVM, temp_path: [:0]const u8, final_path: [:0]
 
     // Write data heap
     if (data_size > 0) {
-        const data_ptr: [*]const u8 = @ptrFromInt(heap_data.tenured.start);
+        const data_ptr: [*]const u8 = @ptrFromInt(tenured_start);
         _ = io_mod.safeFwrite(@ptrCast(data_ptr), 1, data_size, file) catch {
             return false;
         };

@@ -35,12 +35,20 @@ pub const Segment = struct {
 
     // Initialize with optional executable flag
     pub fn init(size_param: Cell, executable: bool) !Segment {
-        return initWithGuardPages(size_param, executable, 1);
+        return initWithGuardPagesAndHint(size_param, executable, 1, 0);
+    }
+
+    pub fn initWithHint(size_param: Cell, executable: bool, preferred_start: Cell) !Segment {
+        return initWithGuardPagesAndHint(size_param, executable, 1, preferred_start);
     }
 
     // Initialize with a specified number of low guard pages.
     // Extra low guard pages can be unlocked during GC for stack headroom.
     pub fn initWithGuardPages(size_param: Cell, executable: bool, num_low_guard_pages: usize) !Segment {
+        return initWithGuardPagesAndHint(size_param, executable, num_low_guard_pages, 0);
+    }
+
+    pub fn initWithGuardPagesAndHint(size_param: Cell, executable: bool, num_low_guard_pages: usize, preferred_start: Cell) !Segment {
         // Page-align size to ensure guard pages work (mprotect requires page alignment)
         const size = (std.math.add(Cell, size_param, page_size - 1) catch return error.OutOfMemory) & ~@as(Cell, page_size - 1);
 
@@ -63,8 +71,13 @@ pub const Segment = struct {
         else
             .{ .TYPE = .PRIVATE, .ANONYMOUS = true };
 
+        const hint: ?*align(std.heap.page_size_min) anyopaque = if (preferred_start > low_guard_size and ((preferred_start - low_guard_size) & (std.heap.page_size_min - 1)) == 0)
+            @ptrFromInt(preferred_start - low_guard_size)
+        else
+            null;
+
         const ptr = platform.mmap(
-            null,
+            hint,
             alloc_size,
             prot,
             map_flags,

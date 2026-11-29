@@ -19,6 +19,7 @@ pub fn sweepPhase(gc: *GC) void {
     if (gc.current_event) |event| event.resetTimer();
 
     const tenured = &gc.heap.tenured;
+    tenured.ensureStartsValid();
     const marks = &tenured.marks;
     const osm = &tenured.object_start;
 

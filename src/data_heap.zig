@@ -77,11 +77,16 @@ pub const TenuredSpace = struct {
     size: Cell,
     free_list: *free_list.FreeListAllocator,
     object_start: object_start_map.ObjectStartMap,
+    starts_valid: bool,
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
     pub fn init(allocator: std.mem.Allocator, start: Cell, size: Cell) !Self {
+        return initWithOptions(allocator, start, size, false);
+    }
+
+    pub fn initWithOptions(allocator: std.mem.Allocator, start: Cell, size: Cell, lazy_starts: bool) !Self {
         const fl = try allocator.create(free_list.FreeListAllocator);
         errdefer allocator.destroy(fl);
         fl.* = free_list.FreeListAllocator.init(allocator, start, size);
@@ -94,7 +99,8 @@ pub const TenuredSpace = struct {
             .marks = marks,
             .size = size,
             .free_list = fl,
-            .object_start = try object_start_map.ObjectStartMap.init(allocator, start, size),
+            .object_start = try object_start_map.ObjectStartMap.initWithClear(allocator, start, size, !lazy_starts),
+            .starts_valid = !lazy_starts,
             .allocator = allocator,
         };
     }
@@ -106,10 +112,32 @@ pub const TenuredSpace = struct {
         self.object_start.deinit();
     }
 
+    pub fn ensureStartsValid(self: *Self) void {
+        if (self.starts_valid) return;
+        self.object_start.clear();
+        var current = self.start;
+        while (current < self.end) {
+            const obj: *const layouts.Object = @ptrFromInt(current);
+            if (obj.isFree()) {
+                const free_size = obj.header & ~@as(Cell, 7);
+                if (free_size == 0) break;
+                current += free_size;
+                continue;
+            }
+            self.object_start.recordObjectStart(current);
+            const size = free_list.objectSizeFromHeader(current);
+            if (size == 0) break;
+            current += size;
+        }
+        self.starts_valid = true;
+    }
+
     pub fn allocate(self: *Self, size: Cell) ?Cell {
         const addr = self.free_list.allocate(size);
         if (addr) |a| {
-            self.object_start.recordAllocation(a);
+            if (self.starts_valid) {
+                self.object_start.recordAllocation(a);
+            }
         }
         return addr;
     }
@@ -168,6 +196,17 @@ pub const DataHeap = struct {
         aging_size: Cell,
         tenured_size: Cell,
     ) !*Self {
+        return initWithOptions(allocator, young_size, aging_size, tenured_size, 0, false);
+    }
+
+    pub fn initWithOptions(
+        allocator: std.mem.Allocator,
+        young_size: Cell,
+        aging_size: Cell,
+        tenured_size: Cell,
+        preferred_start: Cell,
+        lazy_tenured_starts: bool,
+    ) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
 
@@ -178,8 +217,8 @@ pub const DataHeap = struct {
 
         const total_size = young_sz + aging_sz * 2 + tenured_sz + vm.deck_size;
 
-        // Allocate the segment
-        self.segment = try segments.Segment.init(total_size, false);
+        // Allocate the segment (hinting preferred_start for zero-relocation startup)
+        self.segment = try segments.Segment.initWithHint(total_size, false, preferred_start);
         errdefer self.segment.deinit();
 
         const aligned_heap_start = layouts.alignCell(self.segment.start, vm.deck_size);
@@ -194,7 +233,7 @@ pub const DataHeap = struct {
         const aging_semi_start = aging_start + aging_sz;
         const nursery_start = aging_semi_start + aging_sz;
 
-        self.tenured = try TenuredSpace.init(allocator, tenured_start, tenured_sz);
+        self.tenured = try TenuredSpace.initWithOptions(allocator, tenured_start, tenured_sz, lazy_tenured_starts);
         errdefer self.tenured.deinit();
 
         self.aging = try AgingSpace.init(allocator, aging_start, aging_sz);
