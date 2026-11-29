@@ -1191,3 +1191,12 @@ STRUCT: bar { s bar* } ;
 { V{ integer integer } } [ [ bignum/mod ] final-classes ] unit-test
 { V{ fixnum } } [ [ { bignum } declare 15 >bignum bignum-bitand ] final-classes ] unit-test
 { V{ bignum } } [ [ { fixnum } declare >bignum ] final-classes ] unit-test
+
+! Symmetric eq? constraints, integer endpoint exclusion, and #dispatch constraints
+{ V{ 0 } } [ [ { fixnum } declare 0 over eq? [ ] [ drop 0 ] if ] final-literals ] unit-test
+{ V{ fixnum } } [ [ { fixnum } declare 0 max dup 0 eq? [ ] [ 1 - ] if ] final-classes ] unit-test
+{ t } [
+    [ { fixnum } declare 0 max dup 0 eq? [ ] [ 1 - ] if ] final-info first
+    interval>> from>> { 0 t } =
+] unit-test
+{ V{ 0 } } [ [ dup { [ ] [ drop 0 ] } dispatch ] final-literals ] unit-test
