@@ -2,10 +2,12 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors arrays assocs compiler.cfg
 compiler.cfg.dataflow-analysis compiler.cfg.def-use
-compiler.cfg.instructions compiler.cfg.predecessors compiler.cfg.rpo
+compiler.cfg.dominance compiler.cfg.instructions
+compiler.cfg.predecessors compiler.cfg.rpo
 compiler.cfg.utilities compiler.cfg.value-numbering.expressions
-compiler.cfg.value-numbering.graph compiler.utilities grouping hashtables kernel locals math namespaces
-sequences sequences.private sorting ;
+compiler.cfg.value-numbering.graph compiler.utilities grouping
+hashtables kernel locals math namespaces sequences
+sequences.private sorting ;
 IN: compiler.cfg.value-numbering.global
 
 ! Adapted from compiler.cfg.gvn. Numbering analyzes a fixed instruction
@@ -25,7 +27,8 @@ UNION: global-value-insn
 
 <PRIVATE
 
-SYMBOLS: numbering-changed? eliminated? congruence-classes candidate-vns ;
+SYMBOLS: numbering-changed? eliminated? congruence-classes candidate-vns
+    def-locations has-kill-blocks? ;
 
 : set-global-vn ( vn vreg -- )
     vregs>vns get maybe-set-at [ numbering-changed? on ] when ;
@@ -117,59 +120,94 @@ FORWARD-ANALYSIS: available
 
 M: available transfer-set drop defined assoc-union ;
 
-: value-available? ( vreg -- ? )
-    basic-block get available-in key? ;
+:: record-candidate-defs ( cfg -- )
+    H{ } clone :> locs
+    candidate-vns get :> cands
+    cfg reverse-post-order [| bb |
+        bb instructions>> [| insn idx |
+            insn defs-vregs [| vreg |
+                vreg vreg>vn cands key? [
+                    bb idx 2array vreg locs set-at
+                ] when
+            ] each
+        ] each-index
+    ] each
+    locs def-locations set ;
 
-: available-representative ( vreg -- vreg/f )
-    dup candidate-vreg? [
-        vreg>vn congruence-classes get at
-        [ value-available? ] filter [ f ] [ minimum ] if-empty
-    ] [ drop f ] if ;
+:: candidate-available? ( vreg cur-bb cur-idx -- ? )
+    vreg def-locations get at [| loc |
+        loc first2 :> ( def-bb def-idx )
+        def-bb cur-bb eq? [
+            def-idx cur-idx <
+        ] [
+            cur-bb kill-block?>> [ f ] [
+                has-kill-blocks? get [
+                    vreg cur-bb available-in key?
+                ] [
+                    def-bb cur-bb dominates?
+                ] if
+            ] if
+        ] if
+    ] [ f ] if* ;
 
-: make-available ( insn -- )
-    defs-vregs [ candidate-vreg? ] filter [
-        basic-block get available-ins get
-        [ dupd clone ?set-at ] assocs:change-at
-    ] each ;
+:: available-representative ( vreg cur-bb cur-idx -- vreg/f )
+    vreg candidate-vreg? [
+        f :> best!
+        vreg vreg>vn congruence-classes get at [| cand |
+            cand cur-bb cur-idx candidate-available? [
+                best [ cand < [ cand best! ] unless ] [ cand best! ] if*
+            ] when
+        ] each
+        best
+    ] [ f ] if ;
 
-GENERIC: eliminate-insn ( insn -- insn' )
+GENERIC: eliminate-insn ( cur-bb cur-idx insn -- insn' )
 
-M: insn eliminate-insn ;
+M: insn eliminate-insn [ 2drop ] dip ;
 
-: eliminate-congruent ( insn -- insn' )
-    dup dst>> available-representative [
-        [ dst>> ] dip <copy> eliminated? on
-    ] when* ;
+:: eliminate-congruent ( cur-bb cur-idx insn -- insn' )
+    insn dst>> cur-bb cur-idx available-representative [
+        insn dst>> swap <copy> eliminated? on
+    ] [ insn ] if* ;
 
 M: global-value-insn eliminate-insn eliminate-congruent ;
 
 ! Number literals to recognize congruent calculations, but keep their loads
 ! near their uses. Extending a literal's live range can cause spills while
 ! saving nothing after immediate folding and dead-code elimination.
-M: ##load-integer eliminate-insn ;
-M: ##load-reference eliminate-insn ;
+M: ##load-integer eliminate-insn [ 2drop ] dip ;
+M: ##load-reference eliminate-insn [ 2drop ] dip ;
 M: ##phi eliminate-insn eliminate-congruent ;
 
-: eliminate-block ( insns -- insns' )
-    [ eliminate-insn dup make-available ] map
+:: eliminate-block ( bb -- )
+    bb instructions>> [| insn idx |
+        bb idx insn eliminate-insn
+    ] map-index
     ! Redundant phis become copies. Keep surviving phis at block entry,
     ! so predecessor maintenance never misses one behind a copy.
-    [ ##phi? ] partition append ;
+    [ ##phi? ] partition append bb instructions<< ;
 
 PRIVATE>
 
 : global-value-numbering ( cfg -- changed? )
-    [
+    dup post-order length 1 <= [ drop f ] [
         dup needs-predecessors
-        dup determine-value-numbers
-        compute-congruence-classes
-        dup compute-candidates
-        ! Most SSA values cannot eliminate another calculation. Do not
-        ! propagate them through a dense per-block availability analysis.
-        candidate-vns get assoc-empty? [ drop f ] [
-            dup compute-available-sets
-            eliminated? off
-            [ eliminate-block ] simple-optimization
-            eliminated? get
-        ] if
-    ] with-scope ;
+        dup post-order [ kill-block?>> ] any?
+        [ dup needs-dominance ] unless
+        [
+            dup determine-value-numbers
+            compute-congruence-classes
+            dup compute-candidates
+            ! Most SSA values cannot eliminate another calculation. Do not
+            ! propagate them through availability analysis.
+            candidate-vns get assoc-empty? [ drop f ] [
+                dup record-candidate-defs
+                dup post-order [ kill-block?>> ] any?
+                dup has-kill-blocks? set
+                [ dup compute-available-sets ] when
+                eliminated? off
+                reverse-post-order [ eliminate-block ] each
+                eliminated? get
+            ] if
+        ] with-scope
+    ] if ;
