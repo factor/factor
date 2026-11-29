@@ -242,7 +242,7 @@ IN: cpu.arm.64.tests
 ] unit-test
 
 ! Large tuple slot offsets need the same address materialization.
-{ 32 36 } [
+{ 28 32 } [
     512 write-barrier-imm-code length
     513 write-barrier-imm-code length
 ] unit-test
@@ -255,7 +255,7 @@ IN: cpu.arm.64.tests
 ] unit-test
 
 ! Representation lowering emits negative multiply immediates for tagged negation.
-{ 8 8 } [
+{ 8 4 } [
     100 mul-imm-code length
     -16 mul-imm-code length
 ] unit-test
@@ -434,13 +434,11 @@ cpu arm.64? [
 ] unit-test
 
 ! Cover the c-type-based addressing path used by the memory backend too.
-{ B{ 0x20 0x79 0xe2 0x3c } } [
+{ B{ 0x20 0x78 0xe2 0x3c } } [
     [ V0 X1 X2 4 0 float-4-rep f %load-memory ] B{ } make
-    4 tail-slice >byte-array
 ] unit-test
-{ B{ 0x20 0x79 0xa2 0x3c } } [
+{ B{ 0x20 0x78 0xa2 0x3c } } [
     [ V0 X1 X2 4 0 float-4-rep f %store-memory ] B{ } make
-    4 tail-slice >byte-array
 ] unit-test
 
 ! These entry points previously fell back to scalar lane operations.

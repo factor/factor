@@ -3034,8 +3034,8 @@ cpu x86? [
     } value-numbering-step
 ] unit-test
 
-! Base offset fusion on ##load/store-memory -- only on x86
-cpu x86?
+! Base offset fusion on ##load/store-memory -- targets with complex addressing
+complex-addressing?
 [
     V{
         T{ ##peek f 0 D: 0 }
@@ -3067,8 +3067,8 @@ cpu x86?
     } value-numbering-step
 ] unit-test
 
-! Displacement offset fusion on ##load/store-memory -- only on x86
-cpu x86?
+! Displacement offset fusion on ##load/store-memory -- targets with complex addressing
+complex-addressing?
 [
     V{
         T{ ##peek f 0 D: 0 }
@@ -3115,7 +3115,7 @@ cpu x86?
 
 ! Scale fusion on ##load/store-memory
 ${
-    cpu x86?
+    complex-addressing?
     V{
         T{ ##peek f 0 D: 0 }
         T{ ##peek f 1 D: 1 }

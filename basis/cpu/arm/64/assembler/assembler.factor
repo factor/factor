@@ -1595,8 +1595,12 @@ PRIVATE>
     } encode ;
 PRIVATE>
 
-: ADDV ( Rd Rn shape -- ) 0 0b11011 simd-across-lanes ;
+: ADDV   ( Rd Rn shape -- ) 0 0b11011 simd-across-lanes ;
+: SMAXV  ( Rd Rn shape -- ) 0 0b01010 simd-across-lanes ;
+: SMINV  ( Rd Rn shape -- ) 0 0b11010 simd-across-lanes ;
 : UADDLV ( Rd Rn shape -- ) 1 0b00011 simd-across-lanes ;
+: UMAXV  ( Rd Rn shape -- ) 1 0b01010 simd-across-lanes ;
+: UMINV  ( Rd Rn shape -- ) 1 0b11010 simd-across-lanes ;
 
 
 <PRIVATE

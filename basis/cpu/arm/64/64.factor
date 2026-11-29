@@ -93,16 +93,24 @@ M: arm.64 %load-reference
     [ %load-reference-pool ] [ \ f type-number MOV ] if* ;
 
 M: arm.64 %load-float
-    [ >S 0 LDR ] [
-        alien.c-types:float <ref>
-        rc-relative-arm-b.cond/ldr rel-binary-literal
-    ] bi* ;
+    dup float>bits 0 = [
+        drop >S WZR FMOV
+    ] [
+        [ >S 0 LDR ] [
+            alien.c-types:float <ref>
+            rc-relative-arm-b.cond/ldr rel-binary-literal
+        ] bi*
+    ] if ;
 
 M: arm.64 %load-double
-    [ >D 0 LDR ] [
-        double <ref>
-        rc-relative-arm-b.cond/ldr rel-binary-literal
-    ] bi* ;
+    dup double>bits 0 = [
+        drop >D XZR FMOV
+    ] [
+        [ >D 0 LDR ] [
+            double <ref>
+            rc-relative-arm-b.cond/ldr rel-binary-literal
+        ] bi*
+    ] if ;
 
 M: arm.64 %load-vector
     drop
@@ -115,26 +123,38 @@ M: arm.64 %load-vector
 
 : extend-offset ( reg imm -- operand ) temp extend-offset-with ;
 
-:: memory-offset-immediate? ( imm rep -- ? )
-    rep rep-size :> size
+: access-size ( type -- n )
+    dup representation? [ rep-size ] [ heap-size ] if ;
+
+:: memory-offset-immediate? ( imm type -- ? )
+    type access-size :> size
     imm 9 >signed imm = :> unscaled?
     imm 0 >= imm size mod zero? and
     imm size /i dup 12 bits = and
     unscaled? or ;
 
-:: memory-offset ( reg imm rep scratch -- operand )
-    imm rep memory-offset-immediate?
+:: memory-offset ( reg imm type scratch -- operand )
+    imm type memory-offset-immediate?
     [ reg imm [+] ] [ reg imm scratch extend-offset-with ] if ;
 
+: signed-add/sub-immediate? ( n -- ? )
+    dup integer? [
+        dup 0 < [ neg ] when add/sub-immediate?
+    ] [ drop f ] if ;
+
 :: %add-offset ( DST SRC offset -- )
-    offset add/sub-immediate?
-    [ DST SRC offset ADD ]
-    [ temp offset (%load-immediate) DST SRC temp ADD ] if ;
+    {
+        { [ offset add/sub-immediate? ] [ DST SRC offset ADD ] }
+        { [ offset 0 < offset neg add/sub-immediate? and ] [ DST SRC offset neg SUB ] }
+        [ temp offset (%load-immediate) DST SRC temp ADD ]
+    } cond ;
 
 :: %sub-offset ( DST SRC offset -- )
-    offset add/sub-immediate?
-    [ DST SRC offset SUB ]
-    [ temp offset (%load-immediate) DST SRC temp SUB ] if ;
+    {
+        { [ offset add/sub-immediate? ] [ DST SRC offset SUB ] }
+        { [ offset 0 < offset neg add/sub-immediate? and ] [ DST SRC offset neg ADD ] }
+        [ temp offset (%load-immediate) DST SRC temp SUB ]
+    } cond ;
 
 : loc>operand ( loc -- operand )
     [ ds-loc? DS RS ? ] [ n>> cells neg extend-offset ] bi ;
@@ -183,25 +203,39 @@ M:: arm.64 %dispatch ( SRC TEMP -- )
     temp dup SRC [+] LDR
     temp BR ;
 
-M: arm.64 %slot 2drop [+] LDR ;
+:: (%slot-operand) ( OBJ SLOT scale tag -- operand )
+    tag 0 = [
+        OBJ SLOT scale <LSL*> [+]
+    ] [
+        temp OBJ tag %sub-offset
+        temp SLOT scale <LSL*> [+]
+    ] if ;
+
+M: arm.64 %slot (%slot-operand) LDR ;
 M: arm.64 %slot-imm slot-offset extend-offset LDR ;
-M: arm.64 %set-slot 2drop [+] STR ;
+M: arm.64 %set-slot (%slot-operand) STR ;
 M: arm.64 %set-slot-imm slot-offset extend-offset STR ;
 
 M: arm.64 %add ADDS ;
-M: arm.64 %add-imm ADDS ;
+M: arm.64 %add-imm dup 0 < [ neg SUBS ] [ ADDS ] if ;
 M: arm.64 %sub SUBS ;
-M: arm.64 %sub-imm SUBS ;
+M: arm.64 %sub-imm dup 0 < [ neg ADDS ] [ SUBS ] if ;
 M: arm.64 %mul MUL ;
 M: arm.64 %mneg MNEG ;
 
 M:: arm.64 %mul-imm ( DST SRC1 src2 -- )
-    src2 2 > src2 1 - power-of-2? and [
-        DST SRC1 SRC1 src2 1 - log2 <LSL> ADD
-    ] [
-        temp src2 (%load-immediate)
-        DST SRC1 temp MUL
-    ] if ;
+    {
+        { [ src2 2 > src2 1 - power-of-2? and ] [
+            DST SRC1 SRC1 src2 1 - log2 <LSL> ADD
+        ] }
+        { [ src2 0 < src2 neg power-of-2? and ] [
+            DST SRC1 src2 neg log2 <LSL> NEG
+        ] }
+        [
+            temp src2 (%load-immediate)
+            DST SRC1 temp MUL
+        ]
+    } cond ;
 
 M: arm.64 %and AND ;
 M: arm.64 %and-imm AND ;
@@ -850,14 +884,24 @@ M: arm.64 %convert-integer
     [ [ 0 ] dip heap-size 8 * ] [ c-type-signed ] bi
     [ SBFX ] [ UBFX ] if ;
 
-:: (%memory) ( BASE DISP scale offset -- operand )
-    temp BASE offset ADD
-    temp DISP scale <LSL*> [+] ;
+:: (%memory) ( BASE DISP scale offset type -- operand )
+    type access-size log2 :> sh
+    scale 0 = scale sh = or [
+        offset 0 = [
+            BASE DISP scale <LSL*> [+]
+        ] [
+            temp BASE offset %add-offset
+            temp DISP scale <LSL*> [+]
+        ] if
+    ] [
+        temp BASE DISP scale <LSL> ADD
+        offset 0 = [ temp [] ] [ temp offset type temp2 memory-offset ] if
+    ] if ;
 
-M: arm.64 %load-memory or* [ (%memory) ] dip LDR* ;
-M: arm.64 %load-memory-imm or* [ extend-offset ] dip LDR* ;
-M: arm.64 %store-memory or* [ (%memory) ] dip STR* ;
-M: arm.64 %store-memory-imm or* [ extend-offset ] dip STR* ;
+M: arm.64 %load-memory or* [ (%memory) ] keep LDR* ;
+M: arm.64 %load-memory-imm or* [ temp memory-offset ] keep LDR* ;
+M: arm.64 %store-memory or* [ (%memory) ] keep STR* ;
+M: arm.64 %store-memory-imm or* [ temp memory-offset ] keep STR* ;
 
 M:: arm.64 %alien-global ( DST symbol library -- )
     dlsym-literal-table get [
@@ -879,22 +923,30 @@ M:: arm.64 %allot ( DST size class TEMP -- )
     temp DST [] STR
     DST dup class type-number ADD ;
 
-:: (%write-barrier) ( CARD TEMP -- )
+:: (%write-barrier) ( ADDR CARD TEMP -- )
+    CARD ADDR card-bits LSR
+    TEMP temp2 VM vm-cards-offset-offset [+] LDP
     temp card-mark MOV
-    CARD dup card-bits LSR
-    TEMP VM vm-cards-offset-offset [+] LDR
     temp TEMP CARD [+] STRB
     CARD dup deck-bits card-bits - LSR
-    TEMP VM vm-decks-offset-offset [+] LDR
-    temp TEMP CARD [+] STRB ;
+    temp temp2 CARD [+] STRB ;
 
 M:: arm.64 %write-barrier ( SRC SLOT scale tag CARD TEMP -- )
-    CARD SRC SLOT ADD
-    CARD TEMP (%write-barrier) ;
+    tag 0 = [
+        CARD SRC SLOT scale <LSL> ADD
+    ] [
+        CARD SRC tag %sub-offset
+        CARD dup SLOT scale <LSL> ADD
+    ] if
+    CARD dup TEMP (%write-barrier) ;
 
 M:: arm.64 %write-barrier-imm ( SRC slot tag CARD TEMP -- )
-    CARD SRC slot tag slot-offset %add-offset
-    CARD TEMP (%write-barrier) ;
+    slot 0 1 between? [
+        SRC CARD TEMP (%write-barrier)
+    ] [
+        CARD SRC slot tag slot-offset %add-offset
+        CARD dup TEMP (%write-barrier)
+    ] if ;
 
 M:: arm.64 %check-nursery-branch ( label size cc TEMP1 TEMP2 -- )
     TEMP1 VM vm-nursery-here-offset [+] LDR
@@ -929,24 +981,33 @@ M: arm.64 %safepoint SAFEPOINT dup [] STR ;
         ${ cc/= NE }
     } at ;
 
+: (%cmp-imm) ( SRC1 imm -- )
+    dup 0 < [ neg CMN ] [ CMP ] if ; inline
+
 M: arm.64 %compare [ CMP ] [ cc>cond ] [ %boolean ] tri* ;
 
-: (%compare-imm) ( SRC1 src2 -- ) [ tag-fixnum ] [ \ f type-number ] if* CMP ;
+: (%compare-imm) ( SRC1 src2 -- ) [ tag-fixnum ] [ \ f type-number ] if* (%cmp-imm) ; inline
 
 M: arm.64 %compare-imm [ (%compare-imm) ] [ cc>cond ] [ %boolean ] tri* ;
-M: arm.64 %compare-integer-imm %compare ;
+M: arm.64 %compare-integer-imm [ (%cmp-imm) ] [ cc>cond ] [ %boolean ] tri* ;
+
+: (%test-imm) ( SRC1 src2 -- )
+    dup logical-64-bit-immediate? [ TST ] [
+        [ temp ] dip (%load-immediate) temp TST
+    ] if ; inline
+
+M: arm.64 %test [ TST ] [ cc>cond ] [ %boolean ] tri* ;
+M: arm.64 %test-imm [ (%test-imm) ] [ cc>cond ] [ %boolean ] tri* ;
 
 :: %csel-float<> ( DST TEMP -- )
     DST TEMP (%boolean)
-    3 insns BEQ
-    2 insns BVS
-    DST TEMP MOV ;
+    TEMP TEMP DST NE CSEL
+    DST TEMP DST VC CSEL ;
 
 :: %csel-float/<> ( DST TEMP -- )
     DST TEMP (%boolean)
-    2 insns BEQ
-    2 insns BVC
-    DST TEMP MOV ;
+    DST TEMP DST EQ CSEL
+    DST TEMP DST VS CSEL ;
 
 :: (%compare-float) ( DST cc TEMP -- )
     cc {
@@ -969,8 +1030,34 @@ M: arm.64 %compare-integer-imm %compare ;
 M: arm.64 %compare-float-ordered [ [ >D ] bi@ FCMPE ] 2dip (%compare-float) ;
 M: arm.64 %compare-float-unordered [ [ >D ] bi@ FCMP ] 2dip (%compare-float) ;
 M: arm.64 %compare-branch [ CMP ] dip cc>cond B.cond ;
-M: arm.64 %compare-imm-branch [ (%compare-imm) ] dip cc>cond B.cond ;
-M: arm.64 %compare-integer-imm-branch %compare-branch ;
+
+M:: arm.64 %compare-imm-branch ( label SRC1 src2 cc -- )
+    src2 0 = cc { cc= cc/= } member-eq? and [
+        SRC1 label cc cc= eq? [ CBZ ] [ CBNZ ] if
+    ] [
+        SRC1 src2 (%compare-imm)
+        label cc cc>cond B.cond
+    ] if ;
+
+M:: arm.64 %compare-integer-imm-branch ( label SRC1 src2 cc -- )
+    src2 0 = cc { cc= cc/= } member-eq? and [
+        SRC1 label cc cc= eq? [ CBZ ] [ CBNZ ] if
+    ] [
+        SRC1 src2 (%cmp-imm)
+        label cc cc>cond B.cond
+    ] if ;
+
+M:: arm.64 %test-branch ( label SRC1 SRC2 cc -- )
+    SRC1 SRC2 eq? cc { cc= cc/= } member-eq? and [
+        SRC1 label cc cc= eq? [ CBZ ] [ CBNZ ] if
+    ] [
+        SRC1 SRC2 TST
+        label cc cc>cond B.cond
+    ] if ;
+
+M:: arm.64 %test-imm-branch ( label SRC1 src2 cc -- )
+    SRC1 src2 (%test-imm)
+    label cc cc>cond B.cond ;
 
 : %branch-float<> ( label -- )
     3 insns BEQ
@@ -1242,13 +1329,15 @@ M: arm.64 enable-cpu-features
     enable-bit-count
     enable-bit-test ;
 
-M: arm.64 complex-addressing? f ; ! could be t
+M: arm.64 complex-addressing? t ;
 M: arm.64 integer-float-needs-stack-frame? f ;
 M: arm.64 fused-unboxing? t ;
+M: arm.64 test-instruction? t ;
 
-M: arm.64 immediate-arithmetic? add/sub-immediate? ;
+M: arm.64 immediate-arithmetic? signed-add/sub-immediate? ;
 M: arm.64 immediate-bitwise? logical-64-bit-immediate? ;
-M: arm.64 immediate-comparand? add/sub-immediate? ;
+M: arm.64 immediate-comparand?
+    dup fixnum? [ signed-add/sub-immediate? ] [ not ] if ;
 M: arm.64 immediate-store?
     {
         { [ dup fixnum? ] [ tag-fixnum 16 unsigned-immediate? ] }
@@ -1296,13 +1385,20 @@ M: arm.64 %unary-vector-function-reps
     ] [ DST SRC rep >shape CLZv ] if ;
 
 :: %reduce-vector ( DST SRC op rep -- )
-    fp-temp SRC 16B MOVv
-    rep rep-length 1 - <iota> [| i |
-        fp-temp2 SRC i 1 + rep >size <vector-element> rep >shape DUP
-        fp-temp fp-temp fp-temp2 rep
-        op "min-element" = [ %min-vector ] [ %max-vector ] if
-    ] each
-    DST fp-temp 16B MOVv ;
+    rep int-vector-rep? [
+        op "min-element" =
+        [ fp-temp SRC rep [ SMINV ] [ UMINV ] signed/unsigned ]
+        [ fp-temp SRC rep [ SMAXV ] [ UMAXV ] signed/unsigned ] if
+        DST fp-temp 0 rep >size <vector-element> rep >shape DUP
+    ] [
+        fp-temp SRC 16B MOVv
+        rep rep-length 1 - <iota> [| i |
+            fp-temp2 SRC i 1 + rep >size <vector-element> rep >shape DUP
+            fp-temp fp-temp fp-temp2 rep
+            op "min-element" = [ %min-vector ] [ %max-vector ] if
+        ] each
+        DST fp-temp 16B MOVv
+    ] if ;
 
 M:: arm.64 %unary-vector-function ( DST SRC op rep -- )
     op {
@@ -1361,9 +1457,14 @@ M:: arm.64 %binary-vector-function ( DST A B op rep -- )
 
 M: arm.64 %fma-vector-reps float-vector-reps ;
 M:: arm.64 %fma-vector ( DST A B C rep -- )
-    fp-temp C 16B MOVv
-    fp-temp A B rep >shape FMLAv
-    DST fp-temp 16B MOVv ;
+    DST A eq? not DST B eq? not and [
+        DST C eq? [ DST C 16B MOVv ] unless
+        DST A B rep >shape FMLAv
+    ] [
+        fp-temp C 16B MOVv
+        fp-temp A B rep >shape FMLAv
+        DST fp-temp 16B MOVv
+    ] if ;
 
 M: arm.64 %mul-wide-vector-reps
     { char-16-rep uchar-16-rep short-8-rep ushort-8-rep int-4-rep uint-4-rep } ;
@@ -1373,6 +1474,11 @@ M:: arm.64 %mul-wide-vector ( DST A B high? rep -- )
 
 M: arm.64 %blend-vector-reps vector-reps ;
 M:: arm.64 %blend-vector ( DST MASK YES NO rep -- )
-    fp-temp MASK 16B MOVv
-    fp-temp YES NO 16B BSLv
-    DST fp-temp 16B MOVv ;
+    DST YES eq? not DST NO eq? not and [
+        DST MASK eq? [ DST MASK 16B MOVv ] unless
+        DST YES NO 16B BSLv
+    ] [
+        fp-temp MASK 16B MOVv
+        fp-temp YES NO 16B BSLv
+        DST fp-temp 16B MOVv
+    ] if ;
