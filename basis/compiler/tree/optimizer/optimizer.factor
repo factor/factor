@@ -34,10 +34,12 @@ SYMBOL: check-optimizer?
             unbox-tuples
         ] when
         apply-identities
-        compute-def-use
+        compute-defs
         remove-dead-code
         ?check
-        compute-def-use
-        optimize-modular-arithmetic
+        dup run-modular-arithmetic? [
+            compute-def-use
+            optimize-modular-arithmetic
+        ] when
         finalize
     ] with-scope ;

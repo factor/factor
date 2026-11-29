@@ -82,11 +82,16 @@ SYMBOL: history
 
 :: inline-word ( #call word -- ? )
     word already-inlined? [ f ] [
-        #call word splicing-body [
+        #call body>> #call method>> not and [
             word add-to-history
-            #call body<<
             #call propagate-body
-        ] [ f ] if*
+        ] [
+            #call word splicing-body [
+                word add-to-history
+                #call f >>method swap >>body
+                propagate-body
+            ] [ f ] if*
+        ] if
     ] if ;
 
 : always-inline-word? ( word -- ? )
@@ -110,7 +115,7 @@ SYMBOL: history
 : inline-custom ( #call word -- ? )
     [ dup ] [ dup custom-inlining? [ depend-on-custom-inlining ] keep ] bi*
     call( #call -- word/quot/f )
-    object swap eliminate-dispatch ;
+    dup [ object swap eliminate-dispatch ] [ 2drop f ] if ;
 
 : (do-inlining) ( #call word -- ? )
     {
@@ -125,5 +130,8 @@ SYMBOL: history
 : do-inlining ( #call word -- ? )
     [
         dup custom-inlining? [ 2dup inline-custom ] [ f ] if
-        [ 2drop t ] [ (do-inlining) ] if
+        [ 2drop t ] [
+            over [ (do-inlining) ] dip swap
+            [ drop t ] [ undo-inlining ] if
+        ] if
     ] with-scope ;

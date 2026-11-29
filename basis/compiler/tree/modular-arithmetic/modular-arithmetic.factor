@@ -197,6 +197,9 @@ M: #call optimize-modular-arithmetic*
 
 M: node optimize-modular-arithmetic* ;
 
+: run-modular-arithmetic? ( nodes -- ? )
+    [ dup #call? [ low-order-word? ] [ drop f ] if ] contains-node? ;
+
 : optimize-modular-arithmetic ( nodes -- nodes' )
     dup compute-modular-candidates compute-modular-values
     modular-values get null? [

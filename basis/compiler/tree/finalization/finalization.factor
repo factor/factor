@@ -1,10 +1,10 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors assocs classes classes.builtin
+USING: accessors arrays assocs classes classes.builtin
 classes.singleton classes.tuple combinators
 combinators.short-circuit compiler.tree
 compiler.tree.combinators compiler.tree.late-optimizations fry
-kernel math.partial-dispatch memoize sequences
+kernel locals math.partial-dispatch memoize namespaces sequences
 stack-checker.dependencies words ;
 IN: compiler.tree.finalization
 
@@ -14,8 +14,22 @@ GENERIC: finalize* ( node -- nodes )
 
 : splice-final ( quot -- nodes ) splice-quot finalize ;
 
+SYMBOL: predicate-expansion-cache
+
+:: (splice-predicate) ( word -- nodes )
+    word def>> :> def
+    predicate-expansion-cache get [| cache |
+        word cache at :> entry
+        entry [ entry first def eq? ] [ f ] if
+        [ entry second ] [
+            def splice-final :> nodes
+            def nodes 2array word cache set-at
+            nodes
+        ] if
+    ] [ def splice-final ] if* ;
+
 : splice-predicate ( word -- nodes )
-    [ +definition+ depends-on ] [ def>> splice-final ] bi ;
+    [ +definition+ depends-on ] [ (splice-predicate) ] bi ;
 
 M: #copy finalize* drop f ;
 

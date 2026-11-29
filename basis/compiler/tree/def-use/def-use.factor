@@ -45,7 +45,8 @@ ERROR: multiple-defs-error ;
 : use-values ( node values -- )
     def-use get '[ _ (def-of) uses>> push ] with each ;
 
-: defined-by ( value -- node ) def-of node>> ;
+: defined-by ( value -- node )
+    def-use get (def-of) dup definition? [ node>> ] when ;
 
 GENERIC: node-uses-values ( node -- values )
 
@@ -72,6 +73,23 @@ M: node node-defs-values out-d>> ;
 : node-def-use ( node -- )
     [ dup node-uses-values use-values ]
     [ dup node-defs-values def-values ] bi ;
+
+: (def-node) ( node value def-use -- )
+    2dup key? [
+        multiple-defs-error
+    ] [
+        set-at
+    ] if ; inline
+
+: def-node-values ( node values -- )
+    def-use get '[ _ (def-node) ] with each ;
+
+: node-def-only ( node -- )
+    dup node-defs-values def-node-values ;
+
+: compute-defs ( node -- node )
+    H{ } clone def-use set
+    dup [ node-def-only ] each-node ;
 
 : compute-def-use ( node -- node )
     H{ } clone def-use set

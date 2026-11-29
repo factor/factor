@@ -172,10 +172,13 @@ M: object apply-object push-literal ;
     ] [ word unknown-macro-input ] if ;
 
 :: declare-input-effects ( word -- )
-    H{ } clone :> variables
-    V{ } clone :> branches
-    word stack-effect in>> <reversed> [| in n |
-        in ?quotation-effect [| effect |
-            word effect variables branches n declare-effect-d
-        ] when*
-    ] each-index ;
+    word stack-effect in>> :> ins
+    ins [ ?quotation-effect ] any? [
+        H{ } clone :> variables
+        V{ } clone :> branches
+        ins <reversed> [| in n |
+            in ?quotation-effect [| effect |
+                word effect variables branches n declare-effect-d
+            ] when*
+        ] each-index
+    ] when ;
