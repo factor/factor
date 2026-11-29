@@ -139,6 +139,7 @@ void factor_vm::primitive_dlsym() {
 
   if (to_boolean(library.value())) {
     dll* d = untag_check<dll>(library.value());
+    ensure_dll_open(d);
 
     if (d->handle == NULL)
       ctx->replace(false_object);
@@ -151,7 +152,9 @@ void factor_vm::primitive_dlsym() {
 // close a native library handle
 void factor_vm::primitive_dlclose() {
   dll* d = untag_check<dll>(ctx->pop());
-  if (d->handle != NULL) {
+  if (d->handle == dll_unopened_sentinel()) {
+    d->handle = NULL;
+  } else if (d->handle != NULL) {
     ffi_dlclose(d);
     // Cached addresses into the closed library are now dangling.
     dlsym_cache.clear();
@@ -160,9 +163,11 @@ void factor_vm::primitive_dlclose() {
 
 void factor_vm::primitive_dll_validp() {
   cell library = ctx->peek();
-  if (to_boolean(library))
-    ctx->replace(tag_boolean(untag_check<dll>(library)->handle != NULL));
-  else
+  if (to_boolean(library)) {
+    dll* d = untag_check<dll>(library);
+    ensure_dll_open(d);
+    ctx->replace(tag_boolean(d->handle != NULL));
+  } else
     ctx->replace(special_objects[OBJ_CANONICAL_TRUE]);
 }
 

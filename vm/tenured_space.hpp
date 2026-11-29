@@ -2,14 +2,30 @@ namespace factor {
 
 struct tenured_space : free_list_allocator<object> {
   object_start_map starts;
+  bool starts_valid;
 
-  tenured_space(cell size, cell start)
-      : free_list_allocator<object>(size, start), starts(size, start) {}
+  tenured_space(cell size, cell start, bool lazy_starts = false)
+      : free_list_allocator<object>(size, start),
+        starts(size, start, !lazy_starts),
+        starts_valid(!lazy_starts) {}
+
+  void ensure_starts_valid() {
+    if (starts_valid)
+      return;
+    starts.clear_object_start_offsets();
+    auto recorder = [&](object* obj, cell size) {
+      (void)size;
+      starts.record_object_start_offset(obj);
+    };
+    iterate(recorder, no_fixup());
+    starts_valid = true;
+  }
 
   object* allot(cell dsize) {
     object* obj = free_list_allocator<object>::allot(dsize);
     if (obj) {
-      starts.record_object_start_offset(obj);
+      if (starts_valid)
+        starts.record_object_start_offset(obj);
       return obj;
     }
     return NULL;
@@ -33,6 +49,7 @@ struct tenured_space : free_list_allocator<object> {
   }
 
   void sweep() {
+    ensure_starts_valid();
     free_list_allocator<object>::sweep();
     starts.update_for_sweep(&this->state);
   }

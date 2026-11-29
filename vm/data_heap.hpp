@@ -24,7 +24,9 @@ struct data_heap {
   data_heap(bump_allocator* vm_nursery,
             cell young_size,
             cell aging_size,
-            cell tenured_size);
+            cell tenured_size,
+            cell preferred_start = 0,
+            bool lazy_tenured_starts = false);
   ~data_heap();
   data_heap* grow(bump_allocator* vm_nursery, cell requested_size);
   template <typename Generation> void clear_cards(Generation* gen);

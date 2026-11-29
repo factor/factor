@@ -4,6 +4,21 @@ static const cell image_magic = 0x0f0e0d0c;
 // Integer arithmetic now normalizes results; old compiled code is incompatible.
 static const cell image_version = 5;
 
+// Flag in image_header::reserved_4 (when version4_escape == 0) indicating that
+// non-base aliens are pre-expired and DLL handles hold dll_unopened_sentinel.
+// Old v5 VMs ignore reserved_4 and run full fixup_heaps normally.
+static const cell image_flag_pre_fixed = 1;
+
+#if !defined(WINDOWS) && defined(FACTOR_64)
+// Preferred high virtual addresses for zero-relocation image loading.
+// Must be deck_size (256 KB) aligned with plenty of headroom between data and code.
+static const cell preferred_data_heap_base = (cell)0x60000000000ULL;
+static const cell preferred_code_heap_base = (cell)0x64000000000ULL;
+#else
+static const cell preferred_data_heap_base = 0;
+static const cell preferred_code_heap_base = 0;
+#endif
+
 const size_t STRERROR_BUFFER_SIZE = 1024;
 
 struct embedded_image_footer {

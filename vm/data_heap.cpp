@@ -5,7 +5,9 @@ namespace factor {
 data_heap::data_heap(bump_allocator* vm_nursery,
                      cell young_size_,
                      cell aging_size_,
-                     cell tenured_size_) {
+                     cell tenured_size_,
+                     cell preferred_start,
+                     bool lazy_tenured_starts) {
 
   young_size_ = align(young_size_, deck_size);
   aging_size_ = align(aging_size_, deck_size);
@@ -16,21 +18,23 @@ data_heap::data_heap(bump_allocator* vm_nursery,
   tenured_size = tenured_size_;
 
   cell total_size = young_size + 2 * aging_size + tenured_size + deck_size;
-  seg = new segment(total_size, false);
+  seg = new segment(total_size, false, 0, preferred_start);
 
   cell cards_size = total_size / card_size;
-  cards = new card[cards_size];
+  cards = (card*)calloc(cards_size, 1);
+  if (!cards)
+    fatal_error("Out of memory in data_heap cards", cards_size);
   cards_end = cards + cards_size;
-  memset(cards, 0, cards_size);
 
   cell decks_size = total_size / deck_size;
-  decks = new card_deck[decks_size];
+  decks = (card_deck*)calloc(decks_size, 1);
+  if (!decks)
+    fatal_error("Out of memory in data_heap decks", decks_size);
   decks_end = decks + decks_size;
-  memset(decks, 0, decks_size);
 
   start = align(seg->start, deck_size);
 
-  tenured = new tenured_space(tenured_size, start);
+  tenured = new tenured_space(tenured_size, start, lazy_tenured_starts);
 
   aging = new aging_space(aging_size, tenured->end);
   aging_semispace = new aging_space(aging_size, aging->end);
@@ -50,8 +54,8 @@ data_heap::~data_heap() {
   delete aging;
   delete aging_semispace;
   delete tenured;
-  delete[] cards;
-  delete[] decks;
+  free(cards);
+  free(decks);
 }
 
 data_heap* data_heap::grow(bump_allocator* vm_nursery, cell requested_bytes) {

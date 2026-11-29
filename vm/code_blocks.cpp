@@ -183,28 +183,42 @@ cell factor_vm::compute_dlsym_address(array* parameters,
 
   cell undef = (cell)factor::undefined_symbol;
   undef = toc ? FUNCTION_TOC_POINTER(undef) : FUNCTION_CODE_POINTER(undef);
-  if (d != NULL && !d->handle)
-    return undef;
+  if (d != NULL) {
+    ensure_dll_open(d);
+    if (!d->handle)
+      return undef;
+  }
 
   FACTOR_ASSERT(TAG(symbol) == BYTE_ARRAY_TYPE);
+  void* handle = d ? d->handle : NULL;
+  if (startup_dlsym_cache) {
+    cell cached_val;
+    if (startup_dlsym_cache->find(symbol, handle, toc, cached_val))
+      return cached_val;
+  }
+
   symbol_char* name = alien_offset(symbol);
 
   // dlsym walks the dyld export trie on every call, and the same handful of
   // symbols are re-resolved for every code block that references them.
-  void* handle = d ? d->handle : NULL;
   byte_array* name_bytes = untag<byte_array>(symbol);
   std::string key((const char*)name, untag_fixnum(name_bytes->capacity));
   key.push_back(toc ? '\1' : '\0');
   key.append((const char*)&handle, sizeof(handle));
   auto cached = dlsym_cache.find(key);
-  if (cached != dlsym_cache.end())
+  if (cached != dlsym_cache.end()) {
+    if (startup_dlsym_cache)
+      startup_dlsym_cache->insert(symbol, handle, toc, cached->second);
     return cached->second;
+  }
 
   cell sym = ffi_dlsym(d, name);
   sym = toc ? FUNCTION_TOC_POINTER(sym) : FUNCTION_CODE_POINTER(sym);
   if (!sym)
     return undef;
   dlsym_cache[key] = sym;
+  if (startup_dlsym_cache)
+    startup_dlsym_cache->insert(symbol, handle, toc, sym);
   return sym;
 }
 

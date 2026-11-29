@@ -689,6 +689,7 @@ cell slot_visitor<Fixup>::visit_card(SourceGeneration* gen,
     // Optimization because finding the objects in a memory range is
     // expensive. It helps a lot when tracing consecutive cards.
     cell gen_start_card = (gen->start - heap_base) / card_size;
+    gen->ensure_starts_valid();
     start = gen->starts
         .find_object_containing_card(index - gen_start_card);
   }
@@ -805,6 +806,7 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
           } else if (cached_start != 0 && cached_end == start_addr) {
             start = gen->next_object_after(cached_start);
           } else {
+            gen->ensure_starts_valid();
             start = gen->starts.find_object_containing_card(
                 idx - gen_start_card);
           }

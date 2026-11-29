@@ -82,7 +82,8 @@ bool move_file(const vm_char* path1, const vm_char* path2) {
   return ret == 0;
 }
 
-segment::segment(cell size_, bool executable_p, cell low_guard_size_) {
+segment::segment(cell size_, bool executable_p, cell low_guard_size_,
+                 cell preferred_start) {
   size = size_;
 
   int pagesize = getpagesize();
@@ -90,7 +91,7 @@ segment::segment(cell size_, bool executable_p, cell low_guard_size_) {
 
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
   int prot = PROT_READ | PROT_WRITE;
-  int flags = MAP_ANON | MAP_PRIVATE | MAP_JIT;
+  int flags = MAP_ANON | MAP_PRIVATE | (executable_p ? MAP_JIT : 0);
 #else
   int prot;
   if (executable_p)
@@ -101,7 +102,11 @@ segment::segment(cell size_, bool executable_p, cell low_guard_size_) {
 #endif
 
   cell alloc_size = low_guard_size + pagesize + size;
-  char* array = (char*)mmap(NULL, alloc_size, prot, flags, -1, 0);
+  void* hint = (preferred_start > low_guard_size &&
+                (preferred_start % pagesize) == 0)
+                   ? (void*)(preferred_start - low_guard_size)
+                   : NULL;
+  char* array = (char*)mmap(hint, alloc_size, prot, flags, -1, 0);
 
   if (array == (char*)-1)
     fatal_error("Out of memory in mmap", alloc_size);

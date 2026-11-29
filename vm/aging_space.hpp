@@ -6,6 +6,8 @@ struct aging_space : bump_allocator {
   aging_space(cell size, cell start)
       : bump_allocator(size, start), starts(size, start) {}
 
+  void ensure_starts_valid() {}
+
   object* allot(cell dsize) {
     if (here + dsize > end)
       return NULL;

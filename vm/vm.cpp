@@ -27,7 +27,7 @@ factor_vm::factor_vm(THREADHANDLE thread)
       signal_pipe_output(-1),
       current_sample(0, 0, 0, 0, 0),
       gc_off(false),
-      data(NULL), code(NULL), callbacks(NULL),
+      data(NULL), code(NULL), startup_dlsym_cache(NULL), callbacks(NULL),
       current_gc(NULL),
       current_gc_p(false),
       current_jit_count(0),

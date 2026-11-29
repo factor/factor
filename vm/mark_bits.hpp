@@ -18,16 +18,16 @@ struct mark_bits {
       : size(size),
         start(start),
         bits_size(size / data_alignment / mark_bits_granularity),
-        marked(new cell[bits_size]),
-        forwarding(new cell[bits_size]) {
-    clear_mark_bits();
-    clear_forwarding();
+        marked((cell*)calloc(bits_size, sizeof(cell))),
+        forwarding((cell*)calloc(bits_size, sizeof(cell))) {
+    if (!marked || !forwarding)
+      fatal_error("Out of memory in mark_bits", bits_size * sizeof(cell));
   }
 
   ~mark_bits() {
-    delete[] marked;
+    free(marked);
     marked = NULL;
-    delete[] forwarding;
+    free(forwarding);
     forwarding = NULL;
   }
 

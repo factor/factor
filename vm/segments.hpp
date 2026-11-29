@@ -13,7 +13,8 @@ struct segment {
   cell end;
   cell low_guard_size;
 
-  segment(cell size, bool executable_p, cell low_guard_size = 0);
+  segment(cell size, bool executable_p, cell low_guard_size = 0,
+          cell preferred_start = 0);
   ~segment();
 
   bool underflow_p(cell addr) {

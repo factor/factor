@@ -120,6 +120,7 @@ void factor_vm::collect_compact_impl() {
     forwarder.visit_uninitialized_code_blocks();
 
     // Object start offsets get recomputed by the object_compaction_updater
+    data->tenured->starts_valid = true;
     data->tenured->starts.clear_object_start_offsets();
 
     // Slide everything in tenured space up, and update data and code heap

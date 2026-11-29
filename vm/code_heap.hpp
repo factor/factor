@@ -131,8 +131,14 @@ struct code_heap {
     }
   }
 
-  explicit code_heap(cell size);
+  explicit code_heap(cell size, cell preferred_start = 0);
   ~code_heap();
+  inline void add_block_start_no_invalidate(cell addr) {
+    FACTOR_ASSERT(addr >= allocator->start && addr < allocator->end);
+    cell line = (addr - allocator->start) / data_alignment;
+    block_starts[line / mark_bits_granularity] |=
+        (cell)1 << (line & mark_bits_mask);
+  }
   void add_block_start(cell addr);
   void remove_block_start(cell addr);
   void clear_block_starts_range(cell addr, cell range_size);

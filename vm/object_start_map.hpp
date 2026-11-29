@@ -7,7 +7,7 @@ struct object_start_map {
   card* object_start_offsets;
   card* object_start_offsets_end;
 
-  object_start_map(cell size, cell start);
+  object_start_map(cell size, cell start, bool clear = true);
   ~object_start_map();
 
   cell find_object_containing_card(cell card_index);
