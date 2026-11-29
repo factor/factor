@@ -27,11 +27,50 @@ SYMBOL: loop-optimization-statistics
 : count-loop-event ( key -- ) loop-optimization-statistics get inc-at ;
 
 : loop-motion-barrier? ( insn -- ? )
-    dup gc-map-insn? [ drop t ] [
-        dup loop-call-barrier-insn? [ drop t ] [
-            dup allocation-insn? [ drop t ] [ ##call? ] if
+    dup ##safepoint? [ drop f ] [
+        dup gc-map-insn? [ drop t ] [
+            dup loop-call-barrier-insn? [ drop t ] [
+                dup allocation-insn? [ drop t ] [ ##call? ] if
+            ] if
         ] if
     ] if ;
+
+: loop-managed-pointer-seed? ( insn -- ? )
+    dup ##tagged>integer? swap ##unbox-any-c-ptr? or ;
+
+:: compute-pointer-tainted ( cfg -- tainted )
+    HS{ } clone :> tainted
+    f :> has-seed?!
+    cfg reverse-post-order :> blocks
+    blocks [| bb |
+        bb instructions>> [| insn |
+            insn loop-managed-pointer-seed? [
+                t has-seed?!
+                insn defs-vregs [ tainted adjoin ] each
+            ] [
+                insn uses-vregs [ tainted in? ] any? [
+                    insn defs-vregs [ tainted adjoin ] each
+                ] when
+            ] if
+        ] each
+    ] each
+    has-seed? [
+        "pointer-seed-cfgs" count-loop-event
+        [
+            f :> changed?!
+            blocks [| bb |
+                bb instructions>> [| insn |
+                    insn uses-vregs [ tainted in? ] any? [
+                        insn defs-vregs [
+                            tainted ?adjoin [ t changed?! ] when
+                        ] each
+                    ] when
+                ] each
+            ] each
+            changed?
+        ] loop
+    ] when
+    tainted ;
 
 :: supported-loop? ( loop -- ? )
     loop blocks>> members [| bb |
@@ -53,7 +92,7 @@ SYMBOL: loop-optimization-statistics
         ] [ f ] if
     ] if ;
 
-:: loop-hoist-candidates ( cfg loop -- insns )
+:: loop-hoist-candidates ( cfg loop tainted -- insns )
     HS{ } clone :> selected
     V{ } clone :> result
     ! SSA definitions dominate their uses. RPO and instruction order therefore
@@ -62,10 +101,13 @@ SYMBOL: loop-optimization-statistics
         bb loop blocks>> in? [
             bb instructions>> [| insn |
                 insn loop-speculatable-insn? [
-                    insn uses-vregs [ loop selected invariant-loop-use? ] all? [
-                        insn result push
-                        insn defs-vregs [ selected adjoin ] each
-                    ] when
+                    insn uses-vregs
+                    dup [ tainted in? ] any? not [
+                        [ loop selected invariant-loop-use? ] all? [
+                            insn result push
+                            insn defs-vregs [ selected adjoin ] each
+                        ] when
+                    ] [ drop ] if
                 ] when
             ] each
         ] when
@@ -117,41 +159,38 @@ SYMBOL: loop-optimization-statistics
     "hoisted" loop-optimization-statistics get set-at
     cfg cfg-changed cfg predecessors-changed ;
 
-:: optimize-one-loop ( cfg header -- )
-    cfg needs-loops cfg needs-dominance cfg compute-defs
+:: optimize-one-loop ( cfg header tainted -- changed? )
     header loops get at :> loop
     loop [
         loop supported-loop? [
             loop loop-entering-blocks :> entering
-            entering empty? [ ] [
-                cfg loop loop-hoist-candidates :> chosen
-                chosen empty? [ ] [
+            entering empty? [ f ] [
+                cfg loop tainted loop-hoist-candidates :> chosen
+                chosen empty? [ f ] [
                     loop entering loop-preheader :> preheader
                     cfg loop chosen preheader move-loop-instructions
                     "productive-loops" count-loop-event
+                    t
                 ] if
             ] if
-        ] when
-    ] when ;
+        ] [ f ] if
+    ] [ f ] if ;
 
-! Representation selection can introduce allocation/GC after this pass.
-! Encoded managed-pointer bits (xor/multiply/shift, for example) do not have
-! traceable GC bases. Refuse the entire CFG if either raw-pointer seed is
-! present, rather than relying only on explicit safepoints inside the loop.
-: loop-managed-pointer-seed? ( insn -- ? )
-    dup ##tagged>integer? swap ##unbox-any-c-ptr? or ;
-
-: loop-cfg-has-pointer-seed? ( cfg -- ? )
-    post-order [ instructions>> [ loop-managed-pointer-seed? ] any? ] any? ;
-
-: perform-loop-optimization ( cfg -- )
+:: perform-loop-optimization ( cfg -- )
     H{ } clone loop-optimization-statistics namespaces:set
-    dup loop-cfg-has-pointer-seed? [
-        drop "pointer-seed-cfgs" count-loop-event
+    cfg needs-loops
+    loops get assoc-empty? [
+        cfg compute-pointer-tainted drop
     ] [
-        dup needs-loops
+        cfg compute-pointer-tainted :> tainted
+        cfg needs-dominance
+        cfg compute-defs
         loops get values [ blocks>> cardinality ] sort-by [ header>> ] map
-        [ optimize-one-loop ] with each
+        [| header |
+            cfg header tainted optimize-one-loop [
+                cfg needs-loops cfg needs-dominance cfg compute-defs
+            ] when
+        ] each
     ] if ;
 
 : optimize-loops ( cfg -- )
