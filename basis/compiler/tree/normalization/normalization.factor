@@ -93,7 +93,7 @@ M: node normalize* ;
         H{ } clone rename-map set
         [ (normalize) ] [ nip ] 2bi
         [ <#introduce> prefix ] unless-empty
-        rename-node-values
+        rename-map get assoc-empty? [ rename-node-values ] unless
     ] with-scope ;
 
 M: #alien-callback normalize*

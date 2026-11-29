@@ -160,7 +160,12 @@ M: #alien-node unbox-tuples* dup in-d>> assert-not-unboxed ;
 
 M: #alien-callback unbox-tuples* ;
 
-: unbox-tuples ( nodes -- nodes )
+: has-unboxed-allocations? ( -- ? )
     allocations get escaping-allocations get
-    [ key? ] curry all-values?
-    [ [ unbox-tuples* ] map-nodes ] unless ;
+    2dup [ assoc-size ] same? [ 2drop f ] [
+        '[ [ _ key? not ] [ >boolean ] bi* and ] assoc-any?
+    ] if ;
+
+: unbox-tuples ( nodes -- nodes )
+    has-unboxed-allocations?
+    [ [ unbox-tuples* ] map-nodes ] when ;

@@ -81,8 +81,8 @@ M: #push remove-dead-code*
     [ out-d>> first live-value? ] 1guard ;
 
 : dead-flushable-call? ( #call -- ? )
-    dup flushable-call? [
-        out-d>> [ live-value? not ] all?
+    dup out-d>> [ live-value? not ] all? [
+        flushable-call?
     ] [ drop f ] if ;
 
 : remove-flushable-call ( #call -- node )

@@ -128,7 +128,7 @@ M: #call annotate-node
     dup [ in-d>> ] [ out-d>> ] bi append (annotate-node) ;
 
 : propagate-input-infos ( node infos/f -- )
-    swap in-d>> refine-value-infos ;
+    [ swap in-d>> refine-value-infos ] [ drop ] if* ;
 
 M: #call propagate-after
     ! Annotate the call before its result constrains its own inputs. Otherwise

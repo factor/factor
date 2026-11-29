@@ -66,12 +66,12 @@ DEFER: collect-variables
 : compute-phi-input-infos ( phi-in -- phi-info )
     infer-children-data get
     [
-        '[
-            _ [
+        [
+            [
                 dup +bottom+ eq?
                 [ drop null-info ] [ value-info ] if
-            ] with-variables
-        ] map
+            ] map
+        ] with-variables
     ] 2map ;
 
 : annotate-phi-inputs ( #phi -- )

@@ -225,6 +225,7 @@ DEFER: (value-info-intersect)
 
 : value-info-intersect ( info1 info2 -- info )
     {
+        { [ 2dup eq? ] [ drop ] }
         { [ dup class>> null-class? ] [ nip ] }
         { [ over class>> null-class? ] [ drop ] }
         [ (value-info-intersect) ]
@@ -259,6 +260,7 @@ DEFER: (value-info-union)
 
 : value-info-union ( info1 info2 -- info )
     {
+        { [ 2dup eq? ] [ drop ] }
         { [ dup class>> null-class? ] [ drop ] }
         { [ over class>> null-class? ] [ nip ] }
         [ (value-info-union) ]
@@ -283,13 +285,15 @@ DEFER: value-info<=
     ] if ;
 
 : value-info<= ( info1 info2 -- ? )
-    [ [ object-info ] unless* ] bi@
-    {
-        [ [ class>> ] bi@ class<= ]
-        [ [ interval>> ] bi@ interval-subset? ]
-        [ literals<= ]
-        [ slots<= ]
-    } 2&& ;
+    2dup eq? [ 2drop t ] [
+        [ [ object-info ] unless* ] bi@
+        {
+            [ [ class>> ] bi@ class<= ]
+            [ [ interval>> ] bi@ interval-subset? ]
+            [ literals<= ]
+            [ slots<= ]
+        } 2&&
+    ] if ;
 
 SYMBOL: value-infos
 
@@ -311,8 +315,17 @@ SYMBOL: value-infos
 
 : (refine-value-info) ( info value assoc -- )
     [ resolve-copy ] dip
-    [ assoc-stack [ value-info-intersect ] when* ] 2keep
-    last set-at ;
+    [ assoc-stack ] 2keep
+    pick [
+        [
+            over object-info eq? [ 2drop f ] [
+                2dup eq? [ 2drop f ] [ value-info-intersect ] if
+            ] if
+        ] 2dip
+        pick [ last set-at ] [ 3drop ] if
+    ] [
+        rot drop last set-at
+    ] if ;
 
 : refine-value-info ( info value -- )
     value-infos get (refine-value-info) ;
@@ -356,4 +369,4 @@ SYMBOL: value-infos
     [ <class-info> ] map ;
 
 : word>input-infos ( word -- input-infos/f )
-    "input-classes" word-prop class-infos ;
+    "input-classes" word-prop [ class-infos ] [ f ] if* ;
