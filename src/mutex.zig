@@ -6,8 +6,11 @@ pub const SpinMutex = struct {
     state: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
 
     pub fn lock(self: *SpinMutex) void {
-        while (self.state.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
-            std.atomic.spinLoopHint();
+        while (true) {
+            if (self.state.cmpxchgWeak(0, 1, .acquire, .monotonic) == null) return;
+            while (self.state.load(.monotonic) != 0) {
+                std.atomic.spinLoopHint();
+            }
         }
     }
 

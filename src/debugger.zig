@@ -208,6 +208,10 @@ fn printNestedObj(vm: *FactorVM, obj: Cell, nesting: i32) void {
     }
 
     const tag = layouts.TAG(obj);
+    if (tag >= layouts.type_count) {
+        std.debug.print("<invalid tag {} 0x{x}>", .{ tag, obj });
+        return;
+    }
     switch (@as(layouts.TypeTag, @fromBackingInt(@intCast(@as(u4, @truncate(tag)))))) {
         .fixnum => {
             std.debug.print("{}", .{layouts.untagFixnum(obj)});
@@ -379,6 +383,9 @@ fn dumpRetainstackRaw(vm: *FactorVM) void {
 
 fn printCallstack(vm: *FactorVM) void {
     const ctx = vm.vm_asm.ctx;
+    const FRAME_RETURN_ADDRESS = @import("contexts.zig").FRAME_RETURN_ADDRESS;
+    const arch = @import("builtin").cpu.arch;
+    const linked_frames = arch == .aarch64 or arch == .riscv64 or arch == .riscv32;
     std.debug.print("==== CALL STACK:\n", .{});
     std.debug.print("  callstack_top=0x{x}, callstack_bottom=0x{x}\n", .{ ctx.callstack_top, ctx.callstack_bottom });
     if (ctx.callstack_top < ctx.callstack_bottom) {
@@ -387,20 +394,35 @@ fn printCallstack(vm: *FactorVM) void {
         var frame_addr = ctx.callstack_top;
         var i: usize = 0;
         while (frame_addr < ctx.callstack_bottom and i < 30) : (i += 1) {
-            const ret_addr = @as(*const Cell, @ptrFromInt(frame_addr)).*;
+            const ret_addr = @as(*const Cell, @ptrFromInt(frame_addr + FRAME_RETURN_ADDRESS)).*;
+            if (ret_addr == 0) break;
             std.debug.print("    [{:2}] 0x{x}", .{ i, ret_addr });
             if (vm.code) |code_heap| {
                 if (code_heap.codeBlockForAddress(ret_addr)) |block| {
                     printCodeBlockOwner(block);
-                    const frame_size = block.stackFrameSizeForAddress(ret_addr);
-                    if (frame_size == 0) {
-                        frame_addr += @sizeOf(Cell);
+                    if (linked_frames) {
+                        const next_frame = @as(*const Cell, @ptrFromInt(frame_addr)).*;
+                        if (next_frame <= frame_addr) {
+                            std.debug.print("\n", .{});
+                            break;
+                        }
+                        frame_addr = next_frame;
                     } else {
-                        frame_addr += frame_size;
+                        const frame_size = block.stackFrameSizeForAddress(ret_addr);
+                        frame_addr += if (frame_size == 0) @sizeOf(Cell) else frame_size;
                     }
                 } else {
                     std.debug.print(" (no code block)", .{});
-                    frame_addr += @sizeOf(Cell);
+                    if (linked_frames) {
+                        const next_frame = @as(*const Cell, @ptrFromInt(frame_addr)).*;
+                        if (next_frame <= frame_addr) {
+                            std.debug.print("\n", .{});
+                            break;
+                        }
+                        frame_addr = next_frame;
+                    } else {
+                        frame_addr += @sizeOf(Cell);
+                    }
                 }
             } else {
                 frame_addr += @sizeOf(Cell);
@@ -568,7 +590,7 @@ fn dumpObject(vm: *FactorVM, tagged_addr: Cell) void {
         .tuple => {
             const tuple: *const layouts.Tuple = @ptrFromInt(untagged);
             std.debug.print("  layout: 0x{x}\n", .{tuple.layout});
-            if (layouts.hasTag(tuple.layout, .tuple)) {
+            if (layouts.hasTag(tuple.layout, .array)) {
                 const layout: *const layouts.TupleLayout = @ptrFromInt(layouts.UNTAG(tuple.layout));
                 const size = layouts.untagFixnumUnsigned(layout.size);
                 std.debug.print("  size: {}\n", .{size});
@@ -615,7 +637,13 @@ fn dumpDataHeap(vm: *FactorVM) void {
     var obj_count: usize = 0;
     while (addr < tenured_end) {
         const obj: *const layouts.Object = @ptrFromInt(addr);
-        if ((obj.header & 3) != 0) break;
+        if (obj.isFree()) {
+            const free_size = obj.header & ~@as(Cell, 7);
+            if (free_size == 0) break;
+            addr += free_size;
+            continue;
+        }
+        if ((obj.header & 2) != 0) break;
         const obj_type = obj.getType();
         obj_count += 1;
         std.debug.print("{x:0>16} ", .{addr});
@@ -717,7 +745,13 @@ fn dumpTuples(vm: *FactorVM) void {
     var tuple_count: usize = 0;
     while (addr < tenured_end) {
         const obj: *const layouts.Object = @ptrFromInt(addr);
-        if ((obj.header & 3) != 0) break;
+        if (obj.isFree()) {
+            const free_size = obj.header & ~@as(Cell, 7);
+            if (free_size == 0) break;
+            addr += free_size;
+            continue;
+        }
+        if ((obj.header & 2) != 0) break;
         const obj_type = obj.getType();
         if (obj_type == .tuple) {
             tuple_count += 1;
@@ -749,6 +783,15 @@ fn findRefs(vm: *FactorVM, target: Cell) void {
         const val = @as(*const Cell, @ptrFromInt(addr)).*;
         if (val == target) {
             std.debug.print("  Found at 0x{x} (tenured)\n", .{addr});
+            ref_count += 1;
+        }
+        addr += @sizeOf(Cell);
+    }
+    addr = data_ptr.aging.start;
+    while (addr < data_ptr.aging.here and ref_count < 50) {
+        const val = @as(*const Cell, @ptrFromInt(addr)).*;
+        if (val == target) {
+            std.debug.print("  Found at 0x{x} (aging)\n", .{addr});
             ref_count += 1;
         }
         addr += @sizeOf(Cell);

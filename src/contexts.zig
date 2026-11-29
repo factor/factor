@@ -257,8 +257,8 @@ pub const Context = extern struct {
 pub fn fillStackSeg(top_ptr: Cell, seg: *segments.Segment, pattern: Cell) void {
     if (comptime @import("builtin").mode == .debug) {
         const clear_start = top_ptr + @sizeOf(Cell);
-        const clear_size = seg.end - clear_start;
-        if (clear_size > 0 and clear_start < seg.end) {
+        if (clear_start < seg.end) {
+            const clear_size = seg.end - clear_start;
             const ptr: [*]Cell = @ptrFromInt(clear_start);
             const count = clear_size / @sizeOf(Cell);
             @memset(ptr[0..count], pattern);

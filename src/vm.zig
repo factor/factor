@@ -466,6 +466,7 @@ pub const FactorVM = struct {
     pub fn newContext(self: *Self) !*contexts.Context {
         if (self.unused_contexts.items.len > 0) {
             const reused_ctx = self.unused_contexts.pop().?;
+            errdefer self.unused_contexts.appendAssumeCapacity(reused_ctx);
             reused_ctx.reset();
             if (self.active_contexts.items.len < self.active_contexts.capacity) {
                 std.debug.assert(reused_ctx.active_index == std.math.maxInt(u32));

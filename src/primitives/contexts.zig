@@ -186,6 +186,7 @@ pub export fn primitive_load_locals(vm_asm: *VMAssemblyFields) callconv(.c) void
     // ( n -- )
     // Load n values from datastack to local stack (retain stack)
     const count = layouts.untagFixnum(vm.pop());
+    if (count <= 0) return;
     {
         const ctx = vm.vm_asm.ctx;
         const cell_size = @sizeOf(Cell);

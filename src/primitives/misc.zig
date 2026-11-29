@@ -100,9 +100,12 @@ pub export fn primitive_nano_count(vm_asm: *VMAssemblyFields) callconv(.c) void 
 pub export fn primitive_sleep(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     // ( nanos -- )
-    const nanos = layouts.untagFixnum(vm.pop());
+    const nanos_cell = vm.pop();
+    const nanos_signed: i64 = @import("../fixnum.zig").toSignedCell(vm, nanos_cell);
+    if (nanos_signed <= 0) return;
+    const nanos: u64 = @intCast(nanos_signed);
     if (builtin.os.tag == .windows) {
-        var millis: u64 = @intCast(@divFloor(@max(nanos, 0), 1_000_000));
+        var millis: u64 = nanos / 1_000_000;
         while (millis >= 0xffffffff) {
             @import("../platform.zig").win.Sleep(0xfffffffe);
             millis -= 0xfffffffe;
@@ -110,10 +113,21 @@ pub export fn primitive_sleep(vm_asm: *VMAssemblyFields) callconv(.c) void {
         @import("../platform.zig").win.Sleep(@intCast(millis));
         return;
     }
-    const secs = @divFloor(nanos, 1_000_000_000);
-    const nsecs = @mod(nanos, 1_000_000_000);
-    const ts = std.c.timespec{ .sec = @intCast(secs), .nsec = @intCast(nsecs) };
-    _ = std.c.nanosleep(&ts, null);
+    const secs_u64 = nanos / 1_000_000_000;
+    const nsecs_u64 = nanos % 1_000_000_000;
+    const max_sec: u64 = @intCast(std.math.maxInt(@FieldType(std.c.timespec, "sec")));
+    var req = std.c.timespec{
+        .sec = @intCast(@min(secs_u64, max_sec)),
+        .nsec = @intCast(nsecs_u64),
+    };
+    var rem: std.c.timespec = undefined;
+    while (std.c.nanosleep(&req, &rem) < 0) {
+        if (std.c._errno().* == @backingInt(std.posix.E.INTR)) {
+            req = rem;
+            continue;
+        }
+        break;
+    }
 }
 
 // --- Size ---
@@ -125,13 +139,8 @@ pub export fn primitive_size(vm_asm: *VMAssemblyFields) callconv(.c) void {
     if (layouts.isImmediate(obj)) {
         vm.push(layouts.tagFixnum(0));
     } else {
-        // Use the canonical object-size computation the GC walks the heap with
-        // (layouts.objectVisitInfoFromAddress). The old per-type switch here
-        // fell through to a bare Object header for tuple/bignum/callstack,
-        // reporting ~16 bytes for every tuple and bignum. Matches C++
-        // object_size -> object::size (vm/objects.cpp).
         const size = slot_visitor.objectSize(layouts.UNTAG(obj));
-        vm.push(layouts.tagFixnum(@intCast(size)));
+        vm.push(@import("../fixnum.zig").fromUnsignedCell(vm, size));
     }
 }
 

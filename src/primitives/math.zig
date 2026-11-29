@@ -109,58 +109,9 @@ pub export fn primitive_float_to_bignum(vm_asm: *VMAssemblyFields) callconv(.c) 
     const vm = vm_asm.getVM();
     const ctx = vm_asm.ctx;
     const float_cell = ctx.peek();
+    vm.checkTag(float_cell, .float);
     const f = float_mod.untagFloat(float_cell);
-
-    // Handle special cases: NaN, Inf, and values too large for i128
-    const truncated = @trunc(f);
-    if (std.math.isNan(f) or std.math.isInf(f) or
-        truncated < @as(f64, @floatFromInt(std.math.minInt(i128))) or
-        truncated > @as(f64, @floatFromInt(std.math.maxInt(i128))))
-    {
-        const bn = bignum.allocBignumZeroed(vm, 0, false) catch {
-            vm.memoryError();
-        };
-        ctx.replace(layouts.tagBignum(bn));
-        return;
-    }
-
-    const int_val: i128 = @intFromFloat(truncated);
-
-    // Handle zero
-    if (int_val == 0) {
-        const bn = bignum.allocBignumZeroed(vm, 0, false) catch {
-            vm.memoryError();
-        };
-        ctx.replace(layouts.tagBignum(bn));
-        return;
-    }
-
-    // Determine sign and absolute value
-    const negative = int_val < 0;
-    const abs_val: u128 = if (negative) @bitCast(-int_val) else @bitCast(int_val);
-
-    // Count how many bignum digits we need
-    const digit_bits = bignum.DIGIT_BITS;
-    const digit_mask = bignum.DIGIT_MASK;
-
-    var temp = abs_val;
-    var num_digits: Cell = 0;
-    while (temp != 0) : (temp >>= digit_bits) {
-        num_digits += 1;
-    }
-
-    // Allocate bignum
-    const bn = bignum.allocBignum(vm, num_digits, negative) catch {
-        vm.memoryError();
-    };
-
-    // Fill in the digits (little-endian)
-    temp = abs_val;
-    for (0..num_digits) |i| {
-        bn.setDigit(i, @truncate(temp & digit_mask));
-        temp >>= digit_bits;
-    }
-
+    const bn = bignum.fromDouble(vm, f) catch vm.memoryError();
     ctx.replace(layouts.tagBignum(bn));
 }
 
@@ -628,7 +579,7 @@ pub export fn primitive_bignum_bitp(vm_asm: *VMAssemblyFields) callconv(.c) void
     const bit_cell = ctx.pop();
     const bn_cell = ctx.pop();
     const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(ensureBignumCell(vm, bn_cell)));
-    const bit = layouts.untagFixnum(bit_cell);
+    const bit: Fixnum = @intCast(fixnum.toSignedCell(vm, bit_cell));
 
     if (bit < 0) {
         // Negative bit index: sign extension - return true for negative numbers
@@ -918,6 +869,7 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
     const width_cell = ctx.pop();
     const fill_cell = ctx.pop();
     const float_cell = ctx.peek(); // result replaces the float in place
+    vm.checkTag(float_cell, .float);
 
     const value = float_mod.untagFloat(float_cell);
 
@@ -960,10 +912,10 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
         };
     }
     // C++ uses the stream's default precision (6) when no setprecision is done.
-    const prec_arg: c_int = if (precision >= 0) @intCast(precision) else 6;
+    const prec_arg: c_int = if (precision >= 0) @intCast(@min(precision, std.math.maxInt(c_int))) else 6;
     const fmt_buf = [_]u8{ '%', '.', '*', conv, 0 };
 
-    var buf: [256]u8 = undefined;
+    var buf: [512]u8 = undefined;
     const written = if (builtin.os.tag == .windows)
         factor_windows_format_float(&buf, buf.len, &fmt_buf, loc, prec_arg, value)
     else if (builtin.os.tag == .macos or builtin.os.tag == .freebsd)

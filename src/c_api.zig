@@ -22,9 +22,11 @@ const FactorVM = vm_mod.FactorVM;
 const Fixnum = layouts.Fixnum;
 const VMAssemblyFields = vm_mod.VMAssemblyFields;
 
-const PTHREAD_CANCEL_ASYNCHRONOUS = 0; // macOS value (2 is DEFERRED)
+const PTHREAD_CANCEL_ASYNCHRONOUS: c_int = if (builtin.os.tag == .macos or builtin.os.tag == .ios or builtin.os.tag == .freebsd) 0 else 1;
 
 pub extern "c" fn pthread_setcanceltype(ty: c_int, old_ty: ?*c_int) c_int;
+const pthread_mutex_lock = if (builtin.os.tag != .windows) std.c.pthread_mutex_lock else undefined;
+const pthread_mutex_unlock = if (builtin.os.tag != .windows) std.c.pthread_mutex_unlock else undefined;
 
 // Fixnum range (60 bits on 64-bit systems, accounting for 4-bit tag)
 const fixnum_min: Fixnum = std.math.minInt(Fixnum) >> @intCast(layouts.tag_bits);
@@ -66,8 +68,22 @@ var stdin_thread: ?std.Thread = null;
 // Native pthread handle for sending signals
 var stdin_pthread: std.c.pthread_t = undefined;
 
-const SpinMutex = @import("mutex.zig").SpinMutex;
-var stdin_mutex: SpinMutex = .{};
+var stdin_mutex: if (builtin.os.tag != .windows) std.c.pthread_mutex_t else u8 =
+    if (builtin.os.tag != .windows) std.c.PTHREAD_MUTEX_INITIALIZER else 0;
+
+fn writeAllEintr(fd: c_int, data: []const u8) bool {
+    var written: usize = 0;
+    while (written < data.len) {
+        const res = std.c.write(fd, data[written..].ptr, data.len - written);
+        if (res < 0) {
+            if (std.c._errno().* == @backingInt(std.posix.E.INTR)) continue;
+            return false;
+        }
+        if (res == 0) return false;
+        written += @intCast(res);
+    }
+    return true;
+}
 
 // Flag to signal stdin thread to stop
 var stdin_loop_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(true);
@@ -105,8 +121,8 @@ fn stdinLoop() void {
 
         // Read from actual stdin (fd 0)
         while (stdin_loop_running.load(.acquire)) {
-            stdin_mutex.lock();
-            stdin_mutex.unlock();
+            _ = pthread_mutex_lock(&stdin_mutex);
+            _ = pthread_mutex_unlock(&stdin_mutex);
 
             const read_result = std.c.read(0, &buf, buf.len);
             if (read_result < 0) {
@@ -118,15 +134,14 @@ fn stdinLoop() void {
 
             // Write the byte count to size_write (as a native integer)
             var size_val: isize = @intCast(bytes_read);
-            const size_bytes: [*]const u8 = @ptrCast(&size_val);
-            if (std.c.write(@intCast(size_write), size_bytes, @sizeOf(isize)) < 0) {
+            if (!writeAllEintr(size_write, std.mem.asBytes(&size_val))) {
                 stdin_loop_running.store(false, .release);
                 break;
             }
 
             // Write the data to stdin_write
             if (bytes_read > 0) {
-                if (std.c.write(@intCast(stdin_write), buf[0..bytes_read].ptr, bytes_read) < 0) {
+                if (!writeAllEintr(stdin_write, buf[0..bytes_read])) {
                     stdin_loop_running.store(false, .release);
                     break;
                 }
@@ -135,10 +150,6 @@ fn stdinLoop() void {
             break; // Go back to waiting for next control signal
         }
     }
-
-    // Close our ends of the pipes
-    _ = std.c.close(@intCast(stdin_write));
-    _ = std.c.close(@intCast(control_read));
 }
 
 fn safePipe() ?[2]c_int {
@@ -229,21 +240,18 @@ pub export fn close_console() callconv(.c) void {
         control_write = -1;
     }
 
-    // Close stdin_write to unblock any read on stdin_read
-    if (stdin_write >= 0) {
-        _ = std.c.close(stdin_write);
-        stdin_write = -1;
-    }
-
-    // Cancel the thread and wait for it to exit
+    // Cancel the thread and wait for it to exit BEFORE closing the pipe fds
+    // it reads/writes, avoiding double-close races and fd leaks.
     if (stdin_thread != null) {
         _ = std.c.pthread_cancel(stdin_pthread);
         _ = std.c.pthread_join(stdin_pthread, null);
         stdin_thread = null;
     }
 
-    // Close remaining pipes
+    // Close all remaining pipe ends
     if (stdin_read >= 0) _ = std.c.close(stdin_read);
+    if (stdin_write >= 0) _ = std.c.close(stdin_write);
+    if (control_read >= 0) _ = std.c.close(control_read);
     if (size_read >= 0) _ = std.c.close(size_read);
     if (size_write >= 0) _ = std.c.close(size_write);
 
@@ -259,7 +267,7 @@ pub export fn close_console() callconv(.c) void {
 pub export fn lock_console() callconv(.c) void {
     if (builtin.os.tag == .windows) return;
     if (!stdin_thread_initialized_p) return;
-    stdin_mutex.lock();
+    _ = pthread_mutex_lock(&stdin_mutex);
     _ = std.c.pthread_kill(stdin_pthread, .USR2);
 }
 
@@ -267,7 +275,7 @@ pub export fn lock_console() callconv(.c) void {
 pub export fn unlock_console() callconv(.c) void {
     if (builtin.os.tag == .windows) return;
     if (!stdin_thread_initialized_p) return;
-    stdin_mutex.unlock();
+    _ = pthread_mutex_unlock(&stdin_mutex);
 }
 
 pub fn setGlobalVM(vm: *FactorVM) void {
@@ -676,7 +684,7 @@ fn findDlsymRelocation(block: *code_blocks.CodeBlock, return_address: Cell) Dlsy
                     }
                 }
             } else {
-                if (pointer < return_address and offset > best_offset) {
+                if (pointer <= return_address and (!found or offset >= best_offset)) {
                     best_offset = offset;
                     best_param_index = param_index;
                     found = true;

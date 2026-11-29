@@ -109,10 +109,14 @@ pub fn isSafepoint(vm: *vm_mod.FactorVM, addr: Cell) bool {
 // This sets a flag that will be checked at the next safepoint
 pub fn enqueueFep(vm: *vm_mod.FactorVM) !void {
     if (vm.fep_p) {
-        std.debug.print("\nLow-level debugger interrupted, exiting.\n", .{});
+        if (builtin.os.tag != .windows) {
+            const msg = "\nLow-level debugger interrupted, exiting.\n";
+            _ = std.c.write(2, msg.ptr, msg.len);
+            std.c._exit(1);
+        }
         std.process.exit(1);
     }
-    safepoint_fep_p.store(true, .monotonic);
+    safepoint_fep_p.store(true, .release);
     try armSafepoint(vm);
 }
 
@@ -153,9 +157,13 @@ pub fn handleSafepoint(vm: *vm_mod.FactorVM, pc: Cell) !void {
     vm.vm_asm.faulting_p = false;
 
     // Check if a debugger interrupt was requested
-    if (safepoint_fep_p.load(.monotonic)) {
+    if (safepoint_fep_p.load(.acquire)) {
+        // Clear BEFORE entering factorbug() so a debugger 't' (throw/unwind)
+        // cannot leave safepoint_fep_p stuck true for future safepoints.
+        safepoint_fep_p.store(false, .release);
+
         // If profiler is active, stop it before entering debugger
-        if (sampling_profiler_p.load(.monotonic)) {
+        if (sampling_profiler_p.load(.acquire)) {
             endSamplingProfiler(vm);
         }
 
@@ -164,17 +172,14 @@ pub fn handleSafepoint(vm: *vm_mod.FactorVM, pc: Cell) !void {
         // (vm/safepoints.cpp): general_error(ERROR_INTERRUPT, ...). generalError
         // is noreturn (it unwinds to Factor's error handler).
         if (vm.stop_on_ctrl_break) {
-            safepoint_fep_p.store(false, .monotonic);
             vm.generalError(.interrupt, layouts.false_object, layouts.false_object);
         }
 
         // Enter the low-level debugger (Factor Error Protocol)
         vm.factorbug();
-
-        safepoint_fep_p.store(false, .monotonic);
     }
     // Check if sampling profiler wants to record a sample
-    else if (sampling_profiler_p.load(.monotonic)) {
+    else if (sampling_profiler_p.load(.acquire)) {
         const code_heap = vm.code orelse return;
 
         // Verify we're in the code heap
@@ -190,8 +195,12 @@ pub fn handleSafepoint(vm: *vm_mod.FactorVM, pc: Cell) !void {
         recordSample(vm, prolog_p);
     }
 
-    // Disarm again in case SIGALRM re-armed the safepoint during processing.
+    // Disarm in case SIGALRM re-armed during processing, but preserve any
+    // concurrent FEP interrupt that arrived while sampling.
     disarmSafepoint(vm) catch {};
+    if (safepoint_fep_p.load(.acquire)) {
+        armSafepoint(vm) catch {};
+    }
 }
 
 // --- Heap-based growable array for sample callstacks ---
@@ -206,7 +215,7 @@ pub var dropped_callstack_entries: std.atomic.Value(Cell) = std.atomic.Value(Cel
 
 fn sampleCallstackCapacity(samples_per_second: Cell) Cell {
     // ~10s of samples at ~64 frames each, clamped to the hard cap.
-    const want = 10 * samples_per_second * 64;
+    const want = @as(Cell, 10) *| samples_per_second *| @as(Cell, 64);
     return @min(want, MAX_SAMPLE_CALLSTACK_ENTRIES);
 }
 
