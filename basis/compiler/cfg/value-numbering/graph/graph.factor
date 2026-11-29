@@ -15,6 +15,8 @@ SYMBOL: vns>insns
 ! stay local because their definitions may not dominate the current block.
 SYMBOL: constant-instructions
 
+SYMBOL: branch-folded?
+
 : vn>insn ( vn -- insn ) vns>insns get at ;
 
 : vreg>vn ( vreg -- vn ) vregs>vns get [ ] cache ;
@@ -30,3 +32,9 @@ SYMBOL: constant-instructions
     H{ } clone vregs>vns set
     H{ } clone exprs>vns set
     H{ } clone vns>insns set ;
+
+: reset-value-graph ( -- )
+    0 input-expr-counter set
+    vregs>vns get clear-assoc
+    exprs>vns get clear-assoc
+    vns>insns get clear-assoc ;

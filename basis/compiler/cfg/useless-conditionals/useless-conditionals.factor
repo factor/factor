@@ -2,7 +2,7 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors combinators.short-circuit compiler.cfg
 compiler.cfg.instructions compiler.cfg.rpo
-compiler.cfg.utilities kernel sequences vectors ;
+compiler.cfg.utilities kernel namespaces sequences vectors ;
 IN: compiler.cfg.useless-conditionals
 
 : delete-conditional? ( bb -- ? )
@@ -24,10 +24,15 @@ IN: compiler.cfg.useless-conditionals
     [ first skip-empty-blocks 1vector ] change-successors
     instructions>> [ pop* ] [ [ ##branch new-insn ] dip push ] bi ;
 
+SYMBOL: conditionals-changed?
+
 : delete-useless-conditionals ( cfg -- )
-    [
-        [
-            dup delete-conditional? [ delete-conditional ] [ drop ] if
-        ] each-basic-block
-    ]
-    [ cfg-changed ] [ predecessors-changed ] tri ;
+    conditionals-changed? off
+    dup [
+        dup delete-conditional? [
+            conditionals-changed? on
+            delete-conditional
+        ] [ drop ] if
+    ] each-basic-block
+    conditionals-changed? get
+    [ [ cfg-changed ] [ predecessors-changed ] bi ] [ drop ] if ;

@@ -2,8 +2,8 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors arrays assocs compiler.cfg.dataflow-analysis
 compiler.cfg.instructions compiler.cfg.linearization
-compiler.cfg.stacks.local kernel math math.order namespaces
-sequences ;
+compiler.cfg.rpo compiler.cfg.stacks.local kernel math
+math.order namespaces sequences ;
 QUALIFIED: sets
 IN: compiler.cfg.stacks.padding
 
@@ -117,10 +117,18 @@ M: padding join-sets ( sets bb dfa -- set )
 : uniquely-number-instructions ( cfg -- )
     cfg>insns [ swap insn#<< ] each-index ;
 
+: uniquely-number-instructions-fast ( cfg -- )
+    0 swap post-order [
+        instructions>> [
+            dupd insn#<< 1 +
+        ] each
+    ] each drop ;
+
 : (trace-stack-state) ( cfg record-all? -- assoc )
-    record-all-stack-states? set
+    dup record-all-stack-states? set
     H{ } clone stack-record set
-    [ uniquely-number-instructions ] [ compute-padding-sets ] bi
+    [ [ uniquely-number-instructions ] [ uniquely-number-instructions-fast ] if ]
+    [ drop compute-padding-sets ] 2bi
     stack-record get ;
 
 : trace-stack-state ( cfg -- assoc )

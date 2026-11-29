@@ -4,7 +4,7 @@ USING: accessors arrays assocs compiler.cfg compiler.cfg.copy-prop compiler.cfg.
 compiler.cfg.instructions compiler.cfg.predecessors compiler.cfg.rpo
 compiler.cfg.value-numbering.global
 compiler.cfg.utilities kernel locals namespaces sequences
-sequences.deep ;
+vectors ;
 
 USE: compiler.cfg.value-numbering.alien
 USE: compiler.cfg.value-numbering.comparisons
@@ -59,18 +59,25 @@ M: ##load-reference process-instruction
 M: array process-instruction
     [ process-instruction ] map ;
 
+: push-insn/insns ( insn/seq vec -- )
+    over array? [ [ push-insn/insns ] curry each ] [ push ] if ;
+
 : value-numbering-step ( insns -- insns' )
-    init-value-graph
-    [ process-instruction ] map flatten ;
+    vregs>vns get [ reset-value-graph ] [ init-value-graph ] if
+    dup dup length <vector> [
+        '[ process-instruction _ push-insn/insns ] each
+    ] keep swap like ;
 
 : local-value-numbering ( cfg -- )
-    [
-        H{ } clone constant-instructions [
-            [ value-numbering-step ] simple-optimization
-        ] with-variable
-    ]
-    [ cfg-changed ]
-    [ dup predecessors-changed needs-predecessors ] tri ;
+    init-value-graph
+    H{ } clone constant-instructions [
+        branch-folded? off
+        dup [ value-numbering-step ] simple-optimization
+        branch-folded? get
+    ] with-variable [
+        [ cfg-changed ]
+        [ dup predecessors-changed needs-predecessors ] bi
+    ] [ drop ] if ;
 
 ! Keep global reuse opt-in until representative workloads justify its
 ! compile-time cost. Local simplification remains the shared rewrite layer.

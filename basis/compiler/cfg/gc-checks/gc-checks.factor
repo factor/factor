@@ -116,6 +116,8 @@ M: ##box-displaced-alien allocation-size* drop 5 cells ;
 PRIVATE>
 
 : insert-gc-checks ( cfg -- )
-    [ needs-predecessors ]
-    [ blocks-with-gc [ process-block ] each ]
-    [ cfg-changed ] tri ;
+    dup blocks-with-gc [ drop ] [
+        [ [ needs-predecessors ] keep ] dip
+        [ process-block ] each
+        cfg-changed
+    ] if-empty ;
