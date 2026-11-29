@@ -68,7 +68,6 @@ pub const GarbageCollector = struct {
     }
 
     pub fn gcWithSize(self: *Self, op: GCOp, requested_size: Cell) !void {
-        self.vm.syncContextFromRegisters();
         const need_unlock = self.vm.callstackNeedsGuardUnlock() or op == .collect_compact or op == .collect_growing_data_heap;
         const stack_seg = self.vm.vm_asm.ctx.callstack_seg;
         if (need_unlock) {
@@ -784,11 +783,7 @@ test "gc write barrier marks card/deck and dirty list" {
     var vm = try vm_mod.FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
 
     const heap = try data_heap_mod.DataHeap.init(allocator, 4096, 4096, 8192);
     defer heap.deinit();
@@ -818,11 +813,7 @@ test "gc scanCardsGeneration scans aging cards for nursery references" {
     var vm = try vm_mod.FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
 
     const heap = try data_heap_mod.DataHeap.init(allocator, 4096, 4096, 8192);
     defer heap.deinit();
@@ -895,11 +886,7 @@ test "gc scanCards updates tenured slot spanning card" {
     var vm = try vm_mod.FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
 
     const heap = try data_heap_mod.DataHeap.init(allocator, 4096, 4096, 8192);
     defer heap.deinit();
@@ -964,11 +951,7 @@ test "gc copying destination moves nursery object" {
     var vm = try vm_mod.FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
 
     const heap = try data_heap_mod.DataHeap.init(allocator, 4096, 4096, 8192);
     defer heap.deinit();
@@ -1009,11 +992,7 @@ test "gc clearWriteBarrierRange clears cards and decks" {
     var vm = try vm_mod.FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
 
     const heap = try data_heap_mod.DataHeap.init(allocator, 4096, 4096, 8192);
     defer heap.deinit();
@@ -1027,7 +1006,10 @@ test "gc clearWriteBarrierRange clears cards and decks" {
     const range_start = base + vm_mod.card_size;
     const range_end = base + (vm_mod.card_size * 3);
 
-    if (vm.cards_array) |cards| {
+    const cards = heap.cards.cards;
+    const decks = heap.decks.decks;
+
+    {
         const first_card = (range_start - base) >> @intCast(vm_mod.card_bits);
         const last_card = (range_end - base + vm_mod.card_size - 1) >> @intCast(vm_mod.card_bits);
         var ci = first_card;
@@ -1036,7 +1018,7 @@ test "gc clearWriteBarrierRange clears cards and decks" {
         }
     }
 
-    if (vm.decks_array) |decks| {
+    {
         const first_deck = (range_start - base) >> @intCast(vm_mod.deck_bits);
         const last_deck = (range_end - base + vm_mod.deck_size - 1) >> @intCast(vm_mod.deck_bits);
         var di = first_deck;
@@ -1047,7 +1029,7 @@ test "gc clearWriteBarrierRange clears cards and decks" {
 
     sweep_mod.clearWriteBarrierRange(&gc_instance, range_start, range_end);
 
-    if (vm.cards_array) |cards| {
+    {
         const first_card = (range_start - base) >> @intCast(vm_mod.card_bits);
         const last_card = (range_end - base + vm_mod.card_size - 1) >> @intCast(vm_mod.card_bits);
         var ci = first_card;

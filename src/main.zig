@@ -611,8 +611,6 @@ test "passArgsToFactor survives repeated nursery collections" {
     defer {
         vm.gc = null;
         collector.deinit();
-        vm.cards_array = null;
-        vm.decks_array = null;
         vm.deinit();
         heap.deinit();
     }

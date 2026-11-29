@@ -213,11 +213,7 @@ test "toBignum, bignum.fromFixnum and from_signed_8 accept the most negative i64
     const vm = try FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
     // vm.gc stays null, so the nursery must hold every allocation below.
     const heap = try data_heap_mod.DataHeap.init(allocator, 256 * 1024, 64 * 1024, 64 * 1024);
     defer heap.deinit();
@@ -253,11 +249,7 @@ test "32-bit VM FFI conversions preserve signed and unsigned 64-bit values" {
     const vm = try FactorVM.init(std.testing.allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
     const heap = try data_heap_mod.DataHeap.init(std.testing.allocator, 256 * 1024, 64 * 1024, 64 * 1024);
     defer heap.deinit();
     vm.setDataHeap(heap);

@@ -232,9 +232,6 @@ pub const ImageLoader = struct {
     // Code heap free list allocator
     code_free_list: ?*free_list.FreeListAllocator = null,
 
-    // Cached dlopen(null) handle for symbol resolution
-    null_dll_handle: ?*anyopaque = null,
-
     // Cache for dlsym lookups during image fixup (avoids redundant dlsym calls)
     dlsym_cache: std.AutoHashMapUnmanaged(DlsymKey, Cell) = .empty,
     code_writable_open: bool = false,
@@ -427,10 +424,6 @@ pub const ImageLoader = struct {
 
         // Set up the VM's data heap pointer and vm_asm (nursery, cards_offset, etc.)
         self.vm.setDataHeap(heap);
-
-        // Store card/deck arrays for cleanup tracking
-        self.vm.cards_array = heap.cards.cards;
-        self.vm.decks_array = heap.decks.decks;
 
         const tenured_start = heap.tenured.start;
 
@@ -1081,12 +1074,6 @@ pub const ImageLoader = struct {
     }
 
     fn fixupInstructionOperands(self: *Self, block: *CodeBlock, rel_base: Cell, data_offset: Cell, code_offset: Cell) code_blocks_mod.CodeBlockScanFlags {
-        if (self.vm.code) |code| {
-            if (code.isBlockUninitialized(block)) {
-                return .{ .has_literals = false, .has_code_ptrs = false };
-            }
-        }
-
         // Skip if no relocation data
         if (block.relocation == layouts.false_object) return .{ .has_literals = false, .has_code_ptrs = false };
 
@@ -1313,10 +1300,6 @@ pub const ImageLoader = struct {
             self.data_heap_ptr = null;
         }
 
-        // Clear card/deck array refs (already freed by DataHeap.deinit)
-        self.vm.cards_array = null;
-        self.vm.decks_array = null;
-
         // Use the full mmap region for munmap
         if (self.code_mmap_region) |region| {
             _ = platform.munmap(@ptrCast(region.ptr), region.len);
@@ -1434,37 +1417,6 @@ fn resolveDlsym(block: *CodeBlock, param_index: Cell) Cell {
     const params: *const layouts.Array = @ptrFromInt(layouts.UNTAG(block.parameters));
     std.debug.assert(param_index + 1 < layouts.untagFixnumUnsigned(params.capacity));
     return code_blocks_mod.computeDlsymAddress(params, param_index);
-}
-
-// Extract the symbol name from an alien (or byte-array) containing a C string
-pub fn extractSymbolName(alien_or_ba: Cell) [:0]const u8 {
-    const tag = layouts.typeTag(alien_or_ba);
-
-    switch (tag) {
-        .byte_array => {
-            const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(alien_or_ba));
-            // Validate capacity is a tagged fixnum
-            if (!layouts.hasTag(ba.capacity, .fixnum)) {
-                return "";
-            }
-            const len = layouts.untagFixnumUnsigned(ba.capacity);
-            if (len == 0) return "";
-            const data = ba.data();
-            // Find null terminator
-            var end: usize = 0;
-            while (end < len and data[end] != 0) : (end += 1) {}
-            const slice = data[0..end];
-            return @ptrCast(slice);
-        },
-        .alien => {
-            const alien: *const layouts.Alien = @ptrFromInt(layouts.UNTAG(alien_or_ba));
-            // The address field contains the computed address
-            if (alien.address == 0) return "";
-            const ptr: [*:0]const u8 = @ptrFromInt(alien.address);
-            return std.mem.sliceTo(ptr, 0);
-        },
-        else => return "",
-    }
 }
 
 // Relocation types, classes, entries, and CodeBlock are defined in code_blocks.zig

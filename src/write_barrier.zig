@@ -2,7 +2,6 @@ const std = @import("std");
 
 const code_blocks = @import("code_blocks.zig");
 const layouts = @import("layouts.zig");
-const vm_mod = @import("vm.zig");
 
 const Cell = layouts.Cell;
 const CodeBlock = code_blocks.CodeBlock;
@@ -13,85 +12,9 @@ pub const card_mark_mask: u8 = card_points_to_nursery | card_points_to_aging;
 
 pub const card_bits: Cell = 8;
 pub const card_size: Cell = 1 << card_bits; // 256 bytes
-pub const addr_card_mask: Cell = card_size - 1;
 
 pub const deck_bits: Cell = card_bits + 10; // 18 total
 pub const deck_size: Cell = 1 << deck_bits; // 256 KB
-pub const cards_per_deck: Cell = 1 << 10; // 1024 cards per deck
-
-// Convert address to card index
-pub fn addrToCard(addr: Cell) Cell {
-    return addr >> card_bits;
-}
-
-// Convert address to deck index
-pub fn addrToDeck(addr: Cell) Cell {
-    return addr >> deck_bits;
-}
-
-// Card table - tracks cross-generational references in data heap
-pub const CardTable = struct {
-    cards: []u8,
-    decks: []u8,
-    segment_start: Cell,
-
-    const Self = @This();
-
-    pub fn init(allocator: std.mem.Allocator, segment_start: Cell, segment_size: Cell) !Self {
-        const num_cards = (segment_size + card_size - 1) / card_size;
-        const num_decks = (segment_size + deck_size - 1) / deck_size;
-
-        const cards = try allocator.alloc(u8, num_cards);
-        errdefer allocator.free(cards);
-
-        const decks = try allocator.alloc(u8, num_decks);
-        errdefer allocator.free(decks);
-
-        @memset(cards, 0);
-        @memset(decks, 0);
-
-        return Self{
-            .cards = cards,
-            .decks = decks,
-            .segment_start = segment_start,
-        };
-    }
-
-    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
-        allocator.free(self.cards);
-        allocator.free(self.decks);
-    }
-
-    // Mark a card as dirty
-    pub fn markCard(self: *Self, addr: Cell, mark: u8) void {
-        if (addr < self.segment_start) return;
-
-        const offset = addr - self.segment_start;
-        const card_idx = offset / card_size;
-        const deck_idx = offset / deck_size;
-
-        if (card_idx < self.cards.len) {
-            self.cards[card_idx] |= mark;
-        }
-
-        if (deck_idx < self.decks.len) {
-            self.decks[deck_idx] |= mark;
-        }
-    }
-
-    // Check if card is dirty
-    pub fn isCardDirty(self: *const Self, card_idx: usize) bool {
-        if (card_idx >= self.cards.len) return false;
-        return (self.cards[card_idx] & card_mark_mask) != 0;
-    }
-
-    // Clear a card
-    pub fn clearCard(self: *Self, card_idx: usize) void {
-        if (card_idx < self.cards.len) {
-            self.cards[card_idx] = 0;
-        }
-    }
-};
 
 // Code heap remembered sets
 // These track which code blocks may reference young generation objects
@@ -272,18 +195,6 @@ pub const CodeHeapRememberedSets = struct {
         self.refreshHasAny();
     }
 
-    fn removeDirtyIndex(list: *std.ArrayListUnmanaged(usize), index: usize) void {
-        if (list.items.len == 0) return;
-
-        var write_idx: usize = 0;
-        for (list.items) |item| {
-            if (item == index) continue;
-            list.items[write_idx] = item;
-            write_idx += 1;
-        }
-        list.items.len = write_idx;
-    }
-
     // Remove a code block from remembered sets (when it's freed).
     // Only updates the bitsets (O(1)); dirty_blocks lists are left with
     // stale entries that are filtered by isFree() during iteration.
@@ -328,36 +239,6 @@ pub const CodeHeapRememberedSets = struct {
 };
 
 // Tests
-test "card address conversion" {
-    const addr: Cell = 0x1234;
-    const card_idx = addrToCard(addr);
-    const deck_idx = addrToDeck(addr);
-
-    try std.testing.expect(card_idx == 0x12); // 0x1234 >> 8
-    try std.testing.expect(deck_idx == 0); // 0x1234 >> 18
-}
-
-test "card table basic operations" {
-    const allocator = std.testing.allocator;
-
-    const segment_start: Cell = 0x10000;
-    const segment_size: Cell = 1024 * 1024; // 1MB
-
-    var cards = try CardTable.init(allocator, segment_start, segment_size);
-    defer cards.deinit(allocator);
-
-    // Mark a card
-    const test_addr: Cell = segment_start + 0x500;
-    cards.markCard(test_addr, card_points_to_nursery);
-
-    const card_idx = (test_addr - segment_start) / card_size;
-    try std.testing.expect(cards.isCardDirty(card_idx));
-
-    // Clear the card
-    cards.clearCard(card_idx);
-    try std.testing.expect(!cards.isCardDirty(card_idx));
-}
-
 test "code heap remembered sets" {
     const allocator = std.testing.allocator;
 

@@ -232,7 +232,8 @@ pub fn resetTenuredCards(gc: *GC) void {
 pub fn clearWriteBarrierRange(gc: *GC, start: Cell, end: Cell) void {
     if (start >= end) return;
 
-    if (gc.vm.cards_array) |cards| {
+    const cards = gc.heap.cards.cards;
+    {
         const base = gc.heap.segment.start;
         const max_end = base + @as(Cell, @intCast(cards.len)) * vm_mod.card_size;
         const clamped_start = @max(start, base);
