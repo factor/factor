@@ -14,7 +14,8 @@ M: #if child-constraints
     in-d>> first [ =t ] [ =f ] bi 2array ;
 
 M: #dispatch child-constraints
-    children>> length f <repetition> ;
+    [ in-d>> first ] [ children>> length ] bi
+    <iota> [ is-equal-to ] with map ;
 
 ! There is an important invariant here, either no flags are set
 ! in live-branches, exactly one is set, or all are set.

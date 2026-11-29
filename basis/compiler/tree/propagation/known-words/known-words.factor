@@ -240,14 +240,40 @@ generic-comparison-ops [
     ] "outputs" set-word-prop
 ] each
 
+:: exclude-integer-endpoint ( val lit -- constraint/f )
+    val value-info :> info
+    info class>> integer class<= info interval>> interval? and [
+        info interval>> [ from>> ] [ to>> ] bi :> ( from to )
+        from first2 :> ( a closed-a? )
+        to first2 :> ( b closed-b? )
+        {
+            { [ closed-a? a integer? and a lit = and ] [
+                val lit 1 + closed-point to <interval> is-in-interval
+            ] }
+            { [ closed-b? b integer? and b lit = and ] [
+                val from lit 1 - closed-point <interval> is-in-interval
+            ] }
+            [ f ]
+        } cond
+    ] [ f ] if ;
+
+:: eq?-fixnum-constraints ( val lit out -- constraint )
+    val lit is-equal-to out t-->
+    val lit exclude-integer-endpoint [ out f--> 2array ] when* ;
+
 : info-classes-intersect? ( info1 info2 -- ? )
     [ class>> ] bi@ classes-intersect? ;
 
-\ eq? [
-    over value-info literal>> fixnum? [
-        [ value-info literal>> is-equal-to ] dip t-->
-    ] [ 3drop f ] if
-] "constraints" set-word-prop
+:: eq?-constraints ( in1 in2 out -- constraint/f )
+    in2 value-info literal>> dup fixnum? [
+        in1 swap out eq?-fixnum-constraints
+    ] [
+        drop in1 value-info literal>> dup fixnum? [
+            in2 swap out eq?-fixnum-constraints
+        ] [ drop f ] if
+    ] if ;
+
+\ eq? [ eq?-constraints ] "constraints" set-word-prop
 
 \ eq? [
     {
