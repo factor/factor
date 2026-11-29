@@ -37,7 +37,12 @@ ERROR: vregs-shouldn't-interfere vreg1 vreg2 ;
     '[ first2 _ try-eliminate-copy ] each ;
 
 : initial-leaders ( insns -- leaders )
-    [ [ defs-vregs ] [ temp-vregs ] bi append ] map concat unique ;
+    H{ } clone [
+        '[
+            [ defs-vregs ] [ temp-vregs ] bi
+            [ [ dup _ set-at ] each ] bi@
+        ] each
+    ] keep ;
 
 : initial-class-elements ( -- class-elements )
     defs get [ [ dup dup value-of ] dip <vreg-info> 1array ] assoc-map ;
@@ -57,6 +62,12 @@ M: ##phi coalesce-now
     [ dst>> ] [ inputs>> values ] bi zip-scalar
     sort t try-eliminate-copies ;
 
+: eliminatable-copy? ( vreg1 vreg2 -- ? )
+    [ rep-of ] bi@ {
+        [ [ reg-class-of ] same? ]
+        [ [ rep-size ] same? ]
+    } 2&& ;
+
 GENERIC: coalesce-later ( insn -- )
 
 M: insn coalesce-later drop ;
@@ -64,7 +75,9 @@ M: insn coalesce-later drop ;
 M: alien-call-insn coalesce-later drop ;
 
 M: vreg-insn coalesce-later
-    [ defs-vregs ] [ uses-vregs ] bi zip ?first [ , ] when* ;
+    dup defs-vregs ?first [
+        swap uses-vregs ?first [ 2array , ] [ drop ] if*
+    ] [ drop ] if* ;
 
 M: ##copy coalesce-later
     [ dst>> ] [ src>> ] bi 2array , ;
@@ -72,13 +85,7 @@ M: ##copy coalesce-later
 M: ##parallel-copy coalesce-later
     values>> % ;
 
-: eliminatable-copy? ( vreg1 vreg2 -- ? )
-    [ rep-of ] bi@ {
-        [ [ reg-class-of ] same? ]
-        [ [ rep-size ] same? ]
-    } 2&& ;
-
 : coalesce-cfg ( cfg -- )
     cfg>insns-rpo dup init-coalescing
     [ [ [ coalesce-now ] [ coalesce-later ] bi ] each ] { } make
-    [ first2 eliminatable-copy? ] filter f try-eliminate-copies ;
+    [ first2 2dup eliminatable-copy? [ f try-eliminate-copy ] [ 2drop ] if ] each ;
