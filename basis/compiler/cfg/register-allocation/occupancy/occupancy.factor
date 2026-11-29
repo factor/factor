@@ -1,6 +1,7 @@
 ! Copyright (C) 2026 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays kernel locals math sequences sorting vectors ;
+USING: accessors arrays kernel locals math sequences
+sequences.private sorting vectors ;
 IN: compiler.cfg.register-allocation.occupancy
 
 ! Each physical register contains disjoint inclusive ranges. Index individual
@@ -17,19 +18,28 @@ TUPLE: register-occupancy entries serial ;
     entries length :> hi!
     [ lo hi < ] [
         lo hi + 2 /i :> mid
-        mid entries nth second n <
+        mid entries nth-unsafe second n <
         [ mid 1 + lo! ] [ mid hi! ] if
     ] while lo ;
 
+:: insert-entry-in-place ( entry i entries -- )
+    entries length :> len
+    entry entries push
+    len i - [| k |
+        len k - 1 - entries nth-unsafe
+        len k - entries set-nth-unsafe
+    ] each-integer
+    entry i entries set-nth-unsafe ;
+
 :: occupy-ranges ( owner ranges occupancy -- )
     occupancy serial>> :> serial
+    occupancy entries>> :> entries
     ranges [| range |
         range first2 owner serial 4array :> entry
-        occupancy entries>> :> entries
         range first entries occupancy-lower-bound :> i
-        i entries length = [ entry entries push ] [
-            occupancy entry i entries insert-nth >>entries drop
-        ] if
+        i entries length =
+        [ entry entries push ]
+        [ entry i entries insert-entry-in-place ] if
     ] each
     occupancy serial 1 + >>serial drop ;
 
@@ -39,14 +49,25 @@ TUPLE: register-occupancy entries serial ;
 :: occupancy-conflicts ( ranges occupancy -- owners )
     occupancy entries>> :> entries
     entries empty? [ { } ] [
-        V{ } clone :> hits
+        entries length :> len
+        f :> hits!
         ranges [| range |
             range first entries occupancy-lower-bound :> i!
-            [ i entries length < [ i entries nth first range second <= ] [ f ] if ] [
-                i entries nth :> entry
-                hits [ third entry third eq? ] any? [ entry hits push ] unless
+            range second :> rend
+            [ i len < [ i entries nth-unsafe first rend <= ] [ f ] if ] [
+                i entries nth-unsafe :> entry
+                hits [
+                    dup [ third entry third eq? ] any?
+                    [ drop ] [ entry swap push ] if
+                ] [
+                    V{ } clone [ entry swap push ] keep hits!
+                ] if*
                 i 1 + i!
             ] while
         ] each
-        hits [ fourth ] sort-by [ third ] map
+        hits [
+            dup length 1 = [ first third 1array ] [
+                [ fourth ] sort-by [ third ] map
+            ] if
+        ] [ { } ] if*
     ] if ;

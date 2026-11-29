@@ -7,7 +7,7 @@ compiler.cfg.linearization compiler.cfg.liveness compiler.cfg.parallel-copy
 compiler.cfg.predecessors compiler.cfg.register-allocation.rematerialization
 compiler.cfg.registers compiler.cfg.rpo compiler.cfg.ssa.destruction.leaders
 compiler.cfg.utilities cpu.architecture kernel locals make namespaces
-sequences sorting ;
+sequences sets sorting ;
 IN: compiler.cfg.register-allocation.ssa
 
 ! SSA transport and interval mechanics only. Allocators supply all physical
@@ -130,23 +130,35 @@ ERROR: invalid-ssa-fixed-location vreg location ;
         ] each
     ] { } make ;
 
+SYMBOL: edge-live-regs
+
 :: scratch-representation ( reg-class -- rep )
     representations get values [ reg-class-of reg-class = ] filter
     [ rep-size ] sort-by last ;
 
+:: free-edge-register ( reg-class -- reg/f )
+    edge-live-regs get [| live |
+        reg-class registers get at [ live in? not ] find nip
+    ] [ f ] if* ;
+
 :: memory>memory ( source destination -- )
     source rep>> :> rep
     rep reg-class-of :> reg-class
-    reg-class registers get at first :> scratch
-    reg-class scratch-representation :> saved-rep
-    saved-rep scratch-spills get [
-        rep-size cfg get stack-frame>>
-        [ align-spill-area ] [ next-spill-slot ] 2bi
-    ] cache :> slot
-    scratch saved-rep slot ##spill,
-    scratch rep source reg>> ##reload,
-    scratch rep destination reg>> ##spill,
-    scratch saved-rep slot ##reload, ;
+    reg-class free-edge-register [| scratch |
+        scratch rep source reg>> ##reload,
+        scratch rep destination reg>> ##spill,
+    ] [
+        reg-class registers get at first :> scratch
+        reg-class scratch-representation :> saved-rep
+        saved-rep scratch-spills get [
+            rep-size cfg get stack-frame>>
+            [ align-spill-area ] [ next-spill-slot ] 2bi
+        ] cache :> slot
+        scratch saved-rep slot ##spill,
+        scratch rep source reg>> ##reload,
+        scratch rep destination reg>> ##spill,
+        scratch saved-rep slot ##reload,
+    ] if* ;
 
 : ssa>insn ( source destination -- )
     2dup [ reg>> spill-slot? ] both?
@@ -158,11 +170,21 @@ ERROR: invalid-ssa-fixed-location vreg location ;
         ##branch,
     ] { } make ;
 
-: perform-ssa-mappings ( bb to mappings -- )
-    [ 2drop ] [
-        ssa-mapping-instructions insert-basic-block
+:: collect-edge-live-regs ( bb to -- set )
+    HS{ } clone :> live
+    bb machine-live-out values [ dup spill-slot? [ drop ] [ live adjoin ] if ] each
+    to machine-live-in values [ dup spill-slot? [ drop ] [ live adjoin ] if ] each
+    to phi-locations get at [ first dup spill-slot? [ drop ] [ live adjoin ] if ] each
+    live ;
+
+:: perform-ssa-mappings ( bb to mappings -- )
+    mappings empty? [
+        bb to collect-edge-live-regs edge-live-regs [
+            mappings ssa-mapping-instructions
+        ] with-variable :> insns
+        bb to insns insert-basic-block
         cfg get cfg-changed
-    ] if-empty ;
+    ] unless ;
 
 :: resolve-ssa-block ( bb -- )
     bb kill-block?>> [
