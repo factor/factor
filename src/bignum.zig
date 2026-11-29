@@ -286,7 +286,9 @@ pub fn maybeToFixnum(bn: *const Bignum) Cell {
 
 // Allocate bignum in VM nursery
 pub fn allocBignum(vm: *FactorVM, len: Cell, negative: bool) !*Bignum {
-    const total_size = @sizeOf(Bignum) + (len + 1) * @sizeOf(Cell);
+    const words = std.math.add(Cell, len, 1) catch return error.OutOfMemory;
+    const payload_bytes = std.math.mul(Cell, words, @sizeOf(Cell)) catch return error.OutOfMemory;
+    const total_size = std.math.add(Cell, @sizeOf(Bignum), payload_bytes) catch return error.OutOfMemory;
     const tagged = vm.allotObject(.bignum, total_size) orelse return error.OutOfMemory;
     const bn: *Bignum = @ptrFromInt(layouts.UNTAG(tagged));
     bn.initialize(len, negative);
@@ -463,26 +465,28 @@ pub fn fromCell(vm: *FactorVM, n: Cell) !*Bignum {
     return bn;
 }
 
-// Convert bignum to cell (unsigned, may overflow)
+// Convert bignum to cell (two's complement, matching toUint64)
 pub fn toCell(bn: *const Bignum) Cell {
     if (bn.isZero()) return 0;
 
     const len = bn.length();
-    if (len == 1) {
-        return bn.getDigit(0);
-    }
-    if (len == 2) {
-        return (bn.getDigit(1) << DIGIT_BITS) | bn.getDigit(0);
-    }
+    var result: Cell = if (len == 1)
+        bn.getDigit(0)
+    else if (len == 2)
+        (bn.getDigit(1) << DIGIT_BITS) | bn.getDigit(0)
+    else blk: {
+        var acc: Cell = 0;
+        var i: Cell = len;
+        while (i > 0) {
+            i -= 1;
+            acc = (acc << DIGIT_BITS) | bn.getDigit(i);
+        }
+        break :blk acc;
+    };
 
-    var result: Cell = 0;
-
-    var i: Cell = len;
-    while (i > 0) {
-        i -= 1;
-        result = (result << DIGIT_BITS) | bn.getDigit(i);
+    if (bn.isNegative()) {
+        result = 0 -% result;
     }
-
     return result;
 }
 
@@ -2472,7 +2476,9 @@ fn shiftLeft(vm: *FactorVM, x_in: *const Bignum, shift_bits: Cell) !*Bignum {
 
     const x_len = x_in.length();
     const is_neg = x_in.isNegative();
-    const r = try allocBignumZeroed(vm, x_len + digit_shift + 1, is_neg);
+    const out_len_base = std.math.add(Cell, x_len, digit_shift) catch return error.OutOfMemory;
+    const out_len = std.math.add(Cell, out_len_base, 1) catch return error.OutOfMemory;
+    const r = try allocBignumZeroed(vm, out_len, is_neg);
 
     // Re-derive x after potential GC, pre-compute digit slices
     const x: *const Bignum = @ptrFromInt(layouts.UNTAG(x_cell));

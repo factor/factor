@@ -380,7 +380,8 @@ fn clearFPUStatus(ucontext_ptr: *anyopaque) void {
         } else if (builtin.cpu.arch == .aarch64) {
             const ucontext: *MacOS_ucontext_t = @ptrCast(@alignCast(ucontext_ptr));
             const mc: [*]u8 = @ptrCast(ucontext.uc_mcontext);
-            std.mem.writeInt(u32, mc[800..][0..4], 0, .little);
+            const fpsr = std.mem.readInt(u32, mc[800..][0..4], .little);
+            std.mem.writeInt(u32, mc[800..][0..4], fpsr & ~@as(u32, 0x9f), .little);
         }
     } else if (builtin.os.tag == .linux) {
         if (builtin.cpu.arch == .x86_64) {
@@ -591,7 +592,7 @@ test "SIGFPE on a foreign thread without a VM is a fatal error" {
 
 // Synchronous signal handler (SIGILL, etc.)
 fn synchronousSignalHandler(sig: std.posix.SIG, _: *const SiginfoType, ucontext_ptr: ?*anyopaque) callconv(.c) void {
-    if (vm_mod.g_fatal_erroring_p) return;
+    if (vm_mod.g_fatal_erroring_p) fatalErrorInFatalError();
 
     const vm = g_current_vm orelse {
         fatalError("Foreign thread received signal", @backingInt(sig));
@@ -677,9 +678,8 @@ test "macOS ARM64 SIGILL uses ESR rather than stale FPSR flags" {
 fn fepSignalHandler(sig: std.posix.SIG, _: *const SiginfoType, _: ?*anyopaque) callconv(.c) void {
     if (vm_mod.g_fatal_erroring_p) return;
 
-    const vm = g_current_vm orelse {
-        fatalError("Foreign thread received signal", @backingInt(sig));
-    };
+    // SIGINT is process-directed and may be delivered to a non-VM OS thread.
+    const vm = g_current_vm orelse return;
 
     // Best-effort: signal handler context, mprotect failure is non-recoverable
     safepoints.enqueueFep(vm) catch return;
@@ -774,10 +774,6 @@ pub fn dispatchSignal(vm: *vm_mod.FactorVM, sp: *Cell, pc: *Cell, handler: Cell)
     } else {
         dispatchNonResumableSignal(vm, sp, pc, handler, cs_limit);
     }
-
-    // Clear data roots as stack pointers have been modified
-    vm.data_roots.clearRetainingCapacity();
-    vm.code_roots.clearRetainingCapacity();
 }
 
 fn leafSignalHandlerAvailable(vm: *vm_mod.FactorVM) bool {
@@ -948,24 +944,25 @@ pub fn memory_signal_handler_impl() callconv(.c) void {
     };
 
     if (safepoints.isSafepoint(vm, vm.signal_fault_addr)) {
-        // Safepoint hit - handle GC coordination, then return to Factor code.
-        // Must return immediately — falling through to error handling would
-        // corrupt the signal handler's stack frame.
+        // Safepoint hit - handle profiler/FEP coordination. Only return when
+        // dispatched via the resumable signal path; non-resumable safepoints
+        // (e.g. near callstack limit) must raise callstack_overflow instead.
         handleSafepoint(vm, vm.signal_fault_pc);
-        return;
-    }
-
-    // Memory error - determine type and raise Factor error
-    const error_type = addressToError(vm, vm.signal_fault_addr);
-    const fault_addr_cell = math_mod.fromUnsignedCell(vm, vm.signal_fault_addr);
-    generalError(vm, error_type, fault_addr_cell, layouts.false_object);
-
-    // For non-resumable signals, raise a generic signal error
-    if (!vm.signal_resumable) {
-        const ctx = vm.vm_asm.ctx;
-        ctx.fixStacks();
+        if (vm.signal_resumable) {
+            return;
+        }
         generalError(vm, .callstack_overflow, layouts.false_object, layouts.false_object);
     }
+
+    // Determine error type while stack pointers still reflect the fault, then
+    // repair stacks BEFORE allocating fault_addr_cell (fromUnsignedCell can
+    // allocate a bignum and trigger GC).
+    const error_type = addressToError(vm, vm.signal_fault_addr);
+    vm.vm_asm.faulting_p = true;
+    vm.vm_asm.ctx.fixStacks();
+    vm.gc_off = false;
+    const fault_addr_cell = math_mod.fromUnsignedCell(vm, vm.signal_fault_addr);
+    generalError(vm, error_type, fault_addr_cell, layouts.false_object);
 }
 
 pub fn fp_signal_handler_impl() callconv(.c) void {
@@ -981,7 +978,10 @@ pub fn synchronous_signal_handler_impl() callconv(.c) void {
         fatalError("Sync signal handler without VM", 0);
     };
 
-    generalError(vm, .signal, tagFixnum(vm.signal_number), layouts.false_object);
+    // Windows exception codes (e.g. 0xC000001D) exceed 32-bit signed fixnums;
+    // box via fromUnsignedCell (matching vm/errors.cpp).
+    const sig_cell = math_mod.fromUnsignedCell(vm, vm.signal_number);
+    generalError(vm, .signal, sig_cell, layouts.false_object);
 }
 
 // Handle safepoint (GC checkpoint)
@@ -1024,13 +1024,15 @@ pub fn generalError(vm: *vm_mod.FactorVM, error_type: VMError, arg1: Cell, arg2:
     const error_handler_quot = vm.vm_asm.special_objects[@backingInt(objects.SpecialObject.error_handler_quot)];
 
     if (!vm.current_gc_p.load(.monotonic) and error_handler_quot != layouts.false_object) {
-        // Root arg1 and arg2 against GC - allotUninitializedArray can trigger GC
+        // Root arg1 and arg2 against GC - allotArray can trigger GC.
+        // Ensure capacity because generalError can be called from deep JIT paths.
         var rooted_arg1 = arg1;
         var rooted_arg2 = arg2;
+        vm.data_roots.ensureUnusedCapacity(vm.allocator, 2) catch {
+            fatalError("Out of memory rooting error arguments", @backingInt(error_type));
+        };
         vm.data_roots.appendAssumeCapacity(&rooted_arg1);
-        defer _ = vm.data_roots.pop();
         vm.data_roots.appendAssumeCapacity(&rooted_arg2);
-        defer _ = vm.data_roots.pop();
 
         // Allocate error object: 4-element array with [KERNEL_ERROR, error_type, arg1, arg2]
         const error_array = vm.allotArray(4, layouts.false_object) orelse {

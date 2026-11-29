@@ -895,64 +895,39 @@ pub export fn primitive_word(vm_asm: *VMAssemblyFields) callconv(.c) void {
     vm.push(word_cell);
 }
 
+fn pushCodeBlockRange(vm: *FactorVM, entry_point: Cell) void {
+    const start_addr = entry_point;
+    const end_addr: Cell = if (start_addr >= @sizeOf(CodeBlock)) blk: {
+        const block: *const CodeBlock = @ptrFromInt(start_addr - @sizeOf(CodeBlock));
+        break :blk if (!block.isFree()) @intFromPtr(block) + block.size() else start_addr;
+    } else start_addr;
+
+    // Compute both start and end from the same pre-allocation snapshot so a
+    // code-heap compaction during fromUnsignedCell cannot yield (old_start, new_end).
+    vm.replace(math.fromUnsignedCell(vm, start_addr));
+    vm.push(math.fromUnsignedCell(vm, end_addr));
+}
+
 pub export fn primitive_word_code(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     // ( word -- start end )
-    var word_cell = vm.peek();
-
+    const word_cell = vm.peek();
     if (!layouts.hasTag(word_cell, .word)) {
         vm.typeError(.word, word_cell);
     }
-    vm.data_roots.appendAssumeCapacity(&word_cell);
-    defer _ = vm.data_roots.pop();
-
-    var word: *const layouts.Word = @ptrFromInt(layouts.UNTAG(word_cell));
-    var entry = word.entry_point;
-    vm.replace(math.fromUnsignedCell(vm, entry));
-
-    // fromUnsignedCell can allocate a bignum. Re-read the entry point through
-    // the registered word in case a full collection compacted the code heap.
-    word = @ptrFromInt(layouts.UNTAG(word_cell));
-    entry = word.entry_point;
-
-    // Compute end address: code_block_addr + code_block.size()
-    if (entry >= @sizeOf(CodeBlock)) {
-        const block: *const CodeBlock = @ptrFromInt(entry - @sizeOf(CodeBlock));
-        if (!block.isFree()) {
-            vm.push(math.fromUnsignedCell(vm, @intFromPtr(block) + block.size()));
-            return;
-        }
-    }
-    vm.push(math.fromUnsignedCell(vm, entry));
+    const word: *const layouts.Word = @ptrFromInt(layouts.UNTAG(word_cell));
+    pushCodeBlockRange(vm, word.entry_point);
 }
 
 pub export fn primitive_quotation_code(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     // ( quotation -- start end )
-    var quot_cell = vm.peek();
-
+    const quot_cell = vm.peek();
     if (!layouts.hasTag(quot_cell, .quotation)) {
         vm.typeError(.quotation, quot_cell);
     }
-    vm.data_roots.appendAssumeCapacity(&quot_cell);
-    defer _ = vm.data_roots.pop();
-
-    var quot: *const layouts.Quotation = @ptrFromInt(layouts.UNTAG(quot_cell));
-    var entry = quot.entry_point;
-    vm.replace(math.fromUnsignedCell(vm, entry));
-
-    quot = @ptrFromInt(layouts.UNTAG(quot_cell));
-    entry = quot.entry_point;
-
-    // Compute end address: code_block_addr + code_block.size()
-    if (entry >= @sizeOf(CodeBlock)) {
-        const block: *const CodeBlock = @ptrFromInt(entry - @sizeOf(CodeBlock));
-        if (!block.isFree()) {
-            vm.push(math.fromUnsignedCell(vm, @intFromPtr(block) + block.size()));
-            return;
-        }
-    }
-    vm.push(math.fromUnsignedCell(vm, entry));
+    const quot: *const layouts.Quotation = @ptrFromInt(layouts.UNTAG(quot_cell));
+    pushCodeBlockRange(vm, quot.entry_point);
 }
 
 fn testBecomeRoots(profiler_root: bool) !void {

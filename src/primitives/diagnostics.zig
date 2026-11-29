@@ -634,19 +634,13 @@ pub export fn primitive_data_room(vm_asm: *VMAssemblyFields) callconv(.c) void {
         return;
     };
 
-    const data = gc_instance.heap;
-
-    // data_heap_room structure has 14 cells (matching vm/data_heap.hpp and basis/vm/vm.factor):
-    // nursery_size, nursery_occupied, nursery_free,
-    // aging_size, aging_occupied, aging_free,
-    // tenured_size, tenured_occupied, tenured_total_free,
-    // tenured_contiguous_free, tenured_free_block_count,
-    // cards, decks, mark_stack
+    // Allocate first, then read gc_instance.heap AFTER allocation so a heap
+    // growth during allotUninitializedByteArray cannot cause a use-after-free.
     const room_size = @sizeOf(vm_mod.DataHeapRoom);
     const tagged = vm.allotUninitializedByteArray(room_size);
     const ba: *layouts.ByteArray = @ptrFromInt(layouts.UNTAG(tagged));
-    ba.capacity = layouts.tagFixnum(@intCast(room_size));
 
+    const data = gc_instance.heap;
     const room_data: [*]Cell = @ptrCast(@alignCast(ba.data()));
     const nurs = &vm.vm_asm.nursery;
 

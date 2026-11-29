@@ -40,10 +40,11 @@ pub fn ensureDllOpen(dll: *layouts.Dll) void {
         const path_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(dll.path));
         const path_len = layouts.untagFixnumUnsigned(path_ba.capacity);
         const path_data = path_ba.data();
-        var path_buf: [1024]u8 align(2) = undefined;
-        if (path_len < path_buf.len) {
+        var path_buf: [1026]u8 align(2) = undefined;
+        if (path_len + 2 <= path_buf.len) {
             @memcpy(path_buf[0..path_len], path_data[0..path_len]);
             path_buf[path_len] = 0;
+            path_buf[path_len + 1] = 0; // UTF-16LE 2-byte NUL on Windows
             var rtld_mode: platform.RTLD = .{};
             rtld_mode.LAZY = true;
             rtld_mode.GLOBAL = true;
@@ -465,13 +466,14 @@ pub export fn primitive_dlopen(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const capacity = layouts.untagFixnumUnsigned(path_ba.capacity);
     const path_data = path_ba.data();
 
-    var path_buf: [1024]u8 align(2) = undefined;
-    if (capacity >= path_buf.len) {
+    var path_buf: [1026]u8 align(2) = undefined;
+    if (capacity + 2 > path_buf.len) {
         vm.push(layouts.false_object);
         return;
     }
     @memcpy(path_buf[0..capacity], path_data[0..capacity]);
     path_buf[capacity] = 0;
+    path_buf[capacity + 1] = 0; // UTF-16LE 2-byte NUL on Windows
 
     var rtld_mode: platform.RTLD = .{};
     rtld_mode.LAZY = true;

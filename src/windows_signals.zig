@@ -30,7 +30,7 @@ fn exceptionHandler(info: [*c]win.EXCEPTION_POINTERS) callconv(.winapi) win.LONG
     const target = switch (record.ExceptionCode) {
         win.EXCEPTION_ACCESS_VIOLATION, win.EXCEPTION_GUARD_PAGE, win.EXCEPTION_STACK_OVERFLOW => blk: {
             const addr = if (record.ExceptionCode == win.EXCEPTION_STACK_OVERFLOW)
-                vm.vm_asm.ctx.callstack_seg.?.start - 1
+                if (vm.vm_asm.ctx.callstack_seg) |seg| seg.start - 1 else return win.EXCEPTION_CONTINUE_SEARCH
             else if (record.NumberParameters >= 2)
                 record.ExceptionInformation[1]
             else
@@ -41,7 +41,7 @@ fn exceptionHandler(info: [*c]win.EXCEPTION_POINTERS) callconv(.winapi) win.LONG
         win.EXCEPTION_FLT_DENORMAL_OPERAND, win.EXCEPTION_FLT_DIVIDE_BY_ZERO, win.EXCEPTION_FLT_INEXACT_RESULT, win.EXCEPTION_FLT_INVALID_OPERATION, win.EXCEPTION_FLT_OVERFLOW, win.EXCEPTION_FLT_STACK_CHECK, win.EXCEPTION_FLT_UNDERFLOW => blk: {
             if (builtin.cpu.arch == .aarch64) {
                 vm.signal_fpu_status = signals.processFPUStatus(context.*.Fpsr);
-                context.*.Fpsr = 0;
+                context.*.Fpsr &= ~@as(u32, 0x9f);
             } else {
                 vm.signal_fpu_status = signals.processFPUStatus(context.*.MxCsr);
                 context.*.MxCsr &= ~@as(u32, 0x3f);

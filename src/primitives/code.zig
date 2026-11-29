@@ -856,6 +856,10 @@ pub export fn primitive_word_optimized_p(vm_asm: *VMAssemblyFields) callconv(.c)
     const word_cell = vm.peek();
     vm.checkTag(word_cell, .word);
     const word: *const layouts.Word = @ptrFromInt(layouts.UNTAG(word_cell));
+    if (word.entry_point < @sizeOf(code_blocks.CodeBlock)) {
+        vm.replace(layouts.false_object);
+        return;
+    }
     const block: *const code_blocks.CodeBlock = @ptrFromInt(word.entry_point - @sizeOf(code_blocks.CodeBlock));
     vm.replace(vm.tagBoolean(block.blockType() == .optimized));
 }
