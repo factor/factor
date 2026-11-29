@@ -9,7 +9,20 @@ IN: compiler.cfg.value-numbering.folding
 : binary-constant-fold? ( insn -- ? )
     src1>> vreg>insn ##load-integer? ; inline
 
+: reg-binary-constant-fold? ( insn -- ? )
+    [ src1>> vreg>insn ##load-integer? ]
+    [ src2>> vreg>insn ##load-integer? ] bi and ; inline
+
 GENERIC: binary-constant-fold* ( x y insn -- z )
+
+M: ##add binary-constant-fold* drop + ;
+M: ##sub binary-constant-fold* drop - ;
+M: ##mul binary-constant-fold* drop * ;
+M: ##and binary-constant-fold* drop bitand ;
+M: ##or binary-constant-fold* drop bitor ;
+M: ##xor binary-constant-fold* drop bitxor ;
+M: ##min binary-constant-fold* drop min ;
+M: ##max binary-constant-fold* drop max ;
 
 M: ##add-imm binary-constant-fold* drop + ;
 M: ##sub-imm binary-constant-fold* drop - ;
@@ -26,6 +39,11 @@ M: ##shl-imm binary-constant-fold* drop shift ;
     [ [ src1>> vreg>integer ] [ src2>> ] [ ] tri binary-constant-fold* ] bi
     ! Machine arithmetic wraps at the target width, even though the
     ! compiler evaluates it with arbitrary-precision Factor integers.
+    cell-bits >signed ##load-integer new-insn ; inline
+
+: reg-binary-constant-fold ( insn -- insn' )
+    [ dst>> ]
+    [ [ src1>> vreg>integer ] [ src2>> vreg>integer ] [ ] tri binary-constant-fold* ] bi
     cell-bits >signed ##load-integer new-insn ; inline
 
 GENERIC: unary-constant-fold? ( insn -- ? )

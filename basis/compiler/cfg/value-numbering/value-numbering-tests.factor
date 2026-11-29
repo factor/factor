@@ -3168,3 +3168,92 @@ cpu x86? [
         } dup value-numbering-step assert=
     ] unit-test
 ] when
+
+! Commutative canonicalization
+{
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##peek f 1 D: 1 }
+        T{ ##add f 2 0 1 }
+        T{ ##copy f 3 2 any-rep }
+    }
+} [
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##peek f 1 D: 1 }
+        T{ ##add f 2 0 1 }
+        T{ ##add f 3 1 0 }
+    } value-numbering-step
+] unit-test
+
+{
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##peek f 1 D: 1 }
+        T{ ##compare-integer f 2 0 1 cc< }
+        T{ ##copy f 3 2 any-rep }
+    }
+} [
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##peek f 1 D: 1 }
+        T{ ##compare-integer f 2 0 1 cc< }
+        T{ ##compare-integer f 3 1 0 cc> }
+    } value-numbering-step trim-temps
+] unit-test
+
+! Multiply by 0 and large power-of-2 strength reduction
+{
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##load-integer f 1 0 }
+    }
+} [
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##mul-imm f 1 0 0 }
+    } value-numbering-step
+] unit-test
+
+{
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##load-integer f 1 65536 }
+        T{ ##shl-imm f 2 0 16 }
+    }
+} [
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##load-integer f 1 65536 }
+        T{ ##mul f 2 0 1 }
+    } value-numbering-step
+] unit-test
+
+! Reg-reg constant folding for non-immediate integers
+{
+    {
+        T{ ##load-integer f 0 100000 }
+        T{ ##load-integer f 1 200000 }
+        T{ ##load-integer f 2 300000 }
+    }
+} [
+    {
+        T{ ##load-integer f 0 100000 }
+        T{ ##load-integer f 1 200000 }
+        T{ ##add f 2 0 1 }
+    } value-numbering-step
+] unit-test
+
+! Constant-index slot folding
+{
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##load-integer f 1 3 }
+        T{ ##slot-imm f 2 0 3 2 }
+    }
+} [
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##load-integer f 1 3 }
+    } 2 0 1 cell log2 2 f ##slot boa suffix value-numbering-step
+] unit-test

@@ -145,8 +145,28 @@ M: ##test-imm-branch rewrite
 : rewrite-self-compare-branch ( insn -- insn' )
     evaluate-self-compare fold-branch ;
 
+: fold-compare? ( insn -- ? )
+    [ src1>> vreg>insn literal-insn? ]
+    [ src2>> vreg>insn literal-insn? ] bi and ; inline
+
+: evaluate-compare ( insn -- ? )
+    [ src1>> vreg>literal ] [ src2>> vreg>literal ] [ cc>> ] tri
+    {
+        { cc= [ eq? ] }
+        { cc/= [ eq? not ] }
+    } case ;
+
+: fold-compare-integer? ( insn -- ? )
+    [ src1>> vreg>insn ##load-integer? ]
+    [ src2>> vreg>insn ##load-integer? ] bi and ; inline
+
+: evaluate-compare-integer ( insn -- ? )
+    [ src1>> vreg>integer ] [ src2>> vreg>integer ] [ cc>> ] tri
+    [ <=> ] dip evaluate-cc ;
+
 M: ##compare-branch rewrite
     {
+        { [ dup fold-compare? ] [ evaluate-compare fold-branch ] }
         { [ dup src1>> vreg-immediate-comparand? ] [ t >compare-imm-branch ] }
         { [ dup src2>> vreg-immediate-comparand? ] [ f >compare-imm-branch ] }
         { [ dup diagonal? ] [ rewrite-self-compare-branch ] }
@@ -155,6 +175,7 @@ M: ##compare-branch rewrite
 
 M: ##compare-integer-branch rewrite
     {
+        { [ dup fold-compare-integer? ] [ evaluate-compare-integer fold-branch ] }
         { [ dup src1>> vreg-immediate-arithmetic? ] [ t >compare-integer-imm-branch ] }
         { [ dup src2>> vreg-immediate-arithmetic? ] [ f >compare-integer-imm-branch ] }
         { [ dup diagonal? ] [ rewrite-self-compare-branch ] }
@@ -183,6 +204,7 @@ M: ##compare-integer-branch rewrite
 
 M: ##compare rewrite
     {
+        { [ dup fold-compare? ] [ dup evaluate-compare >boolean-insn ] }
         { [ dup src1>> vreg-immediate-comparand? ] [ t >compare-imm ] }
         { [ dup src2>> vreg-immediate-comparand? ] [ f >compare-imm ] }
         { [ dup diagonal? ] [ rewrite-self-compare ] }
@@ -191,6 +213,7 @@ M: ##compare rewrite
 
 M: ##compare-integer rewrite
     {
+        { [ dup fold-compare-integer? ] [ dup evaluate-compare-integer >boolean-insn ] }
         { [ dup src1>> vreg-immediate-arithmetic? ] [ t >compare-integer-imm ] }
         { [ dup src2>> vreg-immediate-arithmetic? ] [ f >compare-integer-imm ] }
         { [ dup diagonal? ] [ rewrite-self-compare ] }

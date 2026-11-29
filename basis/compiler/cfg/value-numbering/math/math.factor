@@ -134,6 +134,8 @@ M: ##sub-imm rewrite sub-imm>add-imm ;
 M: ##mul-imm rewrite
     {
         { [ dup binary-constant-fold? ] [ binary-constant-fold ] }
+        { [ dup src2>> 0 = ] [ dst>> 0 ##load-integer new-insn ] }
+        { [ dup src2>> 1 = ] [ identity ] }
         { [ dup mul-to-neg? ] [ mul-to-neg ] }
         { [ dup mul-to-shl? ] [ mul-to-shl ] }
         { [ dup src1>> vreg>insn ##mul-imm? ] [ ##mul-imm reassociate-arithmetic ] }
@@ -208,6 +210,7 @@ M: ##sar-imm rewrite
 
 M: ##add rewrite
     {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
         { [ dup src2>> vreg-immediate-arithmetic? ] [ ##add-imm f insn>imm-insn ] }
         { [ dup src1>> vreg-immediate-arithmetic? ] [ ##add-imm t insn>imm-insn ] }
         [ drop f ]
@@ -232,6 +235,7 @@ M: ##add rewrite
 
 M: ##sub rewrite
     {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
         { [ dup sub-to-neg? ] [ sub-to-neg ] }
         { [ dup diagonal? ] [ rewrite-subtraction-identity ] }
         { [ dup src2>> vreg-immediate-arithmetic? ] [ ##sub-imm f insn>imm-insn ] }
@@ -243,10 +247,25 @@ M: ##sub rewrite
 : negative-one-vreg? ( vreg -- ? )
     vreg>insn { [ ##load-integer? ] [ val>> -1 = ] } 1&& ;
 
+! Multiplication by a power of 2 can be strength-reduced to a shift even when
+! the multiplier exceeds immediate-arithmetic? (e.g., >= 4096 on ARM64).
+: power-of-2-vreg? ( vreg -- ? )
+    vreg>insn {
+        [ ##load-integer? ]
+        [ val>> dup power-of-2? [ log2 immediate-shift-count? ] [ drop f ] if ]
+    } 1&& ;
+
+: mul-vreg-to-shl ( insn swap? -- insn' )
+    [ [ dst>> ] [ src1>> ] [ src2>> ] tri ] dip
+    [ swap ] when vreg>integer log2 ##shl-imm new-insn ; inline
+
 M: ##mul rewrite
     {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
         { [ dup src2>> negative-one-vreg? ] [ [ dst>> ] [ src1>> ] bi ##neg new-insn ] }
         { [ dup src1>> negative-one-vreg? ] [ [ dst>> ] [ src2>> ] bi ##neg new-insn ] }
+        { [ dup src2>> power-of-2-vreg? ] [ f mul-vreg-to-shl ] }
+        { [ dup src1>> power-of-2-vreg? ] [ t mul-vreg-to-shl ] }
         { [ dup src2>> vreg-immediate-arithmetic? ] [ ##mul-imm f insn>imm-insn ] }
         { [ dup src1>> vreg-immediate-arithmetic? ] [ ##mul-imm t insn>imm-insn ] }
         [ drop f ]
@@ -254,6 +273,7 @@ M: ##mul rewrite
 
 M: ##and rewrite
     {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
         { [ dup diagonal? ] [ identity ] }
         { [ dup src2>> vreg-immediate-bitwise? ] [ ##and-imm f insn>imm-insn ] }
         { [ dup src1>> vreg-immediate-bitwise? ] [ ##and-imm t insn>imm-insn ] }
@@ -262,6 +282,7 @@ M: ##and rewrite
 
 M: ##or rewrite
     {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
         { [ dup diagonal? ] [ identity ] }
         { [ dup src2>> vreg-immediate-bitwise? ] [ ##or-imm f insn>imm-insn ] }
         { [ dup src1>> vreg-immediate-bitwise? ] [ ##or-imm t insn>imm-insn ] }
@@ -270,9 +291,24 @@ M: ##or rewrite
 
 M: ##xor rewrite
     {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
         { [ dup diagonal? ] [ dst>> 0 ##load-integer new-insn ] }
         { [ dup src2>> vreg-immediate-bitwise? ] [ ##xor-imm f insn>imm-insn ] }
         { [ dup src1>> vreg-immediate-bitwise? ] [ ##xor-imm t insn>imm-insn ] }
+        [ drop f ]
+    } cond ;
+
+M: ##min rewrite
+    {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
+        { [ dup diagonal? ] [ identity ] }
+        [ drop f ]
+    } cond ;
+
+M: ##max rewrite
+    {
+        { [ dup reg-binary-constant-fold? ] [ reg-binary-constant-fold ] }
+        { [ dup diagonal? ] [ identity ] }
         [ drop f ]
     } cond ;
 
