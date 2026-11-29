@@ -198,6 +198,7 @@ pub const FreeListAllocator = struct {
     // Allocate a block of at least 'requested_size' bytes.
     pub fn allocate(self: *Self, requested_size: Cell) ?Cell {
         const size = @max(layouts.alignCell(requested_size, block_granularity), min_block_size);
+        if (size > self.free_space) return null;
 
         if (sizeToIndex(size)) |index| {
             const head = self.small_blocks[index];
@@ -209,6 +210,8 @@ pub const FreeListAllocator = struct {
                 }
                 self.free_block_count -= 1;
                 self.free_space -= size;
+                const block: *FreeBlock = @ptrFromInt(head);
+                block.header = 0;
                 return head;
             }
 

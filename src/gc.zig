@@ -64,8 +64,12 @@ pub const GarbageCollector = struct {
     }
 
     pub fn gc(self: *Self, op: GCOp) !void {
+        return self.gcWithSize(op, 0);
+    }
+
+    pub fn gcWithSize(self: *Self, op: GCOp, requested_size: Cell) !void {
         self.vm.syncContextFromRegisters();
-        const need_unlock = self.vm.callstackNeedsGuardUnlock() or op == .collect_compact;
+        const need_unlock = self.vm.callstackNeedsGuardUnlock() or op == .collect_compact or op == .collect_growing_data_heap;
         const stack_seg = self.vm.vm_asm.ctx.callstack_seg;
         if (need_unlock) {
             if (stack_seg) |seg| try seg.setBorderLocked(false);
@@ -85,14 +89,14 @@ pub const GarbageCollector = struct {
         // points_to_nursery are usually empty), so collectNursery opens
         // jit_protect.Scope lazily only when it actually writes MAP_JIT.
         // Higher-generation collectors open jit_protect.Scope up front.
-        self.gcImpl(op) catch |err| {
+        self.gcImpl(op, requested_size) catch |err| {
             // Preserve the nursery-failure fallback while its native stack
             // headroom and active-GC state are still in scope.
             if (op == .collect_nursery) self.collectFull(true) else return err;
         };
     }
 
-    fn gcImpl(self: *Self, op: GCOp) !void {
+    fn gcImpl(self: *Self, op: GCOp, requested_size: Cell) !void {
         var current_op = op;
 
         if (self.vm.gc_events != null) {
@@ -145,7 +149,7 @@ pub const GarbageCollector = struct {
                     break :blk true;
                 },
                 .collect_growing_data_heap => blk: {
-                    try self.collectGrowingDataHeap(0);
+                    try self.collectGrowingDataHeap(requested_size);
                     break :blk true;
                 },
             };
@@ -236,7 +240,7 @@ pub const GarbageCollector = struct {
         self.last_nursery_survival = updateSurvivalRate(nursery_used, copied_bytes);
 
         nursery.flush();
-        self.vm.vm_asm.nursery.here = nursery.here;
+        self.heap.nursery.here = nursery.here;
         self.heap.nursery_collections += 1;
         if (@import("builtin").mode == .debug) {
             self.fillUnusedStacks();
@@ -547,6 +551,9 @@ pub const GarbageCollector = struct {
         cheneyAlgorithm(&tenured_here, new_heap.tenured.start, &destination);
 
         if (destination.allocation_failed) {
+            self.vm.setDataHeap(old_heap);
+            self.heap = old_heap;
+            new_heap.deinit();
             return error.GCFailed;
         }
 
@@ -560,7 +567,7 @@ pub const GarbageCollector = struct {
             code.remembered_sets.clear();
         }
 
-        self.freeOldHeap(old_heap);
+        old_heap.deinit();
     }
 
     fn visitAllRoots(self: *Self, destination: anytype) void {
@@ -747,64 +754,6 @@ pub const GarbageCollector = struct {
             const addr = self.mark_stack.pop() orelse break;
             _ = slot_visitor.traceAndCopyReturnSize(addr, destination);
         }
-    }
-
-    fn freeOldHeap(self: *Self, old_heap: *DataHeap) void {
-        old_heap.tenured.deinit();
-
-        const vm_cards = self.vm.cards_array;
-        const vm_decks = self.vm.decks_array;
-        const old_cards_ptr = old_heap.cards.cards.ptr;
-        const old_decks_ptr = old_heap.decks.decks.ptr;
-
-        const cards_owned_by_vm = if (vm_cards) |cards| cards.ptr == old_cards_ptr else false;
-        const decks_owned_by_vm = if (vm_decks) |decks| decks.ptr == old_decks_ptr else false;
-
-        if (!cards_owned_by_vm) {
-            old_heap.cards.deinit();
-        }
-        if (!decks_owned_by_vm) {
-            old_heap.decks.deinit();
-        }
-
-        const seg_start = old_heap.segment.start;
-        const seg_end = old_heap.segment.end;
-
-        const seg_via_init = old_heap.segment.alloc_base != old_heap.segment.start or old_heap.segment.alloc_size != old_heap.segment.size;
-        if (seg_via_init) {
-            old_heap.segment.deinit();
-        } else {
-            const seg_ptr: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(old_heap.segment.start);
-            const seg_slice: []align(std.heap.page_size_min) u8 = seg_ptr[0..@intCast(old_heap.segment.size)];
-            _ = platform.munmap(@ptrCast(seg_slice.ptr), seg_slice.len);
-        }
-
-        const aging_in_seg = old_heap.aging.start >= seg_start and old_heap.aging.start < seg_end;
-        const nursery_in_seg = old_heap.nursery.start >= seg_start and old_heap.nursery.start < seg_end;
-
-        if (!aging_in_seg) {
-            if (old_heap.aging_semispace.start == old_heap.aging.start + old_heap.aging.size) {
-                const total = old_heap.aging.size * 2;
-                const aging_ptr: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(old_heap.aging.start);
-                const slice: []align(std.heap.page_size_min) u8 = aging_ptr[0..@intCast(total)];
-                _ = platform.munmap(@ptrCast(slice.ptr), slice.len);
-            } else {
-                const aging_ptr1: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(old_heap.aging.start);
-                const slice1: []align(std.heap.page_size_min) u8 = aging_ptr1[0..@intCast(old_heap.aging.size)];
-                const aging_ptr2: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(old_heap.aging_semispace.start);
-                const slice2: []align(std.heap.page_size_min) u8 = aging_ptr2[0..@intCast(old_heap.aging_semispace.size)];
-                _ = platform.munmap(@ptrCast(slice1.ptr), slice1.len);
-                _ = platform.munmap(@ptrCast(slice2.ptr), slice2.len);
-            }
-        }
-
-        if (!nursery_in_seg) {
-            const nursery_ptr: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(old_heap.nursery.start);
-            const slice: []align(std.heap.page_size_min) u8 = nursery_ptr[0..@intCast(old_heap.nursery.size)];
-            _ = platform.munmap(@ptrCast(slice.ptr), slice.len);
-        }
-
-        old_heap.allocator.destroy(old_heap);
     }
 };
 

@@ -198,6 +198,8 @@ pub const CodeHeapRememberedSets = struct {
                 set.set(idx);
                 self.nursery_count += 1;
             }
+            self.nursery_has_any = true;
+            self.has_any = true;
         }
         if (self.points_to_aging) |*set| {
             if (!set.isSet(idx)) {
@@ -205,11 +207,9 @@ pub const CodeHeapRememberedSets = struct {
                 set.set(idx);
                 self.aging_count += 1;
             }
+            self.aging_has_any = true;
+            self.has_any = true;
         }
-        // writeBarrier only sets bits, so has_any can only go false→true.
-        self.nursery_has_any = true;
-        self.aging_has_any = true;
-        self.has_any = true;
     }
 
     // Clear both remembered sets after GC (aging/tenured/full collections)

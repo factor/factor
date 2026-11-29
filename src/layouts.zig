@@ -63,7 +63,7 @@ pub const type_count: Cell = 14;
 
 pub fn typeHasNoPointers(type_tag: TypeTag) bool {
     return switch (type_tag) {
-        .bignum, .byte_array, .float, .callstack => true,
+        .bignum, .byte_array, .float => true,
         else => false,
     };
 }

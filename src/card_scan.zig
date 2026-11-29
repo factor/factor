@@ -87,7 +87,6 @@ pub fn scanCardsGenerationBounded(
     var last_obj_start: Cell = 0;
     var last_obj_end: Cell = 0;
     var last_obj_slots_end: Cell = 0;
-    var last_obj_is_alien: bool = false;
     const mask_word: u64 = @as(u64, mask) * 0x0101010101010101;
     const cards_ptr = cards.ptr;
     const decks_ptr = decks.ptr;
@@ -176,10 +175,6 @@ pub fn scanCardsGenerationBounded(
                         }
                     }
                 }
-                if (last_obj_is_alien) {
-                    const alien: *layouts.Alien = @ptrFromInt(last_obj_start);
-                    alien.updateAddress();
-                }
                 if (destination.allocation_failed) {
                     cards_ptr[ci] = saved_card;
                     break;
@@ -204,11 +199,10 @@ pub fn scanCardsGenerationBounded(
                 continue;
             }
 
-            const result = scanObjectsInCard(precise_aging, first_obj.?, card_start, card_end, gen_end, destination, aging_start, aging_size);
+            const result = scanObjectsInCard(precise_aging, gc, first_obj.?, card_start, card_end, gen_end, destination, aging_start, aging_size);
             last_obj_start = result.last_obj;
             last_obj_end = result.last_obj_end;
             last_obj_slots_end = result.last_obj_slots_end;
-            last_obj_is_alien = result.last_obj_is_alien;
 
             if (destination.allocation_failed) {
                 cards_ptr[ci] = saved_card;
@@ -233,12 +227,12 @@ const ScanResult = struct {
     last_obj: Cell,
     last_obj_end: Cell,
     last_obj_slots_end: Cell,
-    last_obj_is_alien: bool,
     has_aging_ref: bool,
 };
 
 fn scanObjectsInCard(
     comptime precise_aging: bool,
+    gc: *GC,
     first_obj: Cell,
     card_start: Cell,
     card_end: Cell,
@@ -251,7 +245,6 @@ fn scanObjectsInCard(
     var last_obj: Cell = first_obj;
     var last_obj_end: Cell = first_obj;
     var last_obj_slots_end: Cell = first_obj;
-    var last_obj_is_alien: bool = false;
     var has_aging_ref = false;
 
     while (obj_addr < card_end and obj_addr < tenured_end) {
@@ -262,7 +255,6 @@ fn scanObjectsInCard(
             if (free_size == 0) break;
             last_obj = obj_addr;
             last_obj_slots_end = obj_addr;
-            last_obj_is_alien = false;
             obj_addr += free_size;
             last_obj_end = obj_addr;
             continue;
@@ -294,15 +286,44 @@ fn scanObjectsInCard(
                 }
             }
         }
-        const is_alien = info.type == .alien;
-        if (is_alien) {
+        if (info.type == .alien) {
             const alien: *layouts.Alien = @ptrFromInt(obj_addr);
             alien.updateAddress();
+        } else if (info.type == .callstack) {
+            if (gc.vm.code) |code| {
+                const CallstackCardFixup = struct {
+                    dest: @TypeOf(destination),
+                    has_aging: *bool,
+                    aging_s: Cell,
+                    aging_sz: Cell,
+                    pub fn visitSlot(self: *@This(), slot: *Cell) void {
+                        const value = slot.*;
+                        if (!layouts.isImmediate(value)) {
+                            const new_value = self.dest.copy(value);
+                            if (new_value != value) slot.* = new_value;
+                            if (comptime precise_aging) {
+                                if (!self.has_aging.*) {
+                                    const untagged = layouts.UNTAG(new_value);
+                                    if ((untagged -% self.aging_s) < self.aging_sz) {
+                                        self.has_aging.* = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                var cs_fixup = CallstackCardFixup{
+                    .dest = destination,
+                    .has_aging = &has_aging_ref,
+                    .aging_s = aging_start,
+                    .aging_sz = aging_size,
+                };
+                slot_visitor.visitCallstackObjectRoots(CallstackCardFixup, &cs_fixup, code, @ptrFromInt(obj_addr));
+            }
         }
 
         last_obj = obj_addr;
         last_obj_slots_end = slots_end;
-        last_obj_is_alien = is_alien;
         obj_addr += info.size;
         last_obj_end = obj_addr;
     }
@@ -310,7 +331,6 @@ fn scanObjectsInCard(
         .last_obj = last_obj,
         .last_obj_end = last_obj_end,
         .last_obj_slots_end = last_obj_slots_end,
-        .last_obj_is_alien = last_obj_is_alien,
         .has_aging_ref = has_aging_ref,
     };
 }

@@ -47,7 +47,7 @@ pub const AgingSpace = struct {
     pub fn allocate(self: *Self, size: Cell) ?Cell {
         const aligned_here = layouts.alignCell(self.here, layouts.data_alignment);
         const aligned_size = layouts.alignCell(size, layouts.data_alignment);
-        if (aligned_here + aligned_size > self.end) {
+        if (aligned_here > self.end or aligned_size > self.end - aligned_here) {
             return null;
         }
         self.here = aligned_here + aligned_size;
@@ -406,6 +406,11 @@ pub const DataHeap = struct {
         self.aging.reset();
         self.clearCards(self.aging.start, self.aging.end);
         self.clearDecks(self.aging.start, self.aging.end);
+        if (self.aging_semispace.usedBytes() > 0) {
+            self.aging_semispace.reset();
+            self.clearCards(self.aging_semispace.start, self.aging_semispace.end);
+            self.clearDecks(self.aging_semispace.start, self.aging_semispace.end);
+        }
     }
 
     pub fn grow(self: *const Self, requested_bytes: Cell) !*Self {
@@ -413,7 +418,9 @@ pub const DataHeap = struct {
     }
 
     pub fn growWithSizes(self: *const Self, requested_bytes: Cell, young_size: Cell, aging_size: Cell) !*Self {
-        const new_tenured_size = layouts.alignCell(2 * self.tenured_size + requested_bytes, layouts.data_alignment);
+        const min_live_cover = self.tenured_size + self.young_size + self.aging_size;
+        const base = @max(2 * self.tenured_size, min_live_cover);
+        const new_tenured_size = layouts.alignCell(base + requested_bytes + young_size + aging_size, layouts.data_alignment);
 
         return DataHeap.init(
             self.allocator,

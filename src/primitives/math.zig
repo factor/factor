@@ -279,30 +279,41 @@ fn bignumOpError(vm: *FactorVM, err: anyerror) noreturn {
 }
 
 // Binary bignum arithmetic slow path: handles fixnum args from compiler
-// constant folding. Converts to bignums with proper GC rooting.
-// Only 'a' is rooted here because opFn internally roots both operands
-// before any allocation. Passing 'b' unrooted avoids double-rooting.
+// constant folding. Converts to bignums with proper GC rooting so neither
+// operand can dangle if converting the other triggers a nursery GC.
 noinline fn binaryBignumSlow(
     vm: *FactorVM,
     a_cell: Cell,
     b_cell: Cell,
     comptime opFn: fn (*FactorVM, *const bignum.Bignum, *const bignum.Bignum) anyerror!*bignum.Bignum,
 ) *bignum.Bignum {
+    var b_rooted = b_cell;
+    vm.data_roots.appendAssumeCapacity(&b_rooted);
+    defer _ = vm.data_roots.pop();
+
     var a_tagged = ensureBignumCell(vm, a_cell);
     vm.data_roots.appendAssumeCapacity(&a_tagged);
     defer _ = vm.data_roots.pop();
-    const b: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(ensureBignumCell(vm, b_cell)));
+
+    const b_tagged = ensureBignumCell(vm, b_rooted);
     const a: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(a_tagged));
+    const b: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(b_tagged));
     return opFn(vm, a, b) catch |e| bignumOpError(vm, e);
 }
 
 // Binary bignum comparison slow path: handles fixnum args.
 noinline fn binaryBignumCmpSlow(vm: *FactorVM, a_cell: Cell, b_cell: Cell) bignum.Comparison {
+    var b_rooted = b_cell;
+    vm.data_roots.appendAssumeCapacity(&b_rooted);
+    defer _ = vm.data_roots.pop();
+
     var a_tagged = ensureBignumCell(vm, a_cell);
     vm.data_roots.appendAssumeCapacity(&a_tagged);
     defer _ = vm.data_roots.pop();
-    const b: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(ensureBignumCell(vm, b_cell)));
+
+    const b_tagged = ensureBignumCell(vm, b_rooted);
     const a: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(a_tagged));
+    const b: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(b_tagged));
     return bignum.compare(a, b);
 }
 
@@ -414,6 +425,8 @@ pub export fn primitive_bignum_divmod(vm_asm: *VMAssemblyFields) callconv(.c) vo
     var b_val = b_ptr.*;
     if (layouts.typeTag(a_val) != .bignum or layouts.typeTag(b_val) != .bignum) {
         a_val = ensureBignumCell(vm, a_val);
+        // Reload b_ptr.* in case converting a_val triggered GC and moved b.
+        b_val = b_ptr.*;
         vm.data_roots.appendAssumeCapacity(&a_val);
         defer _ = vm.data_roots.pop();
         b_val = ensureBignumCell(vm, b_val);
