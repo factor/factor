@@ -1237,7 +1237,7 @@ pub const ImageLoader = struct {
                 if (block_size == 0) break;
 
                 if (block.isFree()) {
-                    alloc_ptr.addFreeBlockUnsorted(scan_addr, block_size);
+                    alloc_ptr.addFreeBlock(scan_addr, block_size);
                 } else {
                     code.all_blocks_sorted.append(self.vm.allocator, scan_addr) catch return ImageError.OutOfMemory;
                 }
@@ -1248,9 +1248,8 @@ pub const ImageLoader = struct {
             // Add the remaining heap space (after loaded code) as a single large free block
             const remaining_space = total_heap_size - loaded_code_size;
             if (remaining_space >= free_list.min_block_size) {
-                alloc_ptr.addFreeBlockUnsorted(loaded_end, remaining_space);
+                alloc_ptr.addFreeBlock(loaded_end, remaining_space);
             }
-            alloc_ptr.sortLargeBlocks();
             code.verifyAllBlocksSet();
 
             // Validate free list integrity after initialization

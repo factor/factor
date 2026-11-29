@@ -21,14 +21,6 @@ const Context = contexts.Context;
 const DataHeap = data_heap_mod.DataHeap;
 const FactorVM = vm_mod.FactorVM;
 
-pub fn objectOrFreeSize(addr: Cell) Cell {
-    const obj: *const layouts.Object = @ptrFromInt(addr);
-    if (obj.isFree()) {
-        return obj.header & ~@as(Cell, 7);
-    }
-    return free_list.objectSizeFromHeader(addr);
-}
-
 pub const GCOp = vm_mod.GCOp;
 pub const GCPhase = vm_mod.GCPhase;
 
@@ -38,8 +30,6 @@ pub const GarbageCollector = struct {
     heap: *DataHeap,
 
     mark_stack: std.ArrayList(Cell) = .empty,
-
-    collections: Cell = 0,
 
     last_nursery_survival: f32 = 0.0,
     last_aging_survival: f32 = 0.0,
@@ -417,7 +407,7 @@ pub const GarbageCollector = struct {
                 event.op = @backingInt(GCOp.collect_compact);
             }
             if (self.current_event) |event| event.resetTimer();
-            compact.compactPhase(self, true);
+            compact.compactPhase(self);
             if (self.current_event) |event| event.endedPhase(.data_compaction);
         }
 
@@ -488,7 +478,7 @@ pub const GarbageCollector = struct {
         }
 
         if (self.current_event) |event| event.resetTimer();
-        compact.compactPhase(self, true);
+        compact.compactPhase(self);
         if (self.current_event) |event| event.endedPhase(.data_compaction);
 
         if (self.heap.isHighFragmentation()) {

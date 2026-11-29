@@ -615,7 +615,7 @@ fn updateCodeRootsForCompaction(gc: *GC, marks: *mark_bits.MarkBits) void {
 }
 
 // Main compaction entry point
-pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
+pub fn compactPhase(gc: *GC) void {
     const tenured = &gc.heap.tenured;
     tenured.marks.computeForwarding();
 
@@ -623,14 +623,12 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
     var code_start: Cell = 0;
     var code_end: Cell = 0;
 
-    if (compact_code_heap) {
-        if (gc.vm.code) |code| {
-            code_start = code.code_start;
-            code_end = code.code_start + code.code_size;
-            if (code.marks) |marks| {
-                marks.computeForwarding();
-                code_marks = marks;
-            }
+    if (gc.vm.code) |code| {
+        code_start = code.code_start;
+        code_end = code.code_start + code.code_size;
+        if (code.marks) |marks| {
+            marks.computeForwarding();
+            code_marks = marks;
         }
     }
 
@@ -659,9 +657,7 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
     }
 
     // Update uninitialized block map before moving code blocks
-    if (compact_code_heap) {
-        updateUninitializedBlocksForCompaction(gc, &fixup);
-    }
+    updateUninitializedBlocksForCompaction(gc, &fixup);
 
     // Clear object start map; rebuild while compacting
     tenured.starts_valid = true;
@@ -749,48 +745,6 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
         }
     }
 
-    // When not compacting code, still fix data pointers in live code blocks
-    // (owner, parameters, relocation, embedded literals) since data objects moved.
-    if (!compact_code_heap) {
-        if (gc.vm.code) |code| {
-            if (code.marks) |marks| {
-                var code_scan: Cell = code.code_start;
-                const code_end_addr2 = code.code_start + code.code_size;
-                while (code_scan < code_end_addr2) {
-                    const block: *code_blocks.CodeBlock = @ptrFromInt(code_scan);
-                    const blk_size = block.size();
-                    if (blk_size == 0) break;
-
-                    if (marks.isMarked(code_scan) and !block.isFree()) {
-                        block.owner = fixupSlotValue(&fixup, block.owner);
-                        block.parameters = fixupSlotValue(&fixup, block.parameters);
-                        block.relocation = fixupSlotValue(&fixup, block.relocation);
-
-                        if (!code.isUninitializedAddress(code_scan)) {
-                            if (updateInstructionOperandsForCompaction(gc, block, block.entryPoint(), &fixup)) {
-                                block.flushIcache();
-                            }
-                        }
-                    }
-
-                    code_scan += blk_size;
-                }
-            }
-        }
-    }
-
-    // Fix up uninitialized_blocks map values (data pointers).
-    // not just code compaction. Without this, values in the map become stale
-    // after data-only compaction when the pointed-to objects move.
-    if (!compact_code_heap) {
-        if (gc.vm.code) |code| {
-            var uninit_iter = code.uninitialized_blocks.iterator();
-            while (uninit_iter.next()) |entry| {
-                entry.value_ptr.* = fixupSlotValue(&fixup, entry.value_ptr.*);
-            }
-        }
-    }
-
     // Fix up all roots (data pointers)
     for (&gc.vm.vm_asm.special_objects) |*slot| {
         fixupSlot(&fixup, slot);
@@ -841,51 +795,33 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
     }
 
     // Fix return addresses in live callstacks after code compaction
-    // (only needed when code blocks moved)
-    if (compact_code_heap) {
-        for (gc.vm.active_contexts.items) |ctx| {
+    for (gc.vm.active_contexts.items) |ctx| {
+        fixupCallstackReturnAddresses(gc, ctx, &fixup);
+    }
+
+    {
+        const ctx = gc.vm.vm_asm.ctx;
+        if (!ctx.isActive()) {
             fixupCallstackReturnAddresses(gc, ctx, &fixup);
         }
+    }
 
-        {
-            const ctx = gc.vm.vm_asm.ctx;
-            if (!ctx.isActive()) {
-                fixupCallstackReturnAddresses(gc, ctx, &fixup);
-            }
-        }
+    // Update code roots after code compaction (inline cache call sites)
+    if (code_marks) |marks| {
+        updateCodeRootsForCompaction(gc, marks);
+    }
 
-        // Update code roots after code compaction (inline cache call sites)
-        if (code_marks) |marks| {
-            updateCodeRootsForCompaction(gc, marks);
-        }
-
-        // Update callback stubs after code compaction
-        if (gc.vm.callbacks) |callback_heap| {
-            if (callback_heap.segment) |seg| {
-                var current = seg.start;
-                while (current < seg.end) {
-                    const block: *code_blocks.CodeBlock = @ptrFromInt(current);
-                    const block_size = block.size();
-                    if (block_size == 0) break;
-
-                    if (!block.isFree()) {
-                        callback_heap.update(block, gc.vm);
-                    }
-
-                    current += block_size;
-                }
-            }
-        }
+    // Update callback stubs after code compaction
+    if (gc.vm.callbacks) |callback_heap| {
+        callback_heap.updateAll(gc.vm);
     }
 
     // Rebuild code block index and clear remembered sets
     if (gc.vm.code) |code| {
-        if (compact_code_heap) {
-            code.initializeAllBlocksSet() catch @panic("OOM");
-            // scan_literals/scan_code_ptrs are indexed by block address.
-            // After code compaction they must be rebuilt for the new layout.
-            code.rebuildScanFlags(gc.allocator);
-        }
+        code.initializeAllBlocksSet() catch @panic("OOM");
+        // scan_literals/scan_code_ptrs are indexed by block address.
+        // After code compaction they must be rebuilt for the new layout.
+        code.rebuildScanFlags(gc.allocator);
         code.clearRememberedSets();
     }
 
@@ -893,12 +829,10 @@ pub fn compactPhase(gc: *GC, compact_code_heap: bool) void {
     sweep_mod.resetTenuredCards(gc);
 
     // Flush only the compacted code range instead of the entire reserved segment.
-    if (compact_code_heap) {
-        if (gc.vm.code) |code| {
-            const flush_len = compacted_code_end - code.code_start;
-            if (flush_len > 0) {
-                icache.flushICache(code.code_start, flush_len);
-            }
+    if (gc.vm.code) |code| {
+        const flush_len = compacted_code_end - code.code_start;
+        if (flush_len > 0) {
+            icache.flushICache(code.code_start, flush_len);
         }
     }
 }

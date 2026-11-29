@@ -186,17 +186,8 @@ pub const CodeHeap = struct {
         self.pending_blocks.clearRetainingCapacity();
     }
 
-    pub fn occupiedSpace(self: *const Self) Cell {
-        if (self.free_list) |alloc| {
-            return alloc.size - alloc.free_space;
-        }
-        return self.code_size; // If no allocator, assume all space is occupied
-    }
-
     /// Returns the byte extent from code_start to the end of the last occupied
-    /// block. Unlike occupiedSpace() (which sums non-free bytes), this accounts
-    /// for free blocks interleaved among occupied ones. Needed by save-image
-    /// because the Zig VM does not compact the code heap.
+    /// block, accounting for free blocks interleaved among occupied ones.
     pub fn codeHeapExtent(self: *const Self) Cell {
         const end = self.code_start + self.code_size;
         var current = self.code_start;
@@ -331,39 +322,6 @@ pub const CodeHeap = struct {
         // Tombstone in O(1) instead of O(n) orderedRemove; compacted lazily
         // by flushPending() (and skipped via !block.isFree() in lookups).
         self.tombstone_count += 1;
-    }
-
-    // Batch remove addresses from all_blocks_sorted.
-    pub fn batchRemoveFromAllBlocks(self: *Self, removes: []const Cell) void {
-        if (removes.len == 0) return;
-        self.invalidateCallsiteCache();
-
-        if (!isNonDecreasing(removes)) {
-            for (removes) |addr| {
-                self.removeFromAllBlocks(addr);
-            }
-            return;
-        }
-
-        const items = self.all_blocks_sorted.items;
-        var write_idx: usize = 0;
-        var remove_idx: usize = 0;
-
-        for (items) |addr| {
-            while (remove_idx < removes.len and removes[remove_idx] < addr) : (remove_idx += 1) {}
-
-            if (remove_idx < removes.len and removes[remove_idx] == addr) {
-                // Skip duplicate remove entries for the same address.
-                const removed_addr = addr;
-                while (remove_idx < removes.len and removes[remove_idx] == removed_addr) : (remove_idx += 1) {}
-                continue;
-            }
-
-            items[write_idx] = addr;
-            write_idx += 1;
-        }
-
-        self.all_blocks_sorted.items.len = write_idx;
     }
 
     // Free a code block without removing from all_blocks.
@@ -557,11 +515,6 @@ pub const CodeHeap = struct {
             self.marks = null;
         }
     }
-
-    pub fn blockSizeAt(self: *const Self, addr: Cell) Cell {
-        _ = self;
-        return codeBlockSize(addr);
-    }
 };
 
 // Compute block size at address, handling both code-block and free-list layouts.
@@ -578,12 +531,4 @@ fn codeBlockSize(addr: Cell) Cell {
         size = free_block.size();
     }
     return size;
-}
-
-fn isNonDecreasing(values: []const Cell) bool {
-    if (values.len < 2) return true;
-    for (1..values.len) |i| {
-        if (values[i] < values[i - 1]) return false;
-    }
-    return true;
 }

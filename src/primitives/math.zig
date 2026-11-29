@@ -927,18 +927,6 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
     ctx.replace(tagged);
 }
 
-// --- Helper Functions ---
-
-fn allocBignumWithDigit(vm: *FactorVM, len: Cell, negative: bool, digit_val: Cell) !*bignum.Bignum {
-    const bn = try bignum.allocBignumZeroed(vm, len, negative);
-
-    if (len > 0) {
-        bn.setDigit(0, digit_val);
-    }
-
-    return bn;
-}
-
 test "bignum arithmetic normalizes small results without changing explicit conversion" {
     const data_heap = @import("../data_heap.zig");
     const allocator = std.testing.allocator;

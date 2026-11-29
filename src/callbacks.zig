@@ -232,24 +232,6 @@ pub const CallbackHeap = struct {
         };
     }
 
-    pub fn iterateOwners(self: *Self, visitor: fn (*Cell) void) void {
-        const seg = self.segment orelse return;
-
-        var current = seg.start;
-        while (current < seg.end) {
-            const block: *code_blocks.CodeBlock = @ptrFromInt(current);
-            const block_size = block.size();
-
-            if (block_size == 0) break; // End of used space
-
-            if (!block.isFree()) {
-                visitor(&block.owner);
-            }
-
-            current += block_size;
-        }
-    }
-
     pub fn iterateOwnersWithCtx(self: *Self, comptime T: type, visitor: fn (*Cell, T) void, ctx: T) void {
         const seg = self.segment orelse return;
 
