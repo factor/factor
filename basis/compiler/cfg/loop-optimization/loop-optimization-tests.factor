@@ -161,3 +161,21 @@ IN: compiler.cfg.loop-optimization.tests
     { ##tagged>integer ##unbox-any-c-ptr }
     [ pointer-seed-loop-unchanged? ] all?
 ] unit-test
+
+! A loop safepoint and an unrelated pointer seed in the same CFG must not
+! prevent hoisting pure untainted loop-invariant integer arithmetic.
+{ 2 } [
+    [let
+        f <licm-loop> :> graph
+        graph entry>> instructions>> :> entry-insns
+        entry-insns pop :> entry-term
+        ##tagged>integer new 254 >>dst 0 >>src entry-insns push
+        entry-term entry-insns push
+        graph reverse-post-order [ instructions>> [ ##xor? ] any? ] find nip :> body
+        body instructions>> pop :> body-term
+        ##safepoint new body instructions>> push
+        body-term body instructions>> push
+        graph checked-licm drop
+        "hoisted" loop-optimization-statistics get at 0 or
+    ]
+] unit-test
