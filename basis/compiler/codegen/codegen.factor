@@ -15,7 +15,7 @@ GENERIC: generate-insn ( insn -- )
 SYMBOL: labels
 
 : lookup-label ( bb -- label )
-    labels get [ drop <label> ] cache ;
+    number>> labels get nth ;
 
 : useless-branch? ( bb successor -- ? )
     [ number>> ] bi@ 1 - = ; inline
@@ -90,9 +90,10 @@ M: ##dispatch generate-insn
 
 : generate ( cfg -- code )
     [
-        H{ } clone labels set
         linearization-order
-        [ number-blocks ] [ [ generate-block ] each ] bi
+        [ number-blocks ]
+        [ length [ <label> ] replicate labels set ]
+        [ [ generate-block ] each ] tri
     ] with-fixup ;
 
 ! Special cases

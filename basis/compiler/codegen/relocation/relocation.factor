@@ -1,8 +1,8 @@
 ! Copyright (C) 2011 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.accessors alien.strings
-compiler.constants kernel make math math.bitwise namespaces
-sequences ;
+compiler.constants growable kernel make math math.bitwise
+namespaces sequences ;
 IN: compiler.codegen.relocation
 
 SYMBOL: extra-offset  ! Only used by non-optimizing compiler
@@ -34,7 +34,7 @@ SYMBOL: relocation-table
     ! If we ever revive PowerPC support again, this needs to be
     ! changed to reverse the byte order when bootstrapping from
     ! x86 to PowerPC or vice versa
-    [ length ] [ B{ 0 0 0 0 } swap push-all ] [ underlying>> ] tri
+    [ length ] [ dup length 4 + swap lengthen ] [ underlying>> ] tri
     swap set-alien-unsigned-4 ;
 
 : add-relocation-at ( class type offset -- )

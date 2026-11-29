@@ -1,11 +1,11 @@
 ! Copyright (C) 2024 Giftpflanze.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien.c-types arrays combinators
+USING: accessors alien.c-types arrays byte-vectors combinators
 combinators.short-circuit compiler.codegen.labels
 compiler.codegen.relocation compiler.constants cpu.architecture
 cpu.arm.64.assembler.registers endian generalizations grouping
-kernel make math math.bits math.bitwise math.order sequences
-sequences.generalizations ;
+kernel locals make math math.bits math.bitwise math.order
+namespaces sequences sequences.generalizations ;
 FROM: math.bitwise => bits ;
 FROM: alien.c-types => float ;
 IN: cpu.arm.64.assembler
@@ -45,7 +45,12 @@ ERROR: register-type-error reg ;
 ! registers. General register 31 denotes ZR here, never SP.
 : R/ZR/F ( Rn -- n ) dup general-register? [ R/ZR ] [ F ] if ;
 
-: >zero-register ( reg -- new-reg ) width>> 31 swap zero-register boa ;
+: >zero-register ( reg -- new-reg )
+    width>> {
+        { 32 [ WZR ] }
+        { 64 [ XZR ] }
+        [ register-width-error ]
+    } case ;
 : insert-zero-register ( Rn operand -- ZR Rn operand ) [ [ >zero-register ] keep ] dip ;
 : insert-zero-register* ( Rd operand -- Rd ZR operand ) [ dup >zero-register ] dip ;
 PRIVATE>
@@ -94,12 +99,23 @@ ERROR: register-width-mismatch registers ;
         [ nip first ] [ drop register-width-mismatch ] if
     ] ; inline
 >>
-MACRO: (nencode-width) ( n -- quot ) [ encode-width ] check-registers ;
+: 1encode-width ( Rn -- Rn w ) dup encode-width ; inline
 
-: 1encode-width ( Rn -- Rn w ) dup encode-width ;
-: 2encode-width ( Rn1 Rn2 -- Rn1 Rn2 w ) 2 (nencode-width) ;
-: 3encode-width ( Rn1 Rn2 Rn3 -- Rn1 Rn2 Rn3 w ) 3 (nencode-width) ;
-: 4encode-width ( Rn1 Rn2 Rn3 Rn4 -- Rn1 Rn2 Rn3 Rn4 w ) 4 (nencode-width) ;
+: 2encode-width ( Rn1 Rn2 -- Rn1 Rn2 w )
+    2dup [ encode-width ] bi@ over =
+    [ ] [ drop 2array register-width-mismatch ] if ; inline
+
+:: 3encode-width ( Rn1 Rn2 Rn3 -- Rn1 Rn2 Rn3 w )
+    Rn1 encode-width :> w
+    Rn2 encode-width w = Rn3 encode-width w = and
+    [ Rn1 Rn2 Rn3 w ]
+    [ Rn1 Rn2 Rn3 3array register-width-mismatch ] if ; inline
+
+:: 4encode-width ( Rn1 Rn2 Rn3 Rn4 -- Rn1 Rn2 Rn3 Rn4 w )
+    Rn1 encode-width :> w
+    Rn2 encode-width w = Rn3 encode-width w = and Rn4 encode-width w = and
+    [ Rn1 Rn2 Rn3 Rn4 w ]
+    [ Rn1 Rn2 Rn3 Rn4 4array register-width-mismatch ] if ; inline
 
 
 GENERIC: encode-width* ( reg -- opc VR )
@@ -154,10 +170,24 @@ M: fp-register encode-width***
         [ register-width-error ]
     } case ;
 
-MACRO: (nencode-width***) ( n -- quot ) [ encode-width*** ] check-registers ;
-: 1encode-width*** ( R -- R ftype ) dup encode-width*** ;
-: 2encode-width*** ( Rd Rn -- Rd Rn ftype ) 2 (nencode-width***) ;
-: 3encode-width*** ( Rd Rn Rm -- Rd Rn Rm ftype ) 3 (nencode-width***) ;
+: 1encode-width*** ( R -- R ftype ) dup encode-width*** ; inline
+
+: 2encode-width*** ( Rd Rn -- Rd Rn ftype )
+    2dup [ encode-width*** ] bi@ over =
+    [ ] [ drop 2array register-width-mismatch ] if ; inline
+
+:: 3encode-width*** ( Rd Rn Rm -- Rd Rn Rm ftype )
+    Rd encode-width*** :> ftype
+    Rn encode-width*** ftype = Rm encode-width*** ftype = and
+    [ Rd Rn Rm ftype ]
+    [ Rd Rn Rm 3array register-width-mismatch ] if ; inline
+
+:: 4encode-width*** ( Rd Rn Rm Ra -- Rd Rn Rm Ra ftype )
+    Rd encode-width*** :> ftype
+    Rn encode-width*** ftype = Rm encode-width*** ftype = and
+    Ra encode-width*** ftype = and
+    [ Rd Rn Rm Ra ftype ]
+    [ Rd Rn Rm Ra 4array register-width-mismatch ] if ; inline
 
 
 ERROR: immediate-width-error n bits ;
@@ -266,14 +296,14 @@ ERROR: operand-error shape ;
 : sz   ( shape -- sz )   check-vector-shape sz>>   ;
 PRIVATE>
 
-:  8B ( -- shape ) 0 0 <vector-shape> ;
-: 16B ( -- shape ) 0 1 <vector-shape> ;
-:  4H ( -- shape ) 1 0 <vector-shape> ;
-:  8H ( -- shape ) 1 1 <vector-shape> ;
-:  2S ( -- shape ) 2 0 <vector-shape> ;
-:  4S ( -- shape ) 2 1 <vector-shape> ;
-:  1D ( -- shape ) 3 0 <vector-shape> ;
-:  2D ( -- shape ) 3 1 <vector-shape> ;
+CONSTANT:  8B T{ vector-shape f 0 0 }
+CONSTANT: 16B T{ vector-shape f 0 1 }
+CONSTANT:  4H T{ vector-shape f 1 0 }
+CONSTANT:  8H T{ vector-shape f 1 1 }
+CONSTANT:  2S T{ vector-shape f 2 0 }
+CONSTANT:  4S T{ vector-shape f 2 1 }
+CONSTANT:  1D T{ vector-shape f 3 0 }
+CONSTANT:  2D T{ vector-shape f 3 1 }
 
 
 CONSTANT: EQ  0 ! equal
@@ -370,7 +400,10 @@ GENERIC: MOV ( Rd operand -- )
 
 
 <PRIVATE
-MACRO: encode ( bitspec -- quot ) '[ _ bitfield* 4 >le % ] ;
+: emit-insn ( u32 -- )
+    building get dup byte-vector? [ push-uint ] [ drop 4 >le % ] if ;
+
+MACRO: encode ( bitspec -- quot ) '[ _ bitfield* emit-insn ] ;
 
 
 : split-ADR-immediate ( imm -- immlo immhi )
@@ -424,25 +457,49 @@ M: add/sub-immediate SUBS [ check-zero-register  ] 2dip 3 add/sub-imm ;
 
 
 <PRIVATE
-: repeating-element ( imm-bits imm-width -- element-bits element-width )
-    [ 2dup 2/ <groups> all-equal? ] [ 2/ ] while [ head ] keep ;
+:: repeating-element ( u esize -- u' esize' )
+    esize 2 > [
+        esize -1 shift :> half
+        half on-bits :> mask
+        u mask bitand :> lo
+        u half neg shift lo = [
+            lo half repeating-element
+        ] [ u esize ] if
+    ] [ u esize ] if ;
 
-: bit-pairs ( element-bits -- pairs ) 2 <circular-clumps> ;
+: trailing-zeros ( n -- tz )
+    dup neg bitand log2 ; inline
 
-: transitions ( pairs -- n ) [ all-equal? not ] count ;
-
-: bits-all-equal? ( imm imm-width -- ? )
-    [ [ length ] dip = ] [ drop all-equal? ] 2bi and ;
-
-: repeating-element? ( imm-bits imm-width -- ? )
-    repeating-element drop bit-pairs transitions 2 = ;
-
-: make-bits* ( imm imm-width -- imm-bits )
-    [ bits ] keep <bits> ;
+:: decode-logical-immediate ( imm imm-width -- N imms immr ? )
+    imm imm-width bits :> u
+    u 0 = u imm-width on-bits = or [
+        f f f f
+    ] [
+        u imm-width repeating-element :> ( elem esize )
+        elem bit-count :> ones
+        elem 1 bitand 0 = [
+            elem trailing-zeros :> tz
+            elem tz neg shift ones on-bits = [
+                esize 64 = [ 1 ones 1 - ] [
+                    0 esize 2 * neg 0x3f bitand ones 1 - bitor
+                ] if
+                esize tz - esize 1 - bitand t
+            ] [ f f f f ] if
+        ] [
+            elem bitnot esize bits :> inv
+            inv trailing-zeros :> tz
+            esize ones - :> zeros
+            inv tz neg shift zeros on-bits = [
+                esize 64 = [ 1 ones 1 - ] [
+                    0 esize 2 * neg 0x3f bitand ones 1 - bitor
+                ] if
+                ones tz - esize 1 - bitand t
+            ] [ f f f f ] if
+        ] if
+    ] if ;
 
 : (logical-immediate?) ( imm imm-width -- ? )
-    [ make-bits* ] keep
-    { [ bits-all-equal? not ] [ repeating-element? ] } 2&& ;
+    decode-logical-immediate [ 3drop ] dip ;
 
 PREDICATE: logical-32-bit-immediate < integer 32 (logical-immediate?) ;
 PRIVATE>
@@ -452,25 +509,13 @@ PREDICATE: logical-64-bit-immediate < integer 64 (logical-immediate?) ;
 UNION: logical-immediate
     logical-32-bit-immediate logical-64-bit-immediate ;
 
-:: Nimms ( element-bits element-width -- N imms )
-    element-bits [ ] count 1 - :> set-bits
-    element-width log2 1 + :> width-exponent
-    width-exponent on-bits bitnot set-bits bitor
-    6 toggle-bit [ -6 shift 1 bits ] [ 6 bits ] bi ;
-
-: immr ( pairs -- immr )
-    ! The rotation is modulo the repeated element width. Keep the ignored
-    ! upper bits clear so narrow elements use the canonical encoding.
-    [ length 1 - ] [ [ { f t } sequence= ] find drop bitnot ] bi bitand ;
-
 ERROR: logical-immediate-error imm imm-width ;
-ERROR: element-error element element-width transitions ;
 : Nimmrimms ( imm imm-width -- N imms immr )
-    [ make-bits* ] keep
-    2dup bits-all-equal? [ logical-immediate-error ] when
-    repeating-element over bit-pairs
-    dup transitions 2 = [ element-error ] unless
-    [ Nimms ] [ immr ] bi* ;
+    2dup decode-logical-immediate [
+        [ 2drop ] 3dip
+    ] [
+        3drop logical-immediate-error
+    ] if ;
 
 : logical-imm ( Rd Rn imm opc -- )
     [ 2encode-width ] 2dip [ pick width>> Nimmrimms ] dip {
@@ -1032,6 +1077,16 @@ PRIVATE>
         29
         21
     } encode ;
+: logical-register ( Rd Rn Rm opc N -- )
+    [ 3encode-width ] 2dip {
+        { 0b01010 24 }
+        { R/ZR 0 }
+        { R/ZR 5 }
+        { R/ZR 16 }
+        31
+        29
+        21
+    } encode ;
 PRIVATE>
 
 M: shifted-register AND  0 0 logical-shifted-register ;
@@ -1043,14 +1098,14 @@ M: shifted-register EON  2 1 logical-shifted-register ;
 M: shifted-register ANDS 3 0 logical-shifted-register ;
 M: shifted-register BICS 3 1 logical-shifted-register ;
 
-M: register AND  0 <LSL> AND  ;
-M: register BIC  0 <LSL> BIC  ;
-M: register ORR  0 <LSL> ORR  ;
-M: register ORN  0 <LSL> ORN  ;
-M: register EOR  0 <LSL> EOR  ;
-M: register EON  0 <LSL> EON  ;
-M: register ANDS 0 <LSL> ANDS ;
-M: register BICS 0 <LSL> BICS ;
+M: register AND  0 0 logical-register ;
+M: register BIC  0 1 logical-register ;
+M: register ORR  1 0 logical-register ;
+M: register ORN  1 1 logical-register ;
+M: register EOR  2 0 logical-register ;
+M: register EON  2 1 logical-register ;
+M: register ANDS 3 0 logical-register ;
+M: register BICS 3 1 logical-register ;
 
 M: register MOV ( Rd register -- )
     2dup [ stack-register? ] either?
@@ -1798,7 +1853,7 @@ PRIVATE>
 
 <PRIVATE
 : fp-data-processing-3-sources ( Rd Rn Rm Ra negate subtract -- )
-    [ 4 (nencode-width***) ] 2dip {
+    [ 4encode-width*** ] 2dip {
         { 0b11111 24 }
         { F 0 } { F 5 } { F 16 } { F 10 }
         22 21 15
