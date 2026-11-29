@@ -414,11 +414,7 @@ test "file primitives with a null handle pop all their operands" {
     const vm = try FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
     const heap = try data_heap_mod.DataHeap.init(allocator, 256 * 1024, 64 * 1024, 64 * 1024);
     defer heap.deinit();
     vm.setDataHeap(heap);

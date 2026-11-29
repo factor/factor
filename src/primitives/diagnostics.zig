@@ -929,8 +929,6 @@ test "get_samples re-reads malloc-side roots after collection" {
     defer {
         vm.gc = null;
         collector.deinit();
-        vm.cards_array = null;
-        vm.decks_array = null;
         vm.deinit();
         heap.deinit();
     }
@@ -990,8 +988,6 @@ test "primitive_data_room returns exactly DataHeapRoom bytes (14 cells)" {
     defer {
         vm.gc = null;
         collector.deinit();
-        vm.cards_array = null;
-        vm.decks_array = null;
         vm.deinit();
         heap.deinit();
     }

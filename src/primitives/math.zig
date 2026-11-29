@@ -1003,11 +1003,7 @@ test "format_float reproduces printf-style fixed/scientific/general formatting" 
     const vm = try FactorVM.init(allocator);
     vm.vm_asm.ctx = try vm.newContext();
     vm.vm_asm.spare_ctx = try vm.newContext();
-    defer {
-        vm.cards_array = null;
-        vm.decks_array = null;
-        vm.deinit();
-    }
+    defer vm.deinit();
     // vm.gc stays null, so the nursery must hold every allocation below.
     const heap = try data_heap_mod.DataHeap.init(allocator, 256 * 1024, 64 * 1024, 64 * 1024);
     defer heap.deinit();

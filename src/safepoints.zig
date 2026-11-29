@@ -405,7 +405,6 @@ pub fn startSamplingProfiler(vm: *vm_mod.FactorVM, samples_per_second: Cell) !vo
     vm.setSpecialObject(.sample_callstacks, callstacks);
     dropped_callstack_entries.store(0, .monotonic);
 
-    vm.samples_per_second = @intCast(samples_per_second);
     current_sample.reset();
 
     // Clear previous samples

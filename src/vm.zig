@@ -60,10 +60,6 @@ pub const DataRootStack = std.ArrayList(*Cell);
 
 pub const CallbackHeap = callbacks_mod.CallbackHeap;
 
-pub const GCState = struct {
-    op: GCOp,
-};
-
 pub const GCOp = enum {
     collect_nursery,
     collect_aging,
@@ -232,20 +228,16 @@ pub const CToFactorFuncType = *const fn (Cell) callconv(.c) void;
 pub var g_fatal_erroring_p: bool = false;
 pub const FactorVM = struct {
     vm_asm: VMAssemblyFields,
-    thread: ?std.Thread.Id,
     datastack_size: Cell,
     retainstack_size: Cell,
     callstack_size: Cell,
     /// Callback heap capacity in bytes (from -callbacks=N kilobytes / default 256KB).
     callback_size: Cell,
-    cards_array: ?[]u8,
-    decks_array: ?[]u8,
     callback_id: i32,
     callback_ids: std.ArrayList(i32),
     c_to_factor_func: ?CToFactorFuncType,
     unused_contexts: std.ArrayList(*contexts.Context),
     active_contexts: std.ArrayListUnmanaged(*contexts.Context),
-    samples_per_second: Fixnum,
     profiling_samples: std.ArrayList(safepoints.SampleRecord),
     signal_resumable: bool,
     signal_number: Cell,
@@ -258,7 +250,6 @@ pub const FactorVM = struct {
     data: ?*DataHeap,
     code: ?*CodeHeap,
     callbacks: ?*CallbackHeap,
-    current_gc: ?*GCState,
     current_gc_p: std.atomic.Value(bool),
     current_jit_count: Fixnum,
     jit_buffers: std.ArrayList(*JitBuffers),
@@ -302,19 +293,15 @@ pub const FactorVM = struct {
                 ._padding = @splat(0),
                 .special_objects = @splat(layouts.false_object),
             },
-            .thread = null,
             .datastack_size = 32 * @sizeOf(Cell) * 1024,
             .retainstack_size = 32 * @sizeOf(Cell) * 1024,
             .callstack_size = 128 * @sizeOf(Cell) * 1024,
             .callback_size = 256 * 1024,
-            .cards_array = null,
-            .decks_array = null,
             .callback_id = 0,
             .callback_ids = .empty,
             .c_to_factor_func = null,
             .unused_contexts = .empty,
             .active_contexts = .empty,
-            .samples_per_second = 0,
             .profiling_samples = .empty,
             .signal_resumable = false,
             .signal_number = 0,
@@ -327,7 +314,6 @@ pub const FactorVM = struct {
             .data = null,
             .code = null,
             .callbacks = null,
-            .current_gc = null,
             .current_gc_p = std.atomic.Value(bool).init(false),
             .current_jit_count = 0,
             .jit_buffers = .empty,
@@ -406,15 +392,6 @@ pub const FactorVM = struct {
             self.allocator.destroy(buffers);
         }
         self.jit_buffers.deinit(self.allocator);
-
-        if (self.data == null) {
-            if (self.cards_array) |cards| {
-                self.allocator.free(cards);
-            }
-            if (self.decks_array) |decks| {
-                self.allocator.free(decks);
-            }
-        }
         self.allocator.destroy(self);
     }
 
@@ -558,19 +535,6 @@ pub const FactorVM = struct {
         self.writeBarrierSlot(slot_addr);
     }
 
-    pub fn writeBarrierWithValue(self: *Self, slot_ptr: *Cell, value: Cell) void {
-        if (layouts.isImmediate(value)) return;
-
-        const slot_addr = @intFromPtr(slot_ptr);
-        if (self.data) |data_ptr| {
-            const heap: *DataHeap = @ptrCast(@alignCast(data_ptr));
-            if (slot_addr < heap.segment.start or slot_addr >= heap.segment.end) {
-                return;
-            }
-        }
-        self.writeBarrierSlot(slot_addr);
-    }
-
     pub fn writeBarrierRange(self: *Self, addr: Cell, size: Cell) void {
         if (size == 0) return;
 
@@ -606,17 +570,6 @@ pub const FactorVM = struct {
         const first_deck: usize = @intCast(first_deck_abs - deck_base);
         @memset(heap.decks.decks[first_deck..][0..@intCast(deck_count)], card_mark_mask);
     }
-
-    pub fn markAllCards(self: *Self) void {
-        if (self.cards_array) |cards| {
-            @memset(cards, 0xff);
-        }
-        if (self.decks_array) |decks| {
-            @memset(decks, 0xff);
-        }
-    }
-
-    pub fn syncContextFromRegisters(_: *Self) void {}
 
     pub fn specialObject(self: *const Self, index: objects.SpecialObject) Cell {
         return self.vm_asm.special_objects[@backingInt(index)];
@@ -690,22 +643,6 @@ pub const FactorVM = struct {
             self.typeError(.alien, alien_cell);
         }
         return @ptrFromInt(alien.address);
-    }
-
-    pub fn getCtx(self: *Self) *contexts.Context {
-        return self.vm_asm.ctx;
-    }
-
-    pub fn setCtx(self: *Self, c: *contexts.Context) void {
-        self.vm_asm.ctx = c;
-    }
-
-    pub fn getNursery(self: *Self) *bump_allocator.BumpAllocator {
-        return &self.vm_asm.nursery;
-    }
-
-    pub fn getSpecialObjects(self: *Self) *[objects.special_object_count]Cell {
-        return &self.vm_asm.special_objects;
     }
 
     pub fn peek(self: *const Self) Cell {
@@ -1060,9 +997,6 @@ pub const FactorVM = struct {
         const decks_ptr = @intFromPtr(heap.decks.decks.ptr);
         self.vm_asm.cards_offset = cards_ptr -% (data_start >> card_bits);
         self.vm_asm.decks_offset = decks_ptr -% (data_start >> deck_bits);
-
-        self.cards_array = heap.cards.cards;
-        self.decks_array = heap.decks.decks;
     }
 
     pub fn minorGc(self: *Self) void {
@@ -1084,15 +1018,6 @@ pub const FactorVM = struct {
         const top = self.vm_asm.ctx.callstack_top;
         if (top <= seg.start) return true; // already in or past guard area
         return (top - seg.start) < segments.Segment.gc_stack_headroom;
-    }
-
-    pub fn ensureNurserySpace(self: *Self, size: Cell) bool {
-        if (self.vm_asm.nursery.here + size <= self.vm_asm.nursery.end) {
-            return true; // Space available
-        }
-
-        self.minorGc();
-        return self.vm_asm.nursery.here + size <= self.vm_asm.nursery.end;
     }
 
     pub fn lazyJitCompileEntryPoint(self: *const Self) Cell {
@@ -1215,15 +1140,6 @@ pub const FactorVM = struct {
         code_heap.clearUninitializedBlocks();
     }
 
-    pub fn initializeCodeBlockFromMap(self: *Self, block: *code_blocks_mod.CodeBlock) void {
-        const code_heap = self.code orelse return;
-        const block_addr = @intFromPtr(block);
-        if (code_heap.uninitialized_blocks.get(block_addr)) |literals_cell| {
-            self.initializeCodeBlock(block, literals_cell);
-            _ = code_heap.removeUninitializedBlock(block_addr);
-        }
-    }
-
     pub fn factorbug(self: *Self) void {
         const debugger = @import("debugger.zig");
         debugger.factorbug(self);
@@ -1279,8 +1195,6 @@ test "allotAlien roots a movable base across allocation" {
     defer {
         vm.gc = null;
         collector.deinit();
-        vm.cards_array = null;
-        vm.decks_array = null;
         vm.deinit();
         heap.deinit();
     }

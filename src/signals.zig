@@ -54,98 +54,23 @@ pub const VMError = enum(u32) {
 
 pub const KERNEL_ERROR = 0xfac7;
 
-// FPU status bits
-const FPU_STATUS_IE: u32 = 0x01; // Invalid operation
-const FPU_STATUS_DE: u32 = 0x02; // Denormal
-const FPU_STATUS_ZE: u32 = 0x04; // Divide by zero
-const FPU_STATUS_OE: u32 = 0x08; // Overflow
-const FPU_STATUS_UE: u32 = 0x10; // Underflow
-const FPU_STATUS_PE: u32 = 0x20; // Precision
-
 // Per-thread VM pointer (for signal handlers)
 threadlocal var g_current_vm: ?*vm_mod.FactorVM = null;
 
-// Thread->VM map for Mach exception handling (non-signal context)
-var thread_vm_map: std.AutoHashMapUnmanaged(usize, *vm_mod.FactorVM) = .{};
-const SpinMutex = @import("mutex.zig").SpinMutex;
-var thread_vm_map_lock: SpinMutex = .{};
-var thread_vm_map_allocator: ?std.mem.Allocator = null;
-
-fn currentThreadKey() usize {
-    if (builtin.os.tag == .windows) return @import("platform.zig").win.GetCurrentThreadId();
-    return pthreadKey(std.c.pthread_self());
-}
-
-fn pthreadKey(pthread_id: std.c.pthread_t) usize {
-    return switch (@typeInfo(std.c.pthread_t)) {
-        .pointer => @intFromPtr(pthread_id),
-        .int, .comptime_int => @intCast(pthread_id),
-        else => @intFromPtr(@as(*const anyopaque, @ptrCast(pthread_id))),
-    };
-}
-
 pub fn registerVmWithThread(vm: *vm_mod.FactorVM) void {
     g_current_vm = vm;
-
-    const key = currentThreadKey();
-
-    thread_vm_map_lock.lock();
-    defer thread_vm_map_lock.unlock();
-
-    const alloc = thread_vm_map_allocator orelse vm.allocator;
-    if (thread_vm_map_allocator == null) {
-        thread_vm_map_allocator = alloc;
-    }
-
-    thread_vm_map.put(alloc, key, vm) catch @panic("OOM");
 }
 
 pub fn unregisterVmFromThread() void {
     g_current_vm = null;
-    const key = currentThreadKey();
-
-    thread_vm_map_lock.lock();
-    defer thread_vm_map_lock.unlock();
-
-    _ = thread_vm_map.remove(key);
-    if (thread_vm_map.count() == 0) {
-        if (thread_vm_map_allocator) |allocator| thread_vm_map.deinit(allocator);
-        thread_vm_map = .{};
-        thread_vm_map_allocator = null;
-    }
 }
 
 pub fn setCurrentVM(vm: *vm_mod.FactorVM) void {
-    registerVmWithThread(vm);
+    g_current_vm = vm;
 }
 
 pub fn getCurrentVM() ?*vm_mod.FactorVM {
     return g_current_vm;
-}
-
-test "unregister clears the current VM and releases the thread map" {
-    const vm = try vm_mod.FactorVM.init(std.testing.allocator);
-    vm.vm_asm.ctx = try vm.newContext();
-    vm.vm_asm.spare_ctx = try vm.newContext();
-    defer vm.deinit();
-
-    registerVmWithThread(vm);
-    try std.testing.expectEqual(vm, getCurrentVM().?);
-    unregisterVmFromThread();
-    try std.testing.expect(getCurrentVM() == null);
-    try std.testing.expect(thread_vm_map.get(currentThreadKey()) == null);
-    try std.testing.expect(thread_vm_map_allocator == null);
-    // Teardown can also be reached without a successful registration.
-    unregisterVmFromThread();
-    registerVmWithThread(vm);
-    unregisterVmFromThread();
-}
-
-pub fn getVmForThread(pthread_id: std.c.pthread_t) ?*vm_mod.FactorVM {
-    const key = pthreadKey(pthread_id);
-    thread_vm_map_lock.lock();
-    defer thread_vm_map_lock.unlock();
-    return thread_vm_map.get(key);
 }
 
 // Linux x86_64 ucontext_t structure (from kernel headers)
@@ -209,16 +134,6 @@ const Linux_riscv_ucontext = extern struct {
     padding: [128 - @sizeOf(std.c.sigset_t)]u8,
     uc_mcontext: Linux_riscv_mcontext,
 };
-
-// Platform-specific ucontext_t type alias
-const Linux_ucontext_t = if (builtin.cpu.arch == .x86_64)
-    Linux_x86_64_ucontext
-else if (builtin.cpu.arch == .aarch64)
-    Linux_aarch64_ucontext
-else if (builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32)
-    Linux_riscv_ucontext
-else
-    @compileError("Unsupported architecture for Linux signal handling");
 
 // Architecture-specific context access
 // These functions extract PC and SP from ucontext_t
@@ -891,10 +806,6 @@ fn dispatchNonResumableSignal(vm: *vm_mod.FactorVM, sp: *Cell, pc: *Cell, handle
     pc.* = handler;
 }
 
-fn initHandlerAddress() void {
-    // No-op - address is passed through inline assembly input
-}
-
 const Arm64UnwindProbe = struct {
     fn entry() callconv(.naked) void {
         asm volatile (
@@ -1295,8 +1206,6 @@ test "signal stack is never smaller than SIGSTKSZ" {
 pub fn initSignals(vm: *vm_mod.FactorVM) !void {
     setCurrentVM(vm);
 
-    // Initialize handler addresses for naked wrappers
-    initHandlerAddress();
     if (builtin.os.tag == .windows) return @import("windows_signals.zig").init(vm);
 
     // Create signal pipe for async signal delivery (uses io.zig helper)
@@ -1320,43 +1229,38 @@ pub fn initSignals(vm: *vm_mod.FactorVM) !void {
     };
     try std.posix.sigaltstack(&signal_stack, null);
 
-    // Set up signal handlers using Zig std.posix API
-    // On macOS, install both Unix signal handlers and Mach exceptions
-    const use_unix_signals = true;
-    if (use_unix_signals) {
-        // Memory signals (SIGSEGV, SIGBUS, SIGTRAP)
-        {
-            const act = std.posix.Sigaction{
-                .handler = .{ .sigaction = memorySignalHandler },
-                .mask = std.posix.sigemptyset(),
-                .flags = (std.posix.SA.SIGINFO | std.posix.SA.ONSTACK),
-            };
-            sigactionInt(std.c.SIG.SEGV, &act, null);
-            sigactionInt(std.c.SIG.BUS, &act, null);
-            sigactionInt(std.c.SIG.TRAP, &act, null);
-        }
+    // Memory signals (SIGSEGV, SIGBUS, SIGTRAP)
+    {
+        const act = std.posix.Sigaction{
+            .handler = .{ .sigaction = memorySignalHandler },
+            .mask = std.posix.sigemptyset(),
+            .flags = (std.posix.SA.SIGINFO | std.posix.SA.ONSTACK),
+        };
+        sigactionInt(std.c.SIG.SEGV, &act, null);
+        sigactionInt(std.c.SIG.BUS, &act, null);
+        sigactionInt(std.c.SIG.TRAP, &act, null);
+    }
 
-        // Floating point exception
-        {
-            const act = std.posix.Sigaction{
-                .handler = .{ .sigaction = fpeSignalHandler },
-                .mask = std.posix.sigemptyset(),
-                .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-            };
-            sigactionInt(std.c.SIG.FPE, &act, null);
-        }
+    // Floating point exception
+    {
+        const act = std.posix.Sigaction{
+            .handler = .{ .sigaction = fpeSignalHandler },
+            .mask = std.posix.sigemptyset(),
+            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
+        };
+        sigactionInt(std.c.SIG.FPE, &act, null);
+    }
 
-        // Synchronous signals (SIGILL, SIGABRT, SIGQUIT)
-        {
-            const act = std.posix.Sigaction{
-                .handler = .{ .sigaction = synchronousSignalHandler },
-                .mask = std.posix.sigemptyset(),
-                .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-            };
-            sigactionInt(std.c.SIG.ILL, &act, null);
-            sigactionInt(std.c.SIG.ABRT, &act, null);
-            sigactionInt(std.c.SIG.QUIT, &act, null);
-        }
+    // Synchronous signals (SIGILL, SIGABRT, SIGQUIT)
+    {
+        const act = std.posix.Sigaction{
+            .handler = .{ .sigaction = synchronousSignalHandler },
+            .mask = std.posix.sigemptyset(),
+            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
+        };
+        sigactionInt(std.c.SIG.ILL, &act, null);
+        sigactionInt(std.c.SIG.ABRT, &act, null);
+        sigactionInt(std.c.SIG.QUIT, &act, null);
     }
 
     // FEP signal (SIGINT / Ctrl-C) - enters debugger
@@ -1446,29 +1350,6 @@ pub fn handleCtrlC() void {
         .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
     };
     sigactionInt(std.c.SIG.INT, &act, null);
-}
-
-// Cleanup signal handlers
-pub fn deinitSignals(vm: *vm_mod.FactorVM) void {
-    if (builtin.os.tag == .windows) {
-        @import("windows_signals.zig").deinit(vm);
-        unregisterVmFromThread();
-        return;
-    }
-    if (vm.signal_pipe_input != -1) {
-        _ = std.c.close(vm.signal_pipe_input);
-        vm.signal_pipe_input = -1;
-    }
-    if (vm.signal_pipe_output != -1) {
-        _ = std.c.close(vm.signal_pipe_output);
-        vm.signal_pipe_output = -1;
-    }
-    if (vm.signal_callstack_seg) |seg| {
-        seg.deinit();
-        vm.signal_callstack_seg = null;
-    }
-
-    unregisterVmFromThread();
 }
 
 test "Linux RISC-V signal context follows native glibc layout" {

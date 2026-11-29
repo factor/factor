@@ -932,8 +932,6 @@ fn testBecomeRoots(profiler_root: bool) !void {
     defer {
         vm.gc = null;
         collector.deinit();
-        vm.cards_array = null;
-        vm.decks_array = null;
         vm.deinit();
         heap.deinit();
     }

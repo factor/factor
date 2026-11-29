@@ -498,8 +498,6 @@ test "interpreter roots remaining literals and dip values across moving GC" {
     defer {
         vm.gc = null;
         collector.deinit();
-        vm.cards_array = null;
-        vm.decks_array = null;
         vm.deinit();
         heap.deinit();
     }

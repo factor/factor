@@ -73,8 +73,8 @@ pub fn scanCardsGenerationBounded(
     if (gen_start >= gen_end) return;
 
     const heap_base = gc.heap.segment.start;
-    const cards = gc.vm.cards_array orelse return;
-    const decks = gc.vm.decks_array orelse return;
+    const cards = gc.heap.cards.cards;
+    const decks = gc.heap.decks.decks;
 
     const first_deck_addr = gen_start & ~@as(Cell, vm_mod.deck_size - 1);
     const heap_first_deck_idx = heap_base >> @intCast(vm_mod.deck_bits);

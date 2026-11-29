@@ -51,200 +51,6 @@ pub const JitTemplate = enum(u32) {
     mega_miss_word = @backingInt(objects.SpecialObject.mega_miss_word),
 };
 
-// =============================================================================
-// Label and Forward Reference System
-// =============================================================================
-
-// Position is -1 if not yet defined (forward reference)
-pub const Label = struct {
-    position: i64,
-
-    pub fn init() Label {
-        return .{ .position = -1 };
-    }
-
-    pub fn isDefined(self: *const Label) bool {
-        return self.position >= 0;
-    }
-
-    pub fn define(self: *Label, pos: usize) void {
-        self.position = @intCast(pos);
-    }
-
-    pub fn getPosition(self: *const Label) ?usize {
-        if (self.isDefined()) {
-            return @intCast(self.position);
-        }
-        return null;
-    }
-};
-
-pub const ForwardReference = struct {
-    label_id: usize, // Index into label array
-    patch_offset: usize, // Offset in code buffer where to patch
-    relocation_class: code_blocks.RelocationClass, // Type of relocation
-
-    pub fn init(label_id: usize, patch_offset: usize, rel_class: code_blocks.RelocationClass) ForwardReference {
-        return .{
-            .label_id = label_id,
-            .patch_offset = patch_offset,
-            .relocation_class = rel_class,
-        };
-    }
-};
-
-pub const LabelManager = struct {
-    labels: std.ArrayList(Label),
-    forward_refs: std.ArrayList(ForwardReference),
-    allocator: std.mem.Allocator,
-
-    const Self = @This();
-
-    pub fn init(allocator: std.mem.Allocator) Self {
-        return .{
-            .labels = .empty,
-            .forward_refs = .empty,
-            .allocator = allocator,
-        };
-    }
-
-    pub fn deinit(self: *Self) void {
-        self.labels.deinit(self.allocator);
-        self.forward_refs.deinit(self.allocator);
-    }
-
-    pub fn clear(self: *Self) void {
-        self.labels.clearRetainingCapacity();
-        self.forward_refs.clearRetainingCapacity();
-    }
-
-    pub fn makeLabel(self: *Self) !usize {
-        const label_id = self.labels.items.len;
-        try self.labels.append(self.allocator, Label.init());
-        return label_id;
-    }
-
-    pub fn defineLabel(self: *Self, label_id: usize, position: usize) !void {
-        if (label_id >= self.labels.items.len) {
-            return error.InvalidLabelId;
-        }
-        self.labels.items[label_id].define(position);
-    }
-
-    pub fn isLabelDefined(self: *const Self, label_id: usize) bool {
-        if (label_id >= self.labels.items.len) {
-            return false;
-        }
-        return self.labels.items[label_id].isDefined();
-    }
-
-    // Get label position (null if undefined)
-    pub fn getLabelPosition(self: *const Self, label_id: usize) ?usize {
-        if (label_id >= self.labels.items.len) {
-            return null;
-        }
-        return self.labels.items[label_id].getPosition();
-    }
-
-    // Add a forward reference
-    pub fn addForwardRef(self: *Self, label_id: usize, patch_offset: usize, rel_class: code_blocks.RelocationClass) !void {
-        if (label_id >= self.labels.items.len) {
-            return error.InvalidLabelId;
-        }
-        try self.forward_refs.append(
-            self.allocator,
-            ForwardReference.init(label_id, patch_offset, rel_class),
-        );
-    }
-
-    // Returns the fixup data as an array of [relocation_class, offset, target] triples
-    pub fn fixupLabels(self: *Self, code_buffer: []u8) !std.ArrayList(Cell) {
-        var fixups: std.ArrayList(Cell) = .empty;
-        errdefer fixups.deinit(self.allocator);
-
-        try fixups.ensureUnusedCapacity(self.allocator, self.forward_refs.items.len * 3);
-
-        for (self.forward_refs.items) |fwd_ref| {
-            const label_id = fwd_ref.label_id;
-
-            if (label_id >= self.labels.items.len) {
-                return error.InvalidLabelId;
-            }
-
-            const label = self.labels.items[label_id];
-            if (!label.isDefined()) {
-                return error.UndefinedLabel;
-            }
-
-            const target_pos = label.getPosition() orelse return error.UndefinedLabel;
-
-            // Patch the code directly for relative jumps/calls
-            try patchRelativeJump(code_buffer, fwd_ref.patch_offset, target_pos);
-
-            // Record fixup for code block metadata (Factor format: class, offset, target)
-            fixups.appendAssumeCapacity(layouts.tagFixnum(@as(Fixnum, @intCast(@backingInt(fwd_ref.relocation_class)))));
-            fixups.appendAssumeCapacity(layouts.tagFixnum(@as(Fixnum, @intCast(fwd_ref.patch_offset))));
-            fixups.appendAssumeCapacity(layouts.tagFixnum(@as(Fixnum, @intCast(target_pos))));
-        }
-
-        return fixups;
-    }
-};
-
-fn patchRelativeJump(code_buffer: []u8, patch_offset: usize, target_pos: usize) !void {
-    const arch = cpu.Arch.current();
-
-    switch (arch) {
-        .x86, .x86_64 => {
-            // x86_64: relative offset is 4 bytes after the opcode
-            // Jump/call format: [opcode] [4-byte rel offset]
-            // The offset is calculated from the end of the instruction
-            const insn_end = patch_offset + 5; // opcode (1 byte) + offset (4 bytes)
-            const rel_offset: i32 = @intCast(@as(i64, @intCast(target_pos)) - @as(i64, @intCast(insn_end)));
-
-            if (patch_offset + 5 > code_buffer.len) {
-                return error.PatchOffsetOutOfBounds;
-            }
-
-            // Write the offset in little-endian format
-            std.mem.writeInt(i32, code_buffer[patch_offset + 1 ..][0..4], rel_offset, .little);
-        },
-        .aarch64 => {
-            // ARM64: branch offset is encoded in the instruction
-            // B/BL format: [6-bit opcode][26-bit signed offset]
-            // Offset is in instructions (4-byte aligned), so divide by 4
-            const insn_pos = patch_offset;
-            const offset_in_bytes: i32 = @intCast(@as(i64, @intCast(target_pos)) - @as(i64, @intCast(insn_pos)));
-            const offset_in_insns: i32 = @divExact(offset_in_bytes, 4);
-
-            if (patch_offset + 4 > code_buffer.len) {
-                return error.PatchOffsetOutOfBounds;
-            }
-
-            // Read existing instruction
-            const insn_ptr: *u32 = @ptrCast(@alignCast(&code_buffer[patch_offset]));
-            var insn = std.mem.readInt(u32, @as(*[4]u8, @ptrCast(insn_ptr)), .little);
-
-            // Clear old offset bits (lower 26 bits) and set new offset
-            const imm26: u32 = @bitCast(offset_in_insns & 0x03ffffff);
-            insn = (insn & 0xfc000000) | imm26;
-
-            // Write back
-            std.mem.writeInt(u32, @as(*[4]u8, @ptrCast(insn_ptr)), insn, .little);
-        },
-        .riscv64, .riscv32 => {
-            if (patch_offset + 8 > code_buffer.len) return error.PatchOffsetOutOfBounds;
-            const pair: *align(1) [2]u32 = @ptrCast(code_buffer.ptr + patch_offset);
-            if (builtin.cpu.arch == .riscv32) {
-                @import("riscv.zig").storePair32(pair, @as(u32, @intCast(target_pos)) -% @as(u32, @intCast(patch_offset)));
-            } else {
-                @import("riscv.zig").storePair(pair, @as(i64, @intCast(target_pos)) - @as(i64, @intCast(patch_offset)));
-            }
-        },
-        .unsupported => return error.UnsupportedArchitecture,
-    }
-}
-
 pub const JitBuffers = struct {
     code: std.ArrayList(u8) = .empty,
     relocation: std.ArrayList(u8) = .empty,
@@ -342,11 +148,6 @@ pub const Jit = struct {
     literals_elements: Cell,
     literals_count: Cell,
 
-    // For offset computation (debugging/source mapping)
-    computing_offset_p: bool,
-    position: i64,
-    offset: u64,
-
     const Self = @This();
 
     pub fn init(vm: *FactorVM, owner: Cell) Self {
@@ -367,9 +168,6 @@ pub const Jit = struct {
             .parameters_count = 0,
             .literals_elements = layouts.false_object,
             .literals_count = 0,
-            .computing_offset_p = false,
-            .position = 0,
-            .offset = 0,
         };
     }
 
@@ -389,12 +187,6 @@ pub const Jit = struct {
 
         std.debug.assert(self.vm.current_jit_count >= 1);
         self.vm.current_jit_count -= 1;
-    }
-
-    // Get a template from special_objects by enum
-    fn getTemplate(self: *const Self, template: JitTemplate) ?*const layouts.Array {
-        const template_cell = self.vm.vm_asm.special_objects[@backingInt(template)];
-        return getArrayFromCell(template_cell);
     }
 
     // Get a template array from a cell value
@@ -442,25 +234,6 @@ pub const Jit = struct {
         const data_after = tmpl_after.data();
         const code_cell = data_after[1];
 
-        if (self.computing_offset_p) {
-            if (code_cell != layouts.false_object and
-                layouts.hasTag(code_cell, .byte_array))
-            {
-                const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(code_cell));
-                const size = layouts.untagFixnumUnsigned(ba.capacity);
-
-                if (self.offset == 0) {
-                    self.position -= 1;
-                    self.computing_offset_p = false;
-                } else if (self.offset < size) {
-                    self.position += 1;
-                    self.computing_offset_p = false;
-                } else {
-                    self.offset -= size;
-                }
-            }
-        }
-
         // Emit machine code
         try self.emitCode(code_cell);
     }
@@ -471,15 +244,6 @@ pub const Jit = struct {
         defer _ = self.vm.data_roots.pop();
 
         try self.literal(lit_copy);
-        try self.emit(template);
-    }
-
-    pub fn emitWithParameter(self: *Self, template: JitTemplate, param: Cell) !void {
-        var param_copy = param;
-        self.vm.data_roots.appendAssumeCapacity(&param_copy);
-        defer _ = self.vm.data_roots.pop();
-
-        try self.parameter(param_copy);
         try self.emit(template);
     }
 
@@ -695,29 +459,6 @@ pub const Jit = struct {
         const code_size = layouts.untagFixnumUnsigned(ba.capacity);
 
         try self.code.appendSlice(self.vm.allocator, code_data[0..code_size]);
-    }
-
-    pub fn codeSize(self: *const Self) usize {
-        return self.code.items.len;
-    }
-
-    // Set position for source mapping
-    pub fn setPosition(self: *Self, pos: i64) void {
-        if (self.computing_offset_p) {
-            self.position = pos;
-        }
-    }
-
-    // Get current position
-    pub fn getPosition(self: *const Self) i64 {
-        return self.position;
-    }
-
-    // Compute position from code offset (for debugging)
-    pub fn computePosition(self: *Self, offset_: u64) void {
-        self.computing_offset_p = true;
-        self.position = 0;
-        self.offset = offset_;
     }
 
     // Compile to a code block.
@@ -987,8 +728,6 @@ pub const QuotationJit = struct {
     pub fn iterateQuotation(self: *Self) !void {
         const stack_frame = self.hasStackFrame();
 
-        self.jit.setPosition(0);
-
         // Emit prolog if needed
         if (stack_frame) {
             try self.jit.emit(.safepoint);
@@ -1000,7 +739,6 @@ pub const QuotationJit = struct {
 
         var i: Cell = 0;
         while (i < len) : (i += 1) {
-            self.jit.setPosition(@intCast(i));
             const obj = self.nth(i);
             const tag = layouts.typeTag(obj);
 
@@ -1099,7 +837,6 @@ pub const QuotationJit = struct {
 
         // Emit return if no tail call was made
         if (!tail_call) {
-            self.jit.setPosition(@intCast(len));
             try self.emitEpilog(stack_frame);
             try self.jit.emit(.return_template);
         }
@@ -1178,11 +915,6 @@ pub const QuotationJit = struct {
     pub fn toCodeBlock(self: *Self, frame_size: Cell, relocate: bool) !?*code_blocks.CodeBlock {
         return try self.jit.toCodeBlock(.unoptimized, frame_size, relocate);
     }
-
-    // Get compiled code size
-    pub fn codeSize(self: *const Self) usize {
-        return self.jit.codeSize();
-    }
 };
 
 // Check if quotation is compiled (not lazy)
@@ -1238,186 +970,4 @@ test "jit cell buffer" {
 
     try std.testing.expectEqual(@as(usize, 2), buf.items.len);
     try std.testing.expectEqualSlices(Cell, &[_]Cell{ 100, 200 }, buf.items);
-}
-
-test "label basic operations" {
-    var label = Label.init();
-    try std.testing.expect(!label.isDefined());
-    try std.testing.expectEqual(@as(?usize, null), label.getPosition());
-
-    label.define(100);
-    try std.testing.expect(label.isDefined());
-    try std.testing.expectEqual(@as(?usize, 100), label.getPosition());
-}
-
-test "label manager create and define" {
-    const allocator = std.testing.allocator;
-    var mgr = LabelManager.init(allocator);
-    defer mgr.deinit();
-
-    // Create three labels
-    const label1 = try mgr.makeLabel();
-    const label2 = try mgr.makeLabel();
-    const label3 = try mgr.makeLabel();
-
-    try std.testing.expectEqual(@as(usize, 0), label1);
-    try std.testing.expectEqual(@as(usize, 1), label2);
-    try std.testing.expectEqual(@as(usize, 2), label3);
-
-    // Initially undefined
-    try std.testing.expect(!mgr.isLabelDefined(label1));
-    try std.testing.expect(!mgr.isLabelDefined(label2));
-    try std.testing.expect(!mgr.isLabelDefined(label3));
-
-    // Define label2
-    try mgr.defineLabel(label2, 50);
-    try std.testing.expect(!mgr.isLabelDefined(label1));
-    try std.testing.expect(mgr.isLabelDefined(label2));
-    try std.testing.expect(!mgr.isLabelDefined(label3));
-    try std.testing.expectEqual(@as(?usize, 50), mgr.getLabelPosition(label2));
-}
-
-test "label manager forward references" {
-    const allocator = std.testing.allocator;
-    var mgr = LabelManager.init(allocator);
-    defer mgr.deinit();
-
-    const label1 = try mgr.makeLabel();
-    const label2 = try mgr.makeLabel();
-
-    // Add forward references
-    try mgr.addForwardRef(label1, 10, .relative);
-    try mgr.addForwardRef(label2, 20, .relative);
-    try mgr.addForwardRef(label1, 30, .relative);
-
-    try std.testing.expectEqual(@as(usize, 3), mgr.forward_refs.items.len);
-}
-
-test "label fixup with x86_64 jump" {
-    if (cpu.Arch.current() != .x86_64) return error.SkipZigTest;
-
-    const allocator = std.testing.allocator;
-    var mgr = LabelManager.init(allocator);
-    defer mgr.deinit();
-
-    // Create a code buffer with a forward jump
-    var code_buffer: std.ArrayList(u8) = .empty;
-    defer code_buffer.deinit(allocator);
-
-    // Emit some padding
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x90, 0x90, 0x90 }); // NOP instructions
-
-    const jump_offset = code_buffer.items.len;
-    try code_buffer.append(allocator, cpu.X86Instruction.JMP_OPCODE); // JMP opcode
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x00, 0x00, 0x00, 0x00 });
-
-    // Emit more code
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x90, 0x90, 0x90, 0x90, 0x90 }); // More NOPs
-
-    // Define the target at offset 13
-    const target_offset = code_buffer.items.len;
-
-    // Create label and forward reference
-    const label_id = try mgr.makeLabel();
-    try mgr.addForwardRef(label_id, jump_offset, .relative);
-    try mgr.defineLabel(label_id, target_offset);
-
-    // Fixup
-    var fixups = try mgr.fixupLabels(code_buffer.items);
-    defer fixups.deinit(allocator);
-
-    // Verify the jump offset was patched correctly
-    // Jump at offset 3, instruction ends at 8, target is 13, so offset should be 5
-    const expected_offset: i32 = 5;
-    const actual_offset = std.mem.readInt(i32, code_buffer.items[jump_offset + 1 ..][0..4], .little);
-    try std.testing.expectEqual(expected_offset, actual_offset);
-
-    // Verify fixup metadata
-    try std.testing.expectEqual(@as(usize, 3), fixups.items.len); // 3 cells: class, offset, target
-}
-
-test "label backward reference" {
-    if (cpu.Arch.current() != .x86_64) return error.SkipZigTest;
-
-    const allocator = std.testing.allocator;
-    var mgr = LabelManager.init(allocator);
-    defer mgr.deinit();
-
-    // Create label and define it at position 0
-    const label_id = try mgr.makeLabel();
-    try mgr.defineLabel(label_id, 0);
-
-    // Verify it's defined
-    try std.testing.expect(mgr.isLabelDefined(label_id));
-    try std.testing.expectEqual(@as(?usize, 0), mgr.getLabelPosition(label_id));
-}
-
-test "label multiple forward references to same label" {
-    if (cpu.Arch.current() != .x86_64) return error.SkipZigTest;
-
-    const allocator = std.testing.allocator;
-    var mgr = LabelManager.init(allocator);
-    defer mgr.deinit();
-
-    var code_buffer: std.ArrayList(u8) = .empty;
-    defer code_buffer.deinit(allocator);
-
-    // Create one label
-    const label_id = try mgr.makeLabel();
-
-    // Emit two jumps to the same label
-    const jump1_offset = code_buffer.items.len;
-    try code_buffer.append(allocator, cpu.X86Instruction.JMP_OPCODE);
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x00, 0x00, 0x00, 0x00 });
-    try mgr.addForwardRef(label_id, jump1_offset, .relative);
-
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x90, 0x90 }); // Padding
-
-    const jump2_offset = code_buffer.items.len;
-    try code_buffer.append(allocator, cpu.X86Instruction.JMP_OPCODE);
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x00, 0x00, 0x00, 0x00 });
-    try mgr.addForwardRef(label_id, jump2_offset, .relative);
-
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x90, 0x90 }); // Padding
-
-    // Define the target
-    const target_offset = code_buffer.items.len;
-    try mgr.defineLabel(label_id, target_offset);
-
-    // Fixup
-    var fixups = try mgr.fixupLabels(code_buffer.items);
-    defer fixups.deinit(allocator);
-
-    // Both jumps should be patched
-    // First jump: ends at 5, target at 14, offset = 9
-    const offset1 = std.mem.readInt(i32, code_buffer.items[jump1_offset + 1 ..][0..4], .little);
-    try std.testing.expectEqual(@as(i32, 9), offset1);
-
-    // Second jump: ends at 12, target at 14, offset = 2
-    const offset2 = std.mem.readInt(i32, code_buffer.items[jump2_offset + 1 ..][0..4], .little);
-    try std.testing.expectEqual(@as(i32, 2), offset2);
-
-    // Should have 6 fixup cells (2 fixups * 3 cells each)
-    try std.testing.expectEqual(@as(usize, 6), fixups.items.len);
-}
-
-test "undefined label error" {
-    const allocator = std.testing.allocator;
-    var mgr = LabelManager.init(allocator);
-    defer mgr.deinit();
-
-    var code_buffer: std.ArrayList(u8) = .empty;
-    defer code_buffer.deinit(allocator);
-
-    // Create a label but don't define it
-    const label_id = try mgr.makeLabel();
-
-    // Add a forward reference
-    try code_buffer.append(allocator, cpu.X86Instruction.JMP_OPCODE);
-    try code_buffer.appendSlice(allocator, &[_]u8{ 0x00, 0x00, 0x00, 0x00 });
-    try mgr.addForwardRef(label_id, 0, .relative);
-
-    // Try to fixup - should fail because label is undefined
-    const result = mgr.fixupLabels(code_buffer.items);
-    try std.testing.expectError(error.UndefinedLabel, result);
 }
