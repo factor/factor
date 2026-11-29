@@ -978,7 +978,7 @@ pub const FactorVM = struct {
         required_free = size + heap.highWaterMark();
         if (!heap.tenured.free_list.canAllot(required_free)) {
             if (self.gc) |gc_instance| {
-                gc_instance.collectGrowingDataHeap(size) catch @panic("GC grow failed during large object allocation");
+                gc_instance.gcWithSize(.collect_growing_data_heap, size) catch @panic("GC grow failed during large object allocation");
             }
         }
 

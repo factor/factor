@@ -51,7 +51,7 @@ pub const GrowableArray = struct {
         std.debug.assert(self.count <= self.capacity());
 
         if (self.count == self.capacity()) {
-            if (!self.reallotArray(2 * self.count)) {
+            if (!self.reallotArray(@max(1, 2 * self.count))) {
                 return false;
             }
         }

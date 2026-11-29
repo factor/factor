@@ -198,6 +198,15 @@ fn fixupCallstackSlots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
         // Get new block address via forwarding map; read from NEW address
         const new_block_addr = fixup.translateCode(old_block_addr);
         const compiled: *const code_blocks.CodeBlock = @ptrFromInt(new_block_addr);
+        if (addr >= old_block_addr + compiled.size()) {
+            if (linked_frames) {
+                if (next_top <= top) break;
+                top = next_top;
+            } else {
+                top += LEAF_FRAME_SIZE;
+            }
+            continue;
+        }
 
         // Compute offset using old entry point (arithmetic only)
         const old_entry_point = old_block_addr + @sizeOf(code_blocks.CodeBlock);
@@ -260,6 +269,10 @@ fn fixupCallstackObjectSlots(gc: *GC, stack: *layouts.Callstack, fixup: *Compact
         // Get compiled block (may be at new address if code forwarding is active)
         const compiled_addr = fixup.translateCode(old_block_addr);
         const compiled: *const code_blocks.CodeBlock = @ptrFromInt(compiled_addr);
+        if (addr >= old_block_addr + compiled.size()) {
+            frame_offset += if (linked_frames) linked_frame_size else LEAF_FRAME_SIZE;
+            continue;
+        }
 
         if (compiled.blockGcInfo()) |gc_info| {
             const old_entry_point = old_block.entryPoint();
@@ -322,6 +335,15 @@ fn fixupCallstackReturnAddresses(gc: *GC, ctx: *Context, fixup: *CompactionFixup
 
         const new_block_addr = fixup.translateCode(old_block_addr);
         const new_block: *const code_blocks.CodeBlock = @ptrFromInt(new_block_addr);
+        if (addr >= old_block_addr + new_block.size()) {
+            if (linked_frames) {
+                if (next_top <= top) break;
+                top = next_top;
+            } else {
+                top += LEAF_FRAME_SIZE;
+            }
+            continue;
+        }
 
         const old_entry_point = old_block_addr + @sizeOf(code_blocks.CodeBlock);
         const offset = if (addr > old_entry_point) addr - old_entry_point else 0;
@@ -370,6 +392,10 @@ fn fixupCallstackObjectReturnAddresses(gc: *GC, stack: *layouts.Callstack, fixup
 
         const new_block_addr = fixup.fixupCode(old_block_addr);
         const old_block: *const code_blocks.CodeBlock = @ptrFromInt(old_block_addr);
+        if (addr >= old_block_addr + old_block.size()) {
+            frame_offset += if (linked_frames) linked_frame_size else LEAF_FRAME_SIZE;
+            continue;
+        }
         const old_entry_point = old_block.entryPoint();
         const offset = if (addr >= old_entry_point) addr - old_entry_point else 0;
         const new_entry_point = new_block_addr + @sizeOf(code_blocks.CodeBlock);

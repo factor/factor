@@ -280,7 +280,7 @@ pub fn visitCallstackObjectRoots(
         const addr = @as(*const Cell, @ptrFromInt(frame_top + contexts.FRAME_RETURN_ADDRESS)).*;
         if (addr == 0) break;
 
-        const owner = lookup.ownerForAddressUnsafe(addr) orelse {
+        const owner = lookup.ownerForAddress(addr) orelse {
             frame_offset += if (linked_frames) linked_frame_size else LEAF_FRAME_SIZE;
             continue;
         };
@@ -294,13 +294,10 @@ pub fn visitCallstackObjectRoots(
         if (owner.blockGcInfo()) |gc_info| {
             const return_address_offset: u32 = @intCast(owner.offset(addr));
             if (lookup.callsiteIndex(gc_info, return_address_offset)) |callsite| {
-                // A frame's spilled roots number at most frame_size/cell. Fixups
-                // that push assume-capacity (the full-mark collector) must have
-                // room reserved first, since visitDataObjectSlots does not
-                // pre-ensure capacity for callstack objects the way it does for
-                // ordinary slot loops.
+                // Fixups that push assume-capacity (the full-mark collector)
+                // must have room reserved for all spill roots in this callsite.
                 if (comptime @hasDecl(Fixup, "ensureSlotCapacity")) {
-                    fixup.ensureSlotCapacity(advance / @sizeOf(Cell));
+                    fixup.ensureSlotCapacity(gc_info.gc_root_count);
                 }
                 const stack_pointer: [*]Cell = @ptrFromInt(frame_top);
                 const Visit = struct {
@@ -383,7 +380,7 @@ pub fn visitLiveCallstackRoots(
                 lookup_initialized = true;
             }
             const lookup = if (lookup_opt) |*l| l else return;
-            const found_owner = lookup.ownerForAddressUnsafe(addr);
+            const found_owner = lookup.ownerForAddress(addr);
             if (set[0].epoch == epoch) {
                 set[1] = set[0];
             }

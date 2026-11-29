@@ -304,7 +304,7 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
     for (0..capacity) |i| {
         const old_ptr = old_data[i];
         const new_ptr = new_data[i];
-        if (old_ptr != new_ptr) {
+        if (!layouts.isImmediate(old_ptr) and old_ptr != new_ptr) {
             // Map the untagged addresses
             const old_untagged = layouts.UNTAG(old_ptr);
             if (old_untagged < min_old) min_old = old_untagged;
@@ -320,6 +320,7 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
         map: *BecomeMap,
         min_old: Cell,
         max_old: Cell,
+        code_heap: ?*@import("../code_heap.zig").CodeHeap,
         modified: bool = false,
 
         pub fn visitSlot(self: *@This(), slot: *Cell) void {
@@ -333,12 +334,19 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
                 }
             }
         }
+
+        pub fn visitCallstackObject(self: *@This(), stack: *layouts.Callstack) void {
+            if (self.code_heap) |code| {
+                slot_visitor.visitCallstackObjectRoots(@This(), self, code, stack);
+            }
+        }
     };
 
     var become_fixup = BecomeFixup{
         .map = &become_map,
         .min_old = min_old,
         .max_old = max_old,
+        .code_heap = vm.code,
     };
 
     // Visit all roots
@@ -394,8 +402,13 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
         }
     }
 
-    // 6. Callback stubs (owners are GC roots)
+    // 6. Callback stubs (owners live in MAP_JIT memory and are GC roots)
     if (vm.callbacks) |callback_heap| {
+        var cb_jit_scope = jit_protect.Scope.init();
+        defer cb_jit_scope.deinit();
+
+        const prev_modified = become_fixup.modified;
+        become_fixup.modified = false;
         const Ctx = struct {
             fixup: *BecomeFixup,
             fn visit(slot: *Cell, c: @This()) void {
@@ -404,6 +417,10 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
         };
         const ctx = Ctx{ .fixup = &become_fixup };
         callback_heap.iterateOwnersWithCtx(Ctx, Ctx.visit, ctx);
+        if (become_fixup.modified) {
+            callback_heap.updateAll(vm);
+        }
+        become_fixup.modified = prev_modified or become_fixup.modified;
     }
 
     // 7. Uninitialized code blocks (literal arrays are roots)

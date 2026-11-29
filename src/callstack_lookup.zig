@@ -50,25 +50,6 @@ pub const Lookup = struct {
         return block;
     }
 
-    // Returns previous block by address order; caller validates extent if needed.
-    pub fn ownerForAddressUnsafe(self: *Self, address: Cell) ?*const code_blocks.CodeBlock {
-        if (self.cached_owner) |owner| {
-            if (address >= self.cached_start and address < self.cached_end) {
-                return owner;
-            }
-        }
-
-        const ub = std.sort.upperBound(Cell, self.blocks, address, layouts.orderCell);
-        if (ub == 0) return null;
-
-        const block_start = self.blocks[ub - 1];
-        const block: *const code_blocks.CodeBlock = @ptrFromInt(block_start);
-        self.cached_owner = block;
-        self.cached_start = block_start;
-        self.cached_end = block_start + block.size();
-        return block;
-    }
-
     // Cached gc_info.returnAddressIndex lookup for repeated PCs in same callsite.
     pub fn callsiteIndex(self: *Self, gc_info: *const code_blocks.GcInfo, return_address_offset: u32) ?u32 {
         if (self.cached_gc_info == gc_info and

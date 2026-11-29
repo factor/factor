@@ -179,6 +179,23 @@ pub const CallbackHeap = struct {
         icache.flushICache(stub.entryPoint(), stub.codeSize());
     }
 
+    pub fn updateAll(self: *Self, vm: *const @import("vm.zig").FactorVM) void {
+        const seg = self.segment orelse return;
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
+
+        var current = seg.start;
+        while (current < seg.end) {
+            const block: *code_blocks.CodeBlock = @ptrFromInt(current);
+            const block_size = block.size();
+            if (block_size == 0) break;
+            if (!block.isFree()) {
+                self.update(block, vm);
+            }
+            current += block_size;
+        }
+    }
+
     pub fn free(self: *Self, stub: *code_blocks.CodeBlock) void {
         var jit_scope = jit_protect.Scope.init();
         defer jit_scope.deinit();

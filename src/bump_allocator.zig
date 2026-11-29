@@ -43,7 +43,8 @@ pub const BumpAllocator = extern struct {
     }
 
     pub fn canAllot(self: *const BumpAllocator, size: Cell) bool {
-        return self.here + layouts.alignCell(size, layouts.data_alignment) <= self.end;
+        const aligned = layouts.alignCell(size, layouts.data_alignment);
+        return self.here <= self.end and aligned <= self.end - self.here;
     }
 
     // here is always aligned after init/reset, so only the size needs alignment.
