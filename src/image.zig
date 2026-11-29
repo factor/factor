@@ -1359,46 +1359,18 @@ test "x86-64 safepoint page is within RIP-relative reach of the code heap" {
 }
 
 fn objectSize(obj: *layouts.Object, obj_type: layouts.TypeTag, data_offset: Cell) Cell {
-    return switch (obj_type) {
-        .array => blk: {
-            const arr: *layouts.Array = @ptrCast(obj);
-            break :blk @sizeOf(layouts.Array) + layouts.untagFixnumUnsigned(arr.capacity) * @sizeOf(Cell);
-        },
-        .bignum => blk: {
-            const bn: *layouts.Bignum = @ptrCast(obj);
-            break :blk @sizeOf(layouts.Bignum) + layouts.untagFixnumUnsigned(bn.capacity) * @sizeOf(Cell);
-        },
-        .byte_array => blk: {
-            const ba: *layouts.ByteArray = @ptrCast(obj);
-            break :blk @sizeOf(layouts.ByteArray) + layouts.untagFixnumUnsigned(ba.capacity);
-        },
-        .string => blk: {
-            const str: *layouts.String = @ptrCast(obj);
-            break :blk @sizeOf(layouts.String) + layouts.untagFixnumUnsigned(str.length);
-        },
-        .tuple => blk: {
-            const tup: *layouts.Tuple = @ptrCast(obj);
-            // Layout pointer is not yet fixed up - we need to apply offset to access it
-            const old_layout_addr = layouts.UNTAG(tup.layout);
-            if (old_layout_addr != 0) {
-                // Apply data offset to get actual layout address
-                const layout: *layouts.TupleLayout = @ptrFromInt(old_layout_addr +% data_offset);
-                break :blk @sizeOf(layouts.Tuple) + layouts.untagFixnumUnsigned(layout.size) * @sizeOf(Cell);
-            }
-            break :blk @sizeOf(layouts.Tuple);
-        },
-        .quotation => @sizeOf(layouts.Quotation),
-        .word => @sizeOf(layouts.Word),
-        .wrapper => @sizeOf(layouts.Wrapper),
-        .float => @sizeOf(layouts.BoxedFloat),
-        .alien => @sizeOf(layouts.Alien),
-        .dll => @sizeOf(layouts.Dll),
-        .callstack => blk: {
-            const cs: *layouts.Callstack = @ptrCast(obj);
-            break :blk @sizeOf(layouts.Callstack) + layouts.untagFixnumUnsigned(cs.length);
-        },
-        .fixnum, .f => @sizeOf(layouts.Object), // Should not appear as heap objects
-    };
+    if (obj_type == .tuple) {
+        const tup: *layouts.Tuple = @ptrCast(obj);
+        // Layout pointer may not be fixed up yet - apply data_offset to access it.
+        const old_layout_addr = layouts.UNTAG(tup.layout);
+        if (old_layout_addr != 0) {
+            const layout: *layouts.TupleLayout = @ptrFromInt(old_layout_addr +% data_offset);
+            return @sizeOf(layouts.Tuple) + layouts.untagFixnumUnsigned(layout.size) * @sizeOf(Cell);
+        }
+        return @sizeOf(layouts.Tuple);
+    }
+    if (obj_type == .fixnum or obj_type == .f) return @sizeOf(layouts.Object);
+    return layouts.objectVisitInfoFromAddress(@intFromPtr(obj)).size;
 }
 
 // Get a parameter from a code block's parameters array

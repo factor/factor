@@ -15,7 +15,7 @@ const Cell = layouts.Cell;
 const CodeBlock = @import("code_blocks.zig").CodeBlock;
 const GC = @import("gc.zig").GarbageCollector;
 
-pub fn sweepPhase(gc: *GC) void {
+pub fn sweepDataPhase(gc: *GC) void {
     if (gc.current_event) |event| event.resetTimer();
 
     const tenured = &gc.heap.tenured;
@@ -82,7 +82,9 @@ pub fn sweepPhase(gc: *GC) void {
     resetTenuredCards(gc);
 
     if (gc.current_event) |event| event.endedPhase(.data_sweep);
+}
 
+pub fn sweepCodeHeap(gc: *GC) void {
     // Sweep code heap and invalidate code roots
     if (gc.current_event) |event| event.resetTimer();
     if (gc.vm.code) |code| {

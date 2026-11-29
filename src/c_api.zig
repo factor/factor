@@ -427,21 +427,8 @@ pub export fn overflow_fixnum_subtract(x: Fixnum, y: Fixnum, vm_asm: *VMAssembly
 /// Handle fixnum multiplication overflow - promote to bignum.
 pub export fn overflow_fixnum_multiply(x: Fixnum, y: Fixnum, vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
-    const bx = fixnum.toBignum(vm, x) catch
-        @panic("overflow_fixnum_multiply: out of memory");
-    var bx_cell: Cell = layouts.tagBignum(bx);
-    vm.data_roots.appendAssumeCapacity(&bx_cell);
-    defer _ = vm.data_roots.pop();
-
-    const by = fixnum.toBignum(vm, y) catch
-        @panic("overflow_fixnum_multiply: out of memory");
-    var by_cell: Cell = layouts.tagBignum(by);
-    vm.data_roots.appendAssumeCapacity(&by_cell);
-    defer _ = vm.data_roots.pop();
-
-    const bx_ptr: *const layouts.Bignum = @ptrFromInt(layouts.UNTAG(bx_cell));
-    const by_ptr: *const layouts.Bignum = @ptrFromInt(layouts.UNTAG(by_cell));
-    const result = bignum.multiply(vm, bx_ptr, by_ptr) catch
+    const product: i128 = @as(i128, x) * @as(i128, y);
+    const result = bignum.fromInt128(vm, product) catch
         @panic("overflow_fixnum_multiply: out of memory");
     vm.replace(layouts.tagBignum(result));
 }

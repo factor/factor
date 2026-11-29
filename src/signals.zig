@@ -1202,6 +1202,19 @@ test "signal stack is never smaller than SIGSTKSZ" {
     try std.posix.sigaltstack(&old, null);
 }
 
+fn installSignal(
+    sig: std.posix.SIG,
+    handler: *const fn (std.posix.SIG, *const SiginfoType, ?*anyopaque) callconv(.c) void,
+    flags: @FieldType(std.posix.Sigaction, "flags"),
+) void {
+    const act = std.posix.Sigaction{
+        .handler = .{ .sigaction = handler },
+        .mask = std.posix.sigemptyset(),
+        .flags = flags,
+    };
+    sigactionInt(sig, &act, null);
+}
+
 // Initialize signal handlers
 pub fn initSignals(vm: *vm_mod.FactorVM) !void {
     setCurrentVM(vm);
@@ -1229,105 +1242,39 @@ pub fn initSignals(vm: *vm_mod.FactorVM) !void {
     };
     try std.posix.sigaltstack(&signal_stack, null);
 
+    const onstack_flags = std.c.SA.SIGINFO | std.c.SA.ONSTACK;
+
     // Memory signals (SIGSEGV, SIGBUS, SIGTRAP)
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = memorySignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = (std.posix.SA.SIGINFO | std.posix.SA.ONSTACK),
-        };
-        sigactionInt(std.c.SIG.SEGV, &act, null);
-        sigactionInt(std.c.SIG.BUS, &act, null);
-        sigactionInt(std.c.SIG.TRAP, &act, null);
+    for ([_]std.posix.SIG{ .SEGV, .BUS, .TRAP }) |sig| {
+        installSignal(sig, memorySignalHandler, onstack_flags);
     }
 
     // Floating point exception
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = fpeSignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-        };
-        sigactionInt(std.c.SIG.FPE, &act, null);
-    }
+    installSignal(.FPE, fpeSignalHandler, onstack_flags);
 
     // Synchronous signals (SIGILL, SIGABRT, SIGQUIT)
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = synchronousSignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-        };
-        sigactionInt(std.c.SIG.ILL, &act, null);
-        sigactionInt(std.c.SIG.ABRT, &act, null);
-        sigactionInt(std.c.SIG.QUIT, &act, null);
+    for ([_]std.posix.SIG{ .ILL, .ABRT, .QUIT }) |sig| {
+        installSignal(sig, synchronousSignalHandler, onstack_flags);
     }
 
     // FEP signal (SIGINT / Ctrl-C) - enters debugger
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = fepSignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-        };
-        sigactionInt(std.c.SIG.INT, &act, null);
-    }
+    installSignal(.INT, fepSignalHandler, onstack_flags);
 
-    // Async signals (SIGTERM, SIGCHLD)
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = enqueueSignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-        };
-        sigactionInt(std.c.SIG.TERM, &act, null);
-        sigactionInt(std.c.SIG.CHLD, &act, null);
+    // Async signals
+    for ([_]std.posix.SIG{ .TERM, .CHLD, .WINCH, .USR1, .CONT, .URG, .IO, .PROF, .VTALRM }) |sig| {
+        installSignal(sig, enqueueSignalHandler, onstack_flags);
     }
-
-    // Additional async signals (SIGWINCH, SIGUSR1, SIGCONT, SIGURG, SIGIO, SIGPROF, SIGVTALRM)
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = enqueueSignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-        };
-        sigactionInt(std.c.SIG.WINCH, &act, null);
-        sigactionInt(std.c.SIG.USR1, &act, null);
-        sigactionInt(std.c.SIG.CONT, &act, null);
-        sigactionInt(std.c.SIG.URG, &act, null);
-        sigactionInt(std.c.SIG.IO, &act, null);
-        sigactionInt(std.c.SIG.PROF, &act, null);
-        sigactionInt(std.c.SIG.VTALRM, &act, null);
-        // SIGINFO is macOS only
-        if (builtin.os.tag == .macos) {
-            sigactionInt(std.c.SIG.INFO, &act, null);
-        }
+    if (builtin.os.tag == .macos) {
+        installSignal(.INFO, enqueueSignalHandler, onstack_flags);
     }
 
     // Sampling profiler (SIGALRM)
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = sampleSignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-        };
-        sigactionInt(std.c.SIG.ALRM, &act, null);
-    }
+    installSignal(.ALRM, sampleSignalHandler, onstack_flags);
 
-    // Ignore SIGPIPE and SIGUSR2
-    // We don't use SA_IGN here because then the ignore action is inherited
-    // by subprocesses, which we don't want. There is a unit test in
-    // io.launcher.unix for this.
-    // We send SIGUSR2 to the stdin_loop thread to interrupt it on FEP
-    {
-        const act = std.posix.Sigaction{
-            .handler = .{ .sigaction = ignoreSignalHandler },
-            .mask = std.posix.sigemptyset(),
-            .flags = std.c.SA.SIGINFO,
-        };
-        sigactionInt(std.c.SIG.PIPE, &act, null);
-        sigactionInt(std.c.SIG.USR2, &act, null);
-    }
+    // Ignore SIGPIPE and SIGUSR2 without SA_IGN (which subprocesses inherit).
+    // SIGUSR2 interrupts stdinLoop when entering FEP.
+    installSignal(.PIPE, ignoreSignalHandler, std.c.SA.SIGINFO);
+    installSignal(.USR2, ignoreSignalHandler, std.c.SA.SIGINFO);
 }
 
 // Set SIGINT to default handler (used while in factorbug debugger)
@@ -1344,12 +1291,7 @@ pub fn ignoreCtrlC() void {
 // Re-register SIGINT handler for safepoint-based Ctrl-C (used when leaving factorbug)
 pub fn handleCtrlC() void {
     if (builtin.os.tag == .windows) return @import("windows_signals.zig").handleCtrlC();
-    const act = std.posix.Sigaction{
-        .handler = .{ .sigaction = fepSignalHandler },
-        .mask = std.posix.sigemptyset(),
-        .flags = (std.c.SA.SIGINFO | std.c.SA.ONSTACK),
-    };
-    sigactionInt(std.c.SIG.INT, &act, null);
+    installSignal(.INT, fepSignalHandler, std.c.SA.SIGINFO | std.c.SA.ONSTACK);
 }
 
 test "Linux RISC-V signal context follows native glibc layout" {

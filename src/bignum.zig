@@ -297,14 +297,10 @@ pub fn allocBignumZeroed(vm: *FactorVM, len: Cell, negative: bool) !*Bignum {
     return bn;
 }
 
-// Create bignum from signed 64-bit integer (VM version)
-pub fn fromInt64(vm: *FactorVM, n: i64) !*Bignum {
-    if (n == 0) {
+fn fromUnsignedMagnitude(vm: *FactorVM, comptime T: type, abs_n: T, negative: bool) !*Bignum {
+    if (abs_n == 0) {
         return zeroBignum(vm);
     }
-
-    const negative = n < 0;
-    const abs_n: u64 = if (negative) @bitCast(-%n) else @bitCast(n);
 
     if (abs_n < RADIX) {
         const bn = try allocBignum(vm, 1, negative);
@@ -313,7 +309,6 @@ pub fn fromInt64(vm: *FactorVM, n: i64) !*Bignum {
     }
 
     const count: Cell = countDigitsUnsigned(abs_n);
-
     const bn = try allocBignum(vm, count, negative);
     var val = abs_n;
     var i: Cell = 0;
@@ -324,58 +319,28 @@ pub fn fromInt64(vm: *FactorVM, n: i64) !*Bignum {
     return bn;
 }
 
+// Create bignum from signed 64-bit integer (VM version)
+pub fn fromInt64(vm: *FactorVM, n: i64) !*Bignum {
+    const negative = n < 0;
+    const abs_n: u64 = if (negative) @bitCast(-%n) else @bitCast(n);
+    return fromUnsignedMagnitude(vm, u64, abs_n, negative);
+}
+
 // Create bignum from unsigned 64-bit integer (VM version)
 pub fn fromUint64(vm: *FactorVM, n: u64) !*Bignum {
-    if (n == 0) {
-        return zeroBignum(vm);
-    }
+    return fromUnsignedMagnitude(vm, u64, n, false);
+}
 
-    if (n < RADIX) {
-        const bn = try allocBignum(vm, 1, false);
-        bn.setDigit(0, @intCast(n & DIGIT_MASK));
-        return bn;
-    }
-
-    const count: Cell = countDigitsUnsigned(n);
-
-    const bn = try allocBignum(vm, count, false);
-    var val = n;
-    var i: Cell = 0;
-    while (val != 0) : (i += 1) {
-        bn.setDigit(i, @intCast(val & DIGIT_MASK));
-        val >>= DIGIT_BITS;
-    }
-    return bn;
+// Create bignum from signed 128-bit integer (used by overflow_fixnum_multiply)
+pub fn fromInt128(vm: *FactorVM, n: i128) !*Bignum {
+    const negative = n < 0;
+    const abs_n: u128 = if (negative) @bitCast(-%n) else @bitCast(n);
+    return fromUnsignedMagnitude(vm, u128, abs_n, negative);
 }
 
 // Convert bignum to signed 64-bit integer (may overflow)
 pub fn toInt64(bn: *const Bignum) i64 {
-    if (bn.isZero()) return 0;
-
-    const len = bn.length();
-    if (len == 1) {
-        const result: u64 = @intCast(bn.getDigit(0));
-        return if (bn.isNegative()) -%@as(i64, @bitCast(result)) else @bitCast(result);
-    }
-    if (len == 2) {
-        const lo: u64 = @intCast(bn.getDigit(0));
-        const hi: u64 = @intCast(bn.getDigit(1));
-        const result: u64 = (hi << DIGIT_BITS) | lo;
-        return if (bn.isNegative()) -%@as(i64, @bitCast(result)) else @bitCast(result);
-    }
-
-    var result: u64 = 0;
-
-    var i: Cell = len;
-    while (i > 0) {
-        i -= 1;
-        result = (result << DIGIT_BITS) | bn.getDigit(i);
-    }
-
-    if (bn.isNegative()) {
-        return -%@as(i64, @bitCast(result));
-    }
-    return @bitCast(result);
+    return @bitCast(toUint64(bn));
 }
 
 // Convert bignum to unsigned 64-bit integer (may overflow)
@@ -407,57 +372,14 @@ pub fn toUint64(bn: *const Bignum) u64 {
 
 // Create bignum from fixnum using VM nursery
 pub fn fromFixnum(vm: *FactorVM, n: Fixnum) !*Bignum {
-    if (n == 0) {
-        return zeroBignum(vm);
-    }
-
     const negative = n < 0;
-    // Wrapping negate: -n overflows for minInt(Fixnum), see fromInt64.
-    var abs_n: Cell = if (negative) @bitCast(-%n) else @bitCast(n);
-
-    if (abs_n < RADIX) {
-        // Single digit
-        const bn = try allocBignum(vm, 1, negative);
-        bn.setDigit(0, @intCast(abs_n & DIGIT_MASK));
-        return bn;
-    }
-
-    // Count digits needed
-    const count: Cell = countDigitsUnsigned(abs_n);
-
-    const bn = try allocBignum(vm, count, negative);
-    var i: Cell = 0;
-    while (abs_n != 0) : (i += 1) {
-        bn.setDigit(i, abs_n & DIGIT_MASK);
-        abs_n >>= DIGIT_BITS;
-    }
-
-    return bn;
+    const abs_n: Cell = if (negative) @bitCast(-%n) else @bitCast(n);
+    return fromUnsignedMagnitude(vm, Cell, abs_n, negative);
 }
 
 // Convert bignum to cell (two's complement, matching toUint64)
 pub fn toCell(bn: *const Bignum) Cell {
-    if (bn.isZero()) return 0;
-
-    const len = bn.length();
-    var result: Cell = if (len == 1)
-        bn.getDigit(0)
-    else if (len == 2)
-        (bn.getDigit(1) << DIGIT_BITS) | bn.getDigit(0)
-    else blk: {
-        var acc: Cell = 0;
-        var i: Cell = len;
-        while (i > 0) {
-            i -= 1;
-            acc = (acc << DIGIT_BITS) | bn.getDigit(i);
-        }
-        break :blk acc;
-    };
-
-    if (bn.isNegative()) {
-        result = 0 -% result;
-    }
-    return result;
+    return @truncate(toUint64(bn));
 }
 
 // Bignum arithmetic using VM nursery allocation
@@ -2014,9 +1936,9 @@ fn divideBySingleDigit(vm: *FactorVM, numerator_in: *const Bignum, divisor: Cell
     // within 64-bit arithmetic (critical for Rosetta 2 performance where
     // 128÷64 divq translates to a slow runtime call).
     const rem = if (divisor < RADIX_ROOT)
-        scaleDownHalfDigit(numerator, q, n_len, divisor)
+        scaleDownHalfDigit(true, numerator, q, n_len, divisor)
     else
-        scaleDownFull(numerator, q, n_len, divisor);
+        scaleDownFull(true, numerator, q, n_len, divisor);
 
     // Root q before trim (which allocates)
     var q_cell: Cell = layouts.tagBignum(q);
@@ -2049,94 +1971,50 @@ fn divideBySingleDigitQuotientOnly(vm: *FactorVM, numerator_in: *const Bignum, d
     const numerator: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
 
     _ = if (divisor < RADIX_ROOT)
-        scaleDownHalfDigit(numerator, q, n_len, divisor)
+        scaleDownHalfDigit(true, numerator, q, n_len, divisor)
     else
-        scaleDownFull(numerator, q, n_len, divisor);
+        scaleDownFull(true, numerator, q, n_len, divisor);
 
     return trim(vm, q);
 }
 
 // Remainder-only single-digit division. Skips quotient allocation.
-fn divideBySingleDigitRemainderOnly(vm: *FactorVM, numerator_in: *const Bignum, divisor: Cell, r_negative: bool) !*Bignum {
-    var num_cell: Cell = layouts.tagBignum(@constCast(numerator_in));
-    std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
-    vm.data_roots.appendAssumeCapacity(&num_cell);
-    defer _ = vm.data_roots.pop();
-
-    const n_len = numerator_in.length();
-    const numerator: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
-
-    const rem = if (divisor < RADIX_ROOT) blk: {
-        var rem_acc: Cell = 0;
-        const n_digits = numerator.digits();
-        var i: Cell = n_len;
-        while (i > 0) {
-            i -= 1;
-            const two_digits = n_digits[i];
-            const num_high = (rem_acc << HALF_DIGIT_BITS) | (two_digits >> HALF_DIGIT_BITS);
-            const num_low = ((num_high % divisor) << HALF_DIGIT_BITS) | (two_digits & HALF_DIGIT_MASK);
-            rem_acc = num_low % divisor;
-        }
-        break :blk rem_acc;
-    } else if (comptime @sizeOf(Cell) == 8) blk: {
-        const sh: u6 = @intCast(@clz(divisor));
-        const d_norm: u64 = divisor << sh;
-        const d_inv: u64 = invertLimb64(d_norm);
-        const rshift_digit: u6 = @intCast(@as(u7, 64) - sh);
-        const lshift_rem: u6 = @intCast(sh - 2);
-        const n_digits = numerator.digits();
-        var rem_acc: u64 = 0;
-        var i: Cell = n_len;
-        while (i > 0) {
-            i -= 1;
-            const digit: u64 = n_digits[i];
-            const hi: u64 = (rem_acc << lshift_rem) | (digit >> rshift_digit);
-            const lo: u64 = digit << sh;
-            const res = divmodPreinv64(hi, lo, d_norm, d_inv);
-            rem_acc = res.r >> sh;
-        }
-        break :blk rem_acc;
-    } else blk: {
-        var rem_acc: Cell = 0;
-        var i: Cell = n_len;
-        while (i > 0) {
-            i -= 1;
-            const digit = numerator.getDigit(i);
-            const lo: u64 = (@as(u64, rem_acc) << DIGIT_BITS) | digit;
-            const hi: u64 = @as(u64, rem_acc) >> @intCast(@as(u7, 64) - DIGIT_BITS);
-            const result = divmod128by64(hi, lo, divisor);
-            rem_acc = @intCast(result.r);
-        }
-        break :blk rem_acc;
-    };
+fn divideBySingleDigitRemainderOnly(vm: *FactorVM, numerator: *const Bignum, divisor: Cell, r_negative: bool) !*Bignum {
+    const n_len = numerator.length();
+    const rem = if (divisor < RADIX_ROOT)
+        scaleDownHalfDigit(false, numerator, undefined, n_len, divisor)
+    else
+        scaleDownFull(false, numerator, undefined, n_len, divisor);
 
     if (rem == 0) return zeroBignum(vm);
     return allocBignumWithDigit(vm, 1, r_negative, rem);
 }
 
 // Half-digit division for small denominators (< RADIX_ROOT).
-fn scaleDownHalfDigit(numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
+fn scaleDownHalfDigit(comptime write_q: bool, numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
     std.debug.assert(divisor > 0 and divisor < RADIX_ROOT);
     const n_digits = numerator.digits();
-    const q_digits = q.digits();
+    const q_digits = if (write_q) q.digits() else undefined;
     var rem_acc: Cell = 0;
     var i: Cell = n_len;
     while (i > 0) {
         i -= 1;
         const two_digits = n_digits[i];
         const num_high = (rem_acc << HALF_DIGIT_BITS) | (two_digits >> HALF_DIGIT_BITS);
-        const q_high = num_high / divisor;
         const num_low = ((num_high % divisor) << HALF_DIGIT_BITS) | (two_digits & HALF_DIGIT_MASK);
-        const q_low = num_low / divisor;
         rem_acc = num_low % divisor;
-        q_digits[i] = (q_high << HALF_DIGIT_BITS) | q_low;
+        if (write_q) {
+            const q_high = num_high / divisor;
+            const q_low = num_low / divisor;
+            q_digits[i] = (q_high << HALF_DIGIT_BITS) | q_low;
+        }
     }
     return rem_acc;
 }
 
 // Full-precision division for large single-digit denominators (>= RADIX_ROOT).
 // Uses Möller–Granlund precomputed reciprocal on 64-bit platforms.
-fn scaleDownFull(numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
+fn scaleDownFull(comptime write_q: bool, numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
     if (comptime @sizeOf(Cell) == 8) {
         const sh: u6 = @intCast(@clz(divisor));
         const d_norm: u64 = divisor << sh;
@@ -2144,7 +2022,7 @@ fn scaleDownFull(numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cel
         const rshift_digit: u6 = @intCast(@as(u7, 64) - sh);
         const lshift_rem: u6 = @intCast(sh - 2);
         const n_digits = numerator.digits();
-        const q_digits = q.digits();
+        const q_digits = if (write_q) q.digits() else undefined;
         var rem: u64 = 0;
         var i: Cell = n_len;
         while (i > 0) {
@@ -2153,7 +2031,7 @@ fn scaleDownFull(numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cel
             const hi: u64 = (rem << lshift_rem) | (digit >> rshift_digit);
             const lo: u64 = digit << sh;
             const res = divmodPreinv64(hi, lo, d_norm, d_inv);
-            q_digits[i] = res.q;
+            if (write_q) q_digits[i] = res.q;
             rem = res.r >> sh;
         }
         return rem;
@@ -2166,7 +2044,7 @@ fn scaleDownFull(numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cel
         const lo: u64 = (@as(u64, rem) << DIGIT_BITS) | digit;
         const hi: u64 = @as(u64, rem) >> @intCast(@as(u7, 64) - DIGIT_BITS);
         const result = divmod128by64(hi, lo, divisor);
-        q.setDigit(i, @intCast(result.q));
+        if (write_q) q.setDigit(i, @intCast(result.q));
         rem = @intCast(result.r);
     }
     return rem;
