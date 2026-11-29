@@ -15,8 +15,9 @@ const pthread_jit_write_protect_np = if (is_arm64_macos) struct {
     extern "c" fn pthread_jit_write_protect_np(enabled: c_int) void;
 }.pthread_jit_write_protect_np else undefined;
 
+const Mode = enum { executable, writable };
 threadlocal var writable_depth: usize = 0;
-threadlocal var current_mode: enum { executable, writable } = .executable;
+threadlocal var current_mode: Mode = .executable;
 
 pub const Scope = struct {
     pub fn init() Scope {
@@ -26,6 +27,38 @@ pub const Scope = struct {
 
     pub fn deinit(_: *Scope) void {
         jitExecutable();
+    }
+};
+
+/// Temporarily switch MAP_JIT to executable while running Factor code from C,
+/// saving and restoring any outer writable Scope depth/mode on return.
+pub const ExecutableScope = struct {
+    prev_depth: usize,
+    prev_mode: Mode,
+
+    pub fn init() ExecutableScope {
+        const saved = ExecutableScope{
+            .prev_depth = writable_depth,
+            .prev_mode = current_mode,
+        };
+        if (is_arm64_macos) {
+            writable_depth = 0;
+            if (current_mode != .executable) {
+                pthread_jit_write_protect_np(1);
+                current_mode = .executable;
+            }
+        }
+        return saved;
+    }
+
+    pub fn deinit(self: *ExecutableScope) void {
+        if (is_arm64_macos) {
+            writable_depth = self.prev_depth;
+            if (current_mode != self.prev_mode) {
+                pthread_jit_write_protect_np(if (self.prev_mode == .executable) 1 else 0);
+                current_mode = self.prev_mode;
+            }
+        }
     }
 };
 

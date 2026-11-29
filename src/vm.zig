@@ -385,6 +385,16 @@ pub const FactorVM = struct {
         self.unused_contexts.deinit(self.allocator);
         self.active_contexts.deinit(self.allocator);
         if (self.gc) |gc_inst| gc_inst.deinit();
+        if (self.callbacks) |cb| {
+            cb.deinit();
+            self.allocator.destroy(cb);
+            self.callbacks = null;
+        }
+        if (self.gc_events) |events| {
+            events.deinit(self.allocator);
+            self.allocator.destroy(events);
+            self.gc_events = null;
+        }
         self.profiling_samples.deinit(self.allocator);
         self.data_roots.deinit(self.allocator);
         self.data_root_slices.deinit(self.allocator);
@@ -719,32 +729,9 @@ pub const FactorVM = struct {
         }
 
         if (self.c_to_factor_func) |func| {
-            jit_protect.ensureExecutable();
-
-            const func_addr = @intFromPtr(func);
-            const quot_val = quot;
-
-            if (builtin.cpu.arch == .x86_64) {
-                asm volatile (
-                    \\mov %[quot], %%rdi
-                    \\call *%[func]
-                    :
-                    : [quot] "r" (quot_val),
-                      [func] "r" (func_addr),
-                    : .{ .rax = true, .rcx = true, .rdx = true, .rsi = true, .rdi = true, .r8 = true, .r9 = true, .r10 = true, .r11 = true, .memory = true, .cc = true });
-            } else if (builtin.cpu.arch == .aarch64) {
-                asm volatile (
-                    \\mov x0, %[quot]
-                    \\blr %[func]
-                    :
-                    : [quot] "r" (quot_val),
-                      [func] "r" (func_addr),
-                    : .{ .x0 = true, .x1 = true, .x2 = true, .x3 = true, .x4 = true, .x5 = true, .x6 = true, .x7 = true, .x8 = true, .x9 = true, .x10 = true, .x11 = true, .x12 = true, .x13 = true, .x14 = true, .x15 = true, .x16 = true, .x17 = true, .x30 = true, .memory = true });
-            } else if (builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32) {
-                func(quot_val);
-            } else {
-                @compileError("Unsupported architecture for callback");
-            }
+            var exec_scope = jit_protect.ExecutableScope.init();
+            defer exec_scope.deinit();
+            func(quot);
         }
     }
 
@@ -1216,6 +1203,9 @@ pub const FactorVM = struct {
 
     pub fn initializeUninitializedBlocks(self: *Self) void {
         const code_heap = self.code orelse return;
+        if (code_heap.uninitialized_blocks.count() == 0) return;
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
         var iter = code_heap.uninitialized_blocks.iterator();
         while (iter.next()) |entry| {
             const block: *code_blocks_mod.CodeBlock = @ptrFromInt(entry.key_ptr.*);

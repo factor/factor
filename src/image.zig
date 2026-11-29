@@ -27,49 +27,6 @@ const write_barrier = @import("write_barrier.zig");
 const Cell = layouts.Cell;
 const Io = std.Io;
 
-// Track mapped dummy pages to avoid duplicate mappings
-var mapped_pages: std.AutoHashMap(Cell, void) = undefined;
-var mapped_pages_initialized: bool = false;
-
-// Workaround for Factor JIT code that reads expired alien.address
-// values without checking the expired flag
-fn mapDummyMemoryIfNeeded(address: Cell, allocator: std.mem.Allocator) void {
-    // Only map addresses in the suspicious range (0x7fc0_0000_0000 - 0x7fd0_0000_0000)
-    // These are addresses from previous VM runs that are no longer valid
-    if (address < 0x7fc000000000 or address >= 0x7fd000000000) {
-        return;
-    }
-
-    // Initialize hash map on first use
-    if (!mapped_pages_initialized) {
-        mapped_pages = std.AutoHashMap(Cell, void).init(allocator);
-        mapped_pages_initialized = true;
-    }
-
-    // Round down to page boundary (64KB alignment like macOS uses)
-    const page_size: Cell = 64 * 1024; // 64KB
-    const page_addr = address & ~(page_size - 1);
-
-    if (mapped_pages.contains(page_addr)) {
-        return;
-    }
-
-    // Try to mmap at this specific address
-    const result = platform.mmap(
-        @ptrFromInt(page_addr),
-        page_size,
-        .{ .READ = true, .WRITE = true },
-        .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .FIXED = true },
-        -1,
-        0,
-    );
-
-    if (result != platform.MAP_FAILED) {
-        // Workaround tracking: if put fails, worst case is a redundant mmap next call
-        mapped_pages.put(page_addr, {}) catch {};
-    }
-}
-
 // Image format constants
 pub const image_magic: Cell = 0x0f0e0d0c;
 // Integer arithmetic now normalizes results; old compiled code is incompatible.
@@ -685,6 +642,10 @@ pub const ImageLoader = struct {
                 const code_page_ptr: *align(std.heap.page_size_min) anyopaque = @ptrCast(@alignCast(cr.ptr));
                 _ = platform.mprotect(code_page_ptr, aligned_code_size, .{ .READ = true, .WRITE = true, .EXEC = true });
             }
+
+            if (cr.len > 0) {
+                icache.flushICache(@intFromPtr(cr.ptr), cr.len);
+            }
         }
     }
 
@@ -861,36 +822,14 @@ pub const ImageLoader = struct {
                 if (a.base != layouts.false_object) {
                     a.updateAddress();
                 } else {
-                    // Mark as expired - the old address is no longer valid
-                    // the expired flag before using the alien, but JIT-compiled FFI code often
-                    // reads alien.address directly. The old addresses may still be mapped.
-                    if (a.address != 0) {
-                        // Try to map dummy memory at this address to prevent crashes
-                        // when Factor JIT code accesses it without checking expired
-                        mapDummyMemoryIfNeeded(a.address, self.vm.allocator);
-                    }
                     a.expired = self.vm.vm_asm.special_objects[@backingInt(objects.SpecialObject.canonical_true)];
                 }
             },
             .dll => {
                 const d: *layouts.Dll = @ptrCast(obj);
                 if (!layouts.isImmediate(d.path)) d.path = self.fixupPointer(d.path, data_offset, code_offset);
-                d.handle = null;
-                if (d.path != layouts.false_object and layouts.hasTag(d.path, .byte_array)) {
-                    const path_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(d.path));
-                    const path_len = layouts.untagFixnumUnsigned(path_ba.capacity);
-                    const path_data = path_ba.data();
-
-                    // Create null-terminated path
-                    var path_buf: [1024]u8 align(2) = undefined;
-                    if (path_len < path_buf.len) {
-                        @memcpy(path_buf[0..path_len], path_data[0..path_len]);
-                        path_buf[path_len] = 0;
-
-                        // Try to load the DLL
-                        d.handle = platform.dlopen(@ptrCast(&path_buf), .{ .LAZY = true, .GLOBAL = true });
-                    }
-                }
+                d.handle = alien_prims.dll_unopened_sentinel;
+                alien_prims.ensureDllOpen(d);
             },
             .callstack => {
                 // Callstack contains stack frames with return addresses that need fixing
@@ -1247,9 +1186,11 @@ pub const ImageLoader = struct {
                 .absolute_2 => @sizeOf(u16),
                 .absolute_1 => 1,
                 .relative => @sizeOf(i32),
+                .relative_riscv => 2 * @sizeOf(u32),
+                .absolute_riscv_li => if (@sizeOf(Cell) == 8) 8 * @sizeOf(u32) else 2 * @sizeOf(u32),
                 else => @sizeOf(u32), // ARM types
             };
-            std.debug.assert(pointer <= block_end and pointer - write_size < block_end);
+            std.debug.assert(pointer <= block_end and pointer >= block.entryPoint() + write_size);
 
             // Store the new value
             storeRelocValue(pointer, rel_class, new_value);
@@ -1387,11 +1328,6 @@ pub const ImageLoader = struct {
         if (self.safepoint_mmap_region) |region| {
             _ = platform.munmap(@ptrCast(region.ptr), region.len);
             self.safepoint_mmap_region = null;
-        }
-
-        if (mapped_pages_initialized) {
-            mapped_pages.deinit();
-            mapped_pages_initialized = false;
         }
     }
 };

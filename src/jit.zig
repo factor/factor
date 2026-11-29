@@ -944,10 +944,10 @@ pub const QuotationJit = struct {
         std.debug.assert(layouts.hasTag(quot_cell, .quotation));
 
         // Each recursion level (emitQuotation → jitCompileQuotation →
-        // jitCompileQuotationWithOwner → registerRoot) pushes 8 data roots.
-        // Ensure capacity so the appendAssumeCapacity calls below and in the
-        // recursive compilation path don't overflow.
-        self.jit.vm.data_roots.ensureUnusedCapacity(self.jit.vm.allocator, 8) catch
+        // jitCompileQuotationWithOwner → registerRoot) pushes 8 data roots, plus
+        // up to 6 more inside iterateQuotation / emitMegaCacheLookup / toCodeBlock.
+        // Reserve 16 slots so appendAssumeCapacity calls never overflow.
+        self.jit.vm.data_roots.ensureUnusedCapacity(self.jit.vm.allocator, 16) catch
             self.jit.vm.memoryError();
 
         // CRITICAL: Root the quotation before any operation that can trigger GC.
@@ -1028,6 +1028,9 @@ pub const QuotationJit = struct {
                 .byte_array => {
                     // Check for primitive call pattern
                     if (self.isPrimitiveCall(i, len)) {
+                        var rooted_obj = obj;
+                        self.jit.vm.data_roots.appendAssumeCapacity(&rooted_obj);
+                        defer _ = self.jit.vm.data_roots.pop();
                         // 32-bit x86 jit-load-vm emits rel-vm relocation
                         // this with #ifdef FACTOR_X86 (32-bit only, NOT
                         // FACTOR_AMD64). On x86-64 and ARM64 the VM pointer
@@ -1035,7 +1038,7 @@ pub const QuotationJit = struct {
                         if (comptime cpu.Arch.current() == .x86) {
                             try self.jit.parameter(layouts.tagFixnum(0));
                         }
-                        try self.jit.parameter(obj);
+                        try self.jit.parameter(rooted_obj);
                         try self.jit.parameter(layouts.false_object);
                         try self.jit.emit(.primitive);
                         i += 1; // Skip the primitive word
@@ -1114,13 +1117,17 @@ pub const QuotationJit = struct {
 
     // Emit word jump (tail call)
     fn wordJump(self: *Self, word_cell: Cell) !void {
+        var rooted_word = word_cell;
+        self.jit.vm.data_roots.appendAssumeCapacity(&rooted_word);
+        defer _ = self.jit.vm.data_roots.pop();
+
         // On 32-bit platforms, emit an extra literal for xt_tail_pic_offset
         const is_64bit = @sizeOf(Cell) == 8;
         if (!is_64bit and builtin.cpu.arch != .riscv32) {
             const xt_tail_pic_offset: Fixnum = if (comptime cpu.Arch.current().isX86Family()) 5 else 4;
             try self.jit.literal(layouts.tagFixnum(xt_tail_pic_offset));
         }
-        try self.jit.literal(word_cell);
+        try self.jit.literal(rooted_word);
         try self.jit.emit(.word_jump);
     }
 

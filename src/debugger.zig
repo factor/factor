@@ -426,8 +426,8 @@ fn dumpMemoryLayout(vm: *FactorVM) void {
         std.debug.print("  Aging: 0x{x} - 0x{x}\n", .{ data_ptr.aging.start, data_ptr.aging.end });
     }
     if (vm.code) |code_ptr| {
-        if (code_ptr.seg) |seg| {
-            std.debug.print("  Code heap: 0x{x} - 0x{x}\n", .{ seg.start, seg.end });
+        if (code_ptr.code_size > 0) {
+            std.debug.print("  Code heap: 0x{x} - 0x{x}\n", .{ code_ptr.code_start, code_ptr.code_start + code_ptr.code_size });
         }
     }
     std.debug.print("  Nursery: 0x{x} - 0x{x} (here=0x{x})\n", .{

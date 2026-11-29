@@ -188,11 +188,7 @@ pub fn inlineCacheMiss(vm: *FactorVM, return_address: Cell) Cell {
         pic_size = layouts.untagFixnumUnsigned(entries.capacity) / 2;
     }
 
-    updatePicTransitions(vm, pic_size);
-
-    // Default to generic word's entry point
-    const generic: *const layouts.Word = @ptrFromInt(layouts.UNTAG(generic_word));
-    var xt: Cell = generic.entry_point;
+    var xt: Cell = 0;
 
     if (pic_size < vm.max_pic_size) {
         if (comptime builtin.mode == .debug) {
@@ -217,9 +213,19 @@ pub fn inlineCacheMiss(vm: *FactorVM, return_address: Cell) Cell {
                 const new_xt = generateInlineCache(vm, index, generic_word, methods, new_cache_entries, tail_call_p);
                 if (new_xt != 0) {
                     xt = new_xt;
+                    updatePicTransitions(vm, pic_size);
                 }
             }
         }
+    } else {
+        updatePicTransitions(vm, pic_size);
+    }
+
+    // Re-read generic.entry_point AFTER any allocating/compacting calls above
+    // so a code-heap compaction cannot leave us patching a stale address.
+    if (xt == 0) {
+        const generic: *const layouts.Word = @ptrFromInt(layouts.UNTAG(generic_word));
+        xt = generic.entry_point;
     }
 
     // Patch the call site
@@ -229,7 +235,7 @@ pub fn inlineCacheMiss(vm: *FactorVM, return_address: Cell) Cell {
         }
         const current_target = CallSitePatcher.getCallTarget(return_root.value);
         if (current_target != xt) {
-            deallocateInlineCache(vm, return_root.value);
+            deallocateInlineCacheTarget(vm, current_target);
             CallSitePatcher.setCallTarget(return_root.value, xt);
         }
     }
@@ -238,7 +244,7 @@ pub fn inlineCacheMiss(vm: *FactorVM, return_address: Cell) Cell {
 }
 
 fn updatePicTransitions(vm: *FactorVM, pic_size: Cell) void {
-    if (pic_size == vm.max_pic_size) {
+    if (pic_size >= vm.max_pic_size) {
         vm.dispatch_stats.pic_to_mega_transitions += 1;
     } else if (pic_size == 0) {
         vm.dispatch_stats.cold_call_to_ic_transitions += 1;
@@ -247,12 +253,7 @@ fn updatePicTransitions(vm: *FactorVM, pic_size: Cell) void {
     }
 }
 
-fn deallocateInlineCache(vm: *FactorVM, return_address: Cell) void {
-    const old_entry_point = if (comptime builtin.mode == .debug) blk: {
-        break :blk CallSitePatcher.getCallTarget(return_address);
-    } else blk: {
-        break :blk CallSitePatcher.getCallTargetUnchecked(return_address);
-    };
+fn deallocateInlineCacheTarget(vm: *FactorVM, old_entry_point: Cell) void {
     if (old_entry_point == 0) return;
 
     const old_block_addr = old_entry_point - @sizeOf(code_blocks.CodeBlock);

@@ -155,7 +155,11 @@ pub const CallbackHeap = struct {
             storeCallbackOperand(stub, special_objects, 3, return_rewind);
         }
 
-        self.update(stub, vm);
+        if (stub.owner != layouts.false_object and layouts.hasTag(stub.owner, .word)) {
+            self.update(stub, vm);
+        } else {
+            icache.flushICache(stub.entryPoint(), stub.codeSize());
+        }
 
         return stub;
     }

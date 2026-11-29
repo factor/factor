@@ -60,6 +60,10 @@ pub const CodeHeap = struct {
 
     const Self = @This();
 
+    pub inline fn contains(self: *const Self, addr: Cell) bool {
+        return self.code_size > 0 and addr >= self.code_start and addr < self.code_start + self.code_size;
+    }
+
     pub inline fn invalidateCallsiteCache(self: *Self) void {
         const next = self.callsite_cache_epoch +% 1;
         if (next == 0) {
@@ -479,9 +483,10 @@ pub const CodeHeap = struct {
             current += block_size;
         }
 
-        // Rebuild sorted array (pending is stale after full scan).
+        // Rebuild sorted array (pending and tombstones are stale after full scan).
         self.invalidateCallsiteCache();
         self.pending_blocks.clearRetainingCapacity();
+        self.tombstone_count = 0;
         self.all_blocks_sorted.clearRetainingCapacity();
         try self.all_blocks_sorted.ensureTotalCapacity(alloc, count);
         // Second pass: populate. Iteration order is ascending address, so
