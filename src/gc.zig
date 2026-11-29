@@ -231,9 +231,6 @@ pub const GarbageCollector = struct {
         nursery.flush();
         self.heap.nursery.here = nursery.here;
         self.heap.nursery_collections += 1;
-        if (@import("builtin").mode == .debug) {
-            self.fillUnusedStacks();
-        }
 
         if (self.vm.code) |code| {
             code.remembered_sets.clearNurseryOnly();
@@ -395,20 +392,25 @@ pub const GarbageCollector = struct {
             return;
         }
 
-        sweep_mod.sweepPhase(self);
+        sweep_mod.sweepDataPhase(self);
 
         if (self.heap.isLowMemory()) {
+            sweep_mod.sweepCodeHeap(self);
             if (self.current_event) |event| {
                 event.op = @backingInt(GCOp.collect_growing_data_heap);
             }
             _ = self.collectGrowingDataHeap(0) catch @panic("OOM");
         } else if (compact_p or self.heap.isHighFragmentation()) {
+            // compactPhase rebuilds code free list, all_blocks_sorted, and code_roots
+            // directly from code marks, so skip sweepCodeHeap.
             if (self.current_event) |event| {
                 event.op = @backingInt(GCOp.collect_compact);
             }
             if (self.current_event) |event| event.resetTimer();
             compact.compactPhase(self);
             if (self.current_event) |event| event.endedPhase(.data_compaction);
+        } else {
+            sweep_mod.sweepCodeHeap(self);
         }
 
         self.heap.full_collections += 1;
@@ -699,43 +701,6 @@ pub const GarbageCollector = struct {
             ctx.callstack_top,
             ctx.callstack_bottom,
         );
-    }
-
-    fn fillUnusedStacks(self: *Self) void {
-        for (self.vm.active_contexts.items) |ctx| {
-            fillContextStacks(ctx);
-        }
-        {
-            const ctx = self.vm.vm_asm.ctx;
-            if (!ctx.isActive()) {
-                fillContextStacks(ctx);
-            }
-        }
-    }
-
-    fn fillContextStacks(ctx: *Context) void {
-        if (ctx.datastack_seg) |seg| {
-            const fill_start = ctx.datastack + @sizeOf(Cell);
-            const fill_end = seg.start + seg.size;
-            if (fill_start < fill_end and fill_start > seg.start) {
-                const start_ptr: [*]u8 = @ptrFromInt(fill_start);
-                const len = fill_end - fill_start;
-                if (len < 64 * 1024 * 1024) {
-                    @memset(start_ptr[0..len], 0xBA);
-                }
-            }
-        }
-        if (ctx.retainstack_seg) |seg| {
-            const fill_start = ctx.retainstack + @sizeOf(Cell);
-            const fill_end = seg.start + seg.size;
-            if (fill_start < fill_end and fill_start > seg.start) {
-                const start_ptr: [*]u8 = @ptrFromInt(fill_start);
-                const len = fill_end - fill_start;
-                if (len < 64 * 1024 * 1024) {
-                    @memset(start_ptr[0..len], 0xDA);
-                }
-            }
-        }
     }
 
     fn visitCopiedObjects(self: *Self, destination: anytype) void {

@@ -144,14 +144,14 @@ pub fn safeFread(ptr: *anyopaque, size: usize, nitems: usize, stream: *std.c.FIL
         const offset = items_read * size;
         const dest: [*]u8 = @ptrCast(ptr);
 
+        std.c._errno().* = 0;
         const ret = std.c.fread(dest + offset, size, items_remaining, stream);
         if (ret == 0) {
             if (feof(stream) != 0) {
                 return items_read;
             }
 
-            const err = std.c._errno().*;
-            if (err != @backingInt(std.posix.E.INTR)) {
+            if (std.c._errno().* != EINTR) {
                 return error.ReadError;
             }
             clearerr(stream);
@@ -173,8 +173,7 @@ pub fn safeFputc(c: i32, file: *std.c.FILE) !void {
             return;
         }
 
-        const err = std.c._errno().*;
-        if (err != @backingInt(std.posix.E.INTR)) {
+        if (std.c._errno().* != EINTR) {
             return error.WriteError;
         }
         clearerr(file);
@@ -192,10 +191,10 @@ pub fn safeFwrite(ptr: *const anyopaque, size: usize, nitems: usize, stream: *st
         const offset = items_written * size;
         const src: [*]const u8 = @ptrCast(ptr);
 
+        std.c._errno().* = 0;
         const ret = std.c.fwrite(src + offset, size, items_remaining, stream);
         if (ret == 0) {
-            const err = std.c._errno().*;
-            if (err != @backingInt(std.posix.E.INTR)) {
+            if (std.c._errno().* != EINTR) {
                 return error.WriteError;
             }
             clearerr(stream);
@@ -217,8 +216,7 @@ pub fn safeFtell(stream: *std.c.FILE) !i64 {
             return offset;
         }
 
-        const err = std.c._errno().*;
-        if (err != @backingInt(std.posix.E.INTR)) {
+        if (std.c._errno().* != EINTR) {
             return error.SeekError;
         }
         // Retry on EINTR
@@ -244,8 +242,7 @@ pub fn safeFseek(stream: *std.c.FILE, offset: i64, whence: i32) !void {
             return;
         }
 
-        const err = std.c._errno().*;
-        if (err != @backingInt(std.posix.E.INTR)) {
+        if (std.c._errno().* != EINTR) {
             return error.SeekError;
         }
         // Retry on EINTR

@@ -89,52 +89,15 @@ fn objectSizeForCompaction(addr: Cell, fixup: *CompactionFixup) Cell {
         return obj.header & ~@as(Cell, 7);
     }
 
-    return switch (obj.getType()) {
-        .array => blk: {
-            const arr: *layouts.Array = @ptrFromInt(addr);
-            std.debug.assert(layouts.hasTag(arr.capacity, .fixnum));
-            const capacity = layouts.untagFixnumUnsigned(arr.capacity);
-            break :blk layouts.alignCell(@sizeOf(layouts.Array) + capacity * @sizeOf(Cell), layouts.data_alignment);
-        },
-        .byte_array => blk: {
-            const arr: *layouts.ByteArray = @ptrFromInt(addr);
-            std.debug.assert(layouts.hasTag(arr.capacity, .fixnum));
-            const capacity = layouts.untagFixnumUnsigned(arr.capacity);
-            break :blk layouts.alignCell(@sizeOf(layouts.ByteArray) + capacity, layouts.data_alignment);
-        },
-        .string => blk: {
-            const str: *layouts.String = @ptrFromInt(addr);
-            std.debug.assert(layouts.hasTag(str.length, .fixnum));
-            const len = layouts.untagFixnumUnsigned(str.length);
-            break :blk layouts.alignCell(@sizeOf(layouts.String) + len, layouts.data_alignment);
-        },
-        .bignum => blk: {
-            const bn: *layouts.Bignum = @ptrFromInt(addr);
-            std.debug.assert(layouts.hasTag(bn.capacity, .fixnum));
-            const capacity = layouts.untagFixnumUnsigned(bn.capacity);
-            break :blk layouts.alignCell(@sizeOf(layouts.Bignum) + capacity * @sizeOf(Cell), layouts.data_alignment);
-        },
-        .tuple => blk: {
-            const tuple: *layouts.Tuple = @ptrFromInt(addr);
-            const layout_addr = fixup.translateData(layouts.UNTAG(tuple.layout));
-            const layout: *layouts.TupleLayout = @ptrFromInt(layout_addr);
-            const slots = layouts.untagFixnumUnsigned(layout.size);
-            break :blk layouts.alignCell(@sizeOf(layouts.Tuple) + slots * @sizeOf(Cell), layouts.data_alignment);
-        },
-        .quotation => layouts.alignCell(@sizeOf(layouts.Quotation), layouts.data_alignment),
-        .word => layouts.alignCell(@sizeOf(layouts.Word), layouts.data_alignment),
-        .wrapper => layouts.alignCell(@sizeOf(layouts.Wrapper), layouts.data_alignment),
-        .float => layouts.alignCell(@sizeOf(layouts.BoxedFloat), layouts.data_alignment),
-        .alien => layouts.alignCell(@sizeOf(layouts.Alien), layouts.data_alignment),
-        .dll => layouts.alignCell(@sizeOf(layouts.Dll), layouts.data_alignment),
-        .callstack => blk: {
-            const cs: *layouts.Callstack = @ptrFromInt(addr);
-            std.debug.assert(layouts.hasTag(cs.length, .fixnum));
-            const len = layouts.untagFixnumUnsigned(cs.length);
-            break :blk layouts.alignCell(@sizeOf(layouts.Callstack) + len, layouts.data_alignment);
-        },
-        .fixnum, .f => layouts.data_alignment,
-    };
+    if (obj.getType() == .tuple) {
+        const tuple: *layouts.Tuple = @ptrFromInt(addr);
+        const layout_addr = fixup.translateData(layouts.UNTAG(tuple.layout));
+        const layout: *layouts.TupleLayout = @ptrFromInt(layout_addr);
+        const slots = layouts.untagFixnumUnsigned(layout.size);
+        return layouts.alignCell(@sizeOf(layouts.Tuple) + slots * @sizeOf(Cell), layouts.data_alignment);
+    }
+
+    return layouts.objectVisitInfoFromAddress(addr).size;
 }
 
 fn requireParameters(block: *code_blocks.CodeBlock) *const layouts.Array {
@@ -161,7 +124,9 @@ fn resetFreeListForCompaction(free_list: *free_list_mod.FreeListAllocator, free_
 
 // --- Functions requiring GC pointer ---
 
-fn fixupCallstackSlots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
+// Single-pass live callstack compaction fixup: updates both spilled data roots
+// and return addresses in one walk over the frames, halving binary searches.
+fn fixupCallstackFrames(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
     const code_heap = gc.vm.code orelse return;
     const blocks = code_heap.all_blocks_sorted.items;
     if (blocks.len == 0) return;
@@ -174,12 +139,11 @@ fn fixupCallstackSlots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
     const linked_frames = builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32;
 
     while (top < bottom) {
-        // Return address: frame_top+0 (x86-64) / frame_top+8 (arm64, where +0
-        // holds the predecessor frame pointer). See iterateCallstack.
-        const addr = @as(*const Cell, @ptrFromInt(top + contexts.FRAME_RETURN_ADDRESS)).*;
+        const addr_ptr: *Cell = @ptrFromInt(top + contexts.FRAME_RETURN_ADDRESS);
+        const addr = addr_ptr.*;
         if (addr == 0) break;
 
-        // Linked live frames are chained by absolute frame pointer at *(top).
+        // Read the predecessor frame pointer before mutating the frame.
         const next_top: Cell = if (linked_frames) @as(*const Cell, @ptrFromInt(top)).* else 0;
 
         // Binary search all_blocks_sorted (old addresses)
@@ -195,7 +159,7 @@ fn fixupCallstackSlots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
         }
         const old_block_addr = blocks[ub - 1];
 
-        // Get new block address via forwarding map; read from NEW address
+        // Code heap has already been compacted; read block metadata at its new address.
         const new_block_addr = fixup.translateCode(old_block_addr);
         const compiled: *const code_blocks.CodeBlock = @ptrFromInt(new_block_addr);
         if (addr >= old_block_addr + compiled.size()) {
@@ -208,7 +172,6 @@ fn fixupCallstackSlots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
             continue;
         }
 
-        // Compute offset using old entry point (arithmetic only)
         const old_entry_point = old_block_addr + @sizeOf(code_blocks.CodeBlock);
         const delta = if (addr > old_entry_point) addr - old_entry_point else 0;
 
@@ -225,6 +188,8 @@ fn fixupCallstackSlots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
             }
         }
 
+        addr_ptr.* = compiled.entryPoint() + delta;
+
         if (linked_frames) {
             if (next_top <= top) break;
             top = next_top;
@@ -235,7 +200,9 @@ fn fixupCallstackSlots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
     }
 }
 
-fn fixupCallstackObjectSlots(gc: *GC, stack: *layouts.Callstack, fixup: *CompactionFixup) void {
+// Single-pass heap callstack object compaction fixup: updates both spilled data
+// roots and return addresses in one walk over the frames.
+fn fixupCallstackObject(gc: *GC, stack: *layouts.Callstack, fixup: *CompactionFixup) void {
     const code_heap = gc.vm.code orelse return;
     const blocks = code_heap.all_blocks_sorted.items;
     if (blocks.len == 0) return;
@@ -254,131 +221,6 @@ fn fixupCallstackObjectSlots(gc: *GC, stack: *layouts.Callstack, fixup: *Compact
         const linked_frame_size: Cell = if (linked_frames) @as(*const Cell, @ptrFromInt(frame_top)).* else 0;
         if (linked_frames and (linked_frame_size == 0 or frame_offset + linked_frame_size > frame_length)) break;
 
-        const addr = @as(*const Cell, @ptrFromInt(frame_top + contexts.FRAME_RETURN_ADDRESS)).*;
-        if (addr == 0) break;
-
-        const ub = std.sort.upperBound(Cell, blocks, addr, layouts.orderCell);
-        if (ub == 0) {
-            frame_offset += if (linked_frames) linked_frame_size else LEAF_FRAME_SIZE;
-            continue;
-        }
-        const old_block_addr = blocks[ub - 1];
-
-        const old_block: *const code_blocks.CodeBlock = @ptrFromInt(old_block_addr);
-
-        // Get compiled block (may be at new address if code forwarding is active)
-        const compiled_addr = fixup.translateCode(old_block_addr);
-        const compiled: *const code_blocks.CodeBlock = @ptrFromInt(compiled_addr);
-        if (addr >= old_block_addr + compiled.size()) {
-            frame_offset += if (linked_frames) linked_frame_size else LEAF_FRAME_SIZE;
-            continue;
-        }
-
-        if (compiled.blockGcInfo()) |gc_info| {
-            const old_entry_point = old_block.entryPoint();
-            const return_address_offset: u32 = @intCast(if (addr >= old_entry_point) addr - old_entry_point else 0);
-            if (gc_info.returnAddressIndex(return_address_offset)) |callsite| {
-                const stack_pointer: [*]Cell = @ptrFromInt(frame_top);
-                const Visit = struct {
-                    fn slot(slot_ptr: *Cell, fx: *CompactionFixup) void {
-                        fixupSlot(fx, slot_ptr);
-                    }
-                };
-                spill_slots.visit(*CompactionFixup, stack_pointer, gc_info, callsite, fixup, Visit.slot);
-            }
-        }
-
-        if (linked_frames) {
-            frame_offset += linked_frame_size;
-        } else {
-            const old_entry_point2 = old_block.entryPoint();
-            const delta = if (addr > old_entry_point2) addr - old_entry_point2 else 0;
-            const natural_frame_size = compiled.stackFrameSize();
-            frame_offset += if (natural_frame_size > 0 and delta > 0) natural_frame_size else LEAF_FRAME_SIZE;
-        }
-    }
-}
-
-fn fixupCallstackReturnAddresses(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
-    const code_heap = gc.vm.code orelse return;
-    const blocks = code_heap.all_blocks_sorted.items;
-    if (blocks.len == 0) return;
-
-    var top = ctx.callstack_top;
-    const bottom = ctx.callstack_bottom;
-    if (top == 0 or bottom == 0 or top >= bottom) return;
-
-    const LEAF_FRAME_SIZE: Cell = code_blocks.CodeBlock.LEAF_FRAME_SIZE;
-    const linked_frames = builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32;
-
-    while (top < bottom) {
-        // Return address slot: top+0 (x86-64) / top+8 (arm64).
-        const addr_ptr: *Cell = @ptrFromInt(top + contexts.FRAME_RETURN_ADDRESS);
-        const addr = addr_ptr.*;
-        if (addr == 0) break;
-
-        // Read the predecessor frame pointer (arm64) before mutating the frame.
-        const next_top: Cell = if (linked_frames) @as(*const Cell, @ptrFromInt(top)).* else 0;
-
-        // Binary search all_blocks_sorted (old addresses) to find the owner
-        const ub = std.sort.upperBound(Cell, blocks, addr, layouts.orderCell);
-        if (ub == 0) {
-            if (linked_frames) {
-                if (next_top <= top) break;
-                top = next_top;
-            } else {
-                top += LEAF_FRAME_SIZE;
-            }
-            continue;
-        }
-        const old_block_addr = blocks[ub - 1];
-
-        const new_block_addr = fixup.translateCode(old_block_addr);
-        const new_block: *const code_blocks.CodeBlock = @ptrFromInt(new_block_addr);
-        if (addr >= old_block_addr + new_block.size()) {
-            if (linked_frames) {
-                if (next_top <= top) break;
-                top = next_top;
-            } else {
-                top += LEAF_FRAME_SIZE;
-            }
-            continue;
-        }
-
-        const old_entry_point = old_block_addr + @sizeOf(code_blocks.CodeBlock);
-        const offset = if (addr > old_entry_point) addr - old_entry_point else 0;
-
-        // Update return address to point into the new block
-        addr_ptr.* = new_block.entryPoint() + offset;
-
-        if (linked_frames) {
-            if (next_top <= top) break;
-            top = next_top;
-        } else {
-            const natural_frame_size = new_block.stackFrameSize();
-            top += if (natural_frame_size > 0 and offset > 0) natural_frame_size else LEAF_FRAME_SIZE;
-        }
-    }
-}
-
-fn fixupCallstackObjectReturnAddresses(gc: *GC, stack: *layouts.Callstack, fixup: *CompactionFixup) void {
-    const code_heap = gc.vm.code orelse return;
-    const blocks = code_heap.all_blocks_sorted.items;
-    if (blocks.len == 0) return;
-    const frame_length = layouts.untagFixnumUnsigned(stack.length);
-    if (frame_length == 0) return;
-
-    const LEAF_FRAME_SIZE: Cell = code_blocks.CodeBlock.LEAF_FRAME_SIZE;
-    const linked_frames = builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .riscv32;
-    var frame_offset: Cell = 0;
-
-    while (frame_offset < frame_length) {
-        const frame_top = stack.frameTopAt(frame_offset);
-
-        // Linked frame objects: (relative) frame size at slot 0, return address at +8.
-        const linked_frame_size: Cell = if (linked_frames) @as(*const Cell, @ptrFromInt(frame_top)).* else 0;
-        if (linked_frames and (linked_frame_size == 0 or frame_offset + linked_frame_size > frame_length)) break;
-
         const addr_ptr: *Cell = @ptrFromInt(frame_top + contexts.FRAME_RETURN_ADDRESS);
         const addr = addr_ptr.*;
         if (addr == 0) break;
@@ -390,22 +232,38 @@ fn fixupCallstackObjectReturnAddresses(gc: *GC, stack: *layouts.Callstack, fixup
         }
         const old_block_addr = blocks[ub - 1];
 
-        const new_block_addr = fixup.fixupCode(old_block_addr);
-        const old_block: *const code_blocks.CodeBlock = @ptrFromInt(old_block_addr);
-        if (addr >= old_block_addr + old_block.size()) {
+        // Read block metadata from its current location (before code compaction,
+        // translateCode returns old_block_addr; after, it returns new_block_addr).
+        const compiled: *const code_blocks.CodeBlock = @ptrFromInt(fixup.translateCode(old_block_addr));
+        if (addr >= old_block_addr + compiled.size()) {
             frame_offset += if (linked_frames) linked_frame_size else LEAF_FRAME_SIZE;
             continue;
         }
-        const old_entry_point = old_block.entryPoint();
-        const offset = if (addr >= old_entry_point) addr - old_entry_point else 0;
-        const new_entry_point = new_block_addr + @sizeOf(code_blocks.CodeBlock);
-        addr_ptr.* = new_entry_point + offset;
+
+        const old_entry_point = old_block_addr + @sizeOf(code_blocks.CodeBlock);
+        const delta = if (addr >= old_entry_point) addr - old_entry_point else 0;
+
+        if (compiled.blockGcInfo()) |gc_info| {
+            const return_address_offset: u32 = @intCast(delta);
+            if (gc_info.returnAddressIndex(return_address_offset)) |callsite| {
+                const stack_pointer: [*]Cell = @ptrFromInt(frame_top);
+                const Visit = struct {
+                    fn slot(slot_ptr: *Cell, fx: *CompactionFixup) void {
+                        fixupSlot(fx, slot_ptr);
+                    }
+                };
+                spill_slots.visit(*CompactionFixup, stack_pointer, gc_info, callsite, fixup, Visit.slot);
+            }
+        }
+
+        const new_block_addr = fixup.fixupCode(old_block_addr);
+        addr_ptr.* = new_block_addr + @sizeOf(code_blocks.CodeBlock) + delta;
 
         if (linked_frames) {
             frame_offset += linked_frame_size;
         } else {
-            const natural_frame_size = old_block.stackFrameSize();
-            frame_offset += if (natural_frame_size > 0 and offset > 0) natural_frame_size else LEAF_FRAME_SIZE;
+            const natural_frame_size = compiled.stackFrameSize();
+            frame_offset += if (natural_frame_size > 0 and delta > 0) natural_frame_size else LEAF_FRAME_SIZE;
         }
     }
 }
@@ -424,7 +282,7 @@ const CompactionSlotFixup = struct {
     }
 
     pub fn visitCallstackObject(self: *@This(), stack: *layouts.Callstack) void {
-        fixupCallstackObjectSlots(self.gc, stack, self.fixup);
+        fixupCallstackObject(self.gc, stack, self.fixup);
     }
 };
 
@@ -433,14 +291,12 @@ fn fixupObjectSlots(gc: *GC, addr: Cell, fixup: *CompactionFixup) void {
     _ = slot_visitor.visitDataObjectSlots(CompactionSlotFixup, &slot_fixup, addr);
 }
 
-fn fixupObjectCodePointers(gc: *GC, addr: Cell, fixup: *CompactionFixup) void {
+fn fixupObjectCodePointers(addr: Cell, fixup: *CompactionFixup) void {
     const obj: *layouts.Object = @ptrFromInt(addr);
     switch (obj.getType()) {
         .word => {
             const word: *layouts.Word = @ptrFromInt(addr);
             if (word.entry_point != 0) {
-                // entry_point = code_block_addr + sizeof(CodeBlock)
-                // Forward the code_block address, then recompute entry_point
                 const code_block_addr = word.entry_point - @sizeOf(code_blocks.CodeBlock);
                 const new_code_addr = fixup.fixupCode(code_block_addr);
                 word.entry_point = new_code_addr + @sizeOf(code_blocks.CodeBlock);
@@ -453,10 +309,6 @@ fn fixupObjectCodePointers(gc: *GC, addr: Cell, fixup: *CompactionFixup) void {
                 const new_code_addr = fixup.fixupCode(code_block_addr);
                 quot.entry_point = new_code_addr + @sizeOf(code_blocks.CodeBlock);
             }
-        },
-        .callstack => {
-            const stack: *layouts.Callstack = @ptrFromInt(addr);
-            fixupCallstackObjectReturnAddresses(gc, stack, fixup);
         },
         else => {},
     }
@@ -474,7 +326,7 @@ fn fixupContextRoots(gc: *GC, ctx: *Context, fixup: *CompactionFixup) void {
     for (&ctx.context_objects) |*slot| {
         fixupSlot(fixup, slot);
     }
-    fixupCallstackSlots(gc, ctx, fixup);
+    fixupCallstackFrames(gc, ctx, fixup);
 
     if (ctx.datastack_seg) |seg| {
         fixupStackSlots(ctx.datastack, seg, fixup);
@@ -549,20 +401,25 @@ fn updateInstructionOperandsForCompaction(gc: *GC, block: *code_blocks.CodeBlock
         const rel_type = entry_ptr.getType();
         var op = code_blocks.InstructionOperand.init(entry_ptr.*, block, 0);
 
-        const old_offset = old_entry_point + @as(Cell, entry_ptr.getOffset());
-        const old_value_i64 = op.loadValueRelative(old_offset);
-        const old_value: Cell = @bitCast(old_value_i64);
-
         const new_value: Cell = switch (rel_type) {
-            .literal => fixupSlotValue(fixup, old_value),
+            .literal => blk: {
+                const old_offset = old_entry_point + @as(Cell, entry_ptr.getOffset());
+                const old_value: Cell = @bitCast(op.loadValueRelative(old_offset));
+                break :blk fixupSlotValue(fixup, old_value);
+            },
             .entry_point, .entry_point_pic, .entry_point_pic_tail, .here => blk: {
+                const old_offset = old_entry_point + @as(Cell, entry_ptr.getOffset());
+                const old_value: Cell = @bitCast(op.loadValueRelative(old_offset));
                 const tag = layouts.TAG(old_value);
                 const code_addr = layouts.UNTAG(old_value);
                 const fixed_addr = fixup.fixupCode(code_addr);
                 break :blk layouts.RETAG(fixed_addr, tag);
             },
             .this => block.entryPoint(),
-            .untagged => old_value,
+            .untagged => blk: {
+                const old_offset = old_entry_point + @as(Cell, entry_ptr.getOffset());
+                break :blk @bitCast(op.loadValueRelative(old_offset));
+            },
             else => computeExternalRelocationValue(gc, block, rel_type, param_index),
         };
 
@@ -683,7 +540,7 @@ pub fn compactPhase(gc: *GC) void {
             }
 
             fixupObjectSlots(gc, data_dest, &fixup);
-            fixupObjectCodePointers(gc, data_dest, &fixup);
+            fixupObjectCodePointers(data_dest, &fixup);
 
             tenured.object_start.recordObjectStart(data_dest);
             data_dest += size;
@@ -791,18 +648,6 @@ pub fn compactPhase(gc: *GC) void {
 
                 current += block_size;
             }
-        }
-    }
-
-    // Fix return addresses in live callstacks after code compaction
-    for (gc.vm.active_contexts.items) |ctx| {
-        fixupCallstackReturnAddresses(gc, ctx, &fixup);
-    }
-
-    {
-        const ctx = gc.vm.vm_asm.ctx;
-        if (!ctx.isActive()) {
-            fixupCallstackReturnAddresses(gc, ctx, &fixup);
         }
     }
 

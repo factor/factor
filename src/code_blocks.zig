@@ -550,37 +550,7 @@ pub const InstructionOperand = struct {
     }
 
     pub fn loadValue(self: *const Self) layouts.Fixnum {
-        return switch (self.rel.getClass()) {
-            .absolute_cell => @bitCast(@as(*align(1) const Cell, @ptrFromInt(self.pointer - @sizeOf(Cell))).*),
-            .absolute => @bitCast(@as(Cell, @as(*align(1) const u32, @ptrFromInt(self.pointer - @sizeOf(u32))).*)),
-            .absolute_2 => @as(*align(1) const u16, @ptrFromInt(self.pointer - @sizeOf(u16))).*,
-            .absolute_1 => @as(*const u8, @ptrFromInt(self.pointer - @sizeOf(u8))).*, // u8 always aligned
-            .relative => blk: {
-                const offset: i32 = @as(*align(1) const i32, @ptrFromInt(self.pointer - @sizeOf(i32))).*;
-                break :blk @as(layouts.Fixnum, offset) +% @as(layouts.Fixnum, @bitCast(self.pointer));
-            },
-            .relative_arm_b => blk: {
-                const masked = self.loadValueMasked(25, 0, 2);
-                break :blk masked +% @as(layouts.Fixnum, @bitCast(self.pointer)) -% 4;
-            },
-            .relative_arm_b_cond_ldr => blk: {
-                const masked = self.loadValueMasked(23, 5, 2);
-                break :blk masked +% @as(layouts.Fixnum, @bitCast(self.pointer)) -% 4;
-            },
-            .absolute_arm_ldur => self.loadValueMasked(20, 12, 0),
-            .absolute_arm_cmp => self.loadValueMasked(21, 10, 0) & 0xfff,
-            .relative_riscv => @as(layouts.Fixnum, @truncate(riscv.pairDisplacement(@ptrFromInt(self.pointer - 8)))) +% @as(layouts.Fixnum, @bitCast(self.pointer)) -% 8,
-            .relative_riscv_jal => @as(layouts.Fixnum, @truncate(riscv.jalDisplacement(@as(*align(1) const u32, @ptrFromInt(self.pointer - 4)).*))) +% @as(layouts.Fixnum, @bitCast(self.pointer)) -% 4,
-            .relative_riscv_branch => @as(layouts.Fixnum, @truncate(riscv.branchDisplacement(@as(*align(1) const u32, @ptrFromInt(self.pointer - 4)).*))) +% @as(layouts.Fixnum, @bitCast(self.pointer)) -% 4,
-            .absolute_riscv_i => @intCast(riscv.signedField(@as(*align(1) const u32, @ptrFromInt(self.pointer - 4)).* >> 20, 12)),
-            .absolute_riscv_li => if (builtin.cpu.arch == .riscv32) @bitCast(riscv.loadLiteral32(@ptrFromInt(self.pointer - 8))) else @bitCast(riscv.loadLiteral(@ptrFromInt(self.pointer - 32))),
-            ._reserved14, ._reserved15 => {
-                std.debug.print("[RELOC] FATAL: invalid relocation class {} in entry raw=0x{x} pointer=0x{x}\n", .{
-                    @backingInt(self.rel.getClass()), self.rel.value, self.pointer,
-                });
-                unreachable;
-            },
-        };
+        return self.loadValueRelative(self.pointer);
     }
 
     pub fn loadValueRelative(self: *const Self, relative_to: Cell) layouts.Fixnum {
@@ -739,13 +709,8 @@ fn requireParameters(ctx: *const RelocationContext, param_index: Cell, needed: C
     return params;
 }
 
-pub const ApplyRelocFlags = struct {
-    has_literals: bool = false,
-    has_code_ptrs: bool = false,
-};
-
-pub fn applyRelocations(block: *CodeBlock, ctx: *const RelocationContext) ApplyRelocFlags {
-    var flags = ApplyRelocFlags{};
+pub fn applyRelocations(block: *CodeBlock, ctx: *const RelocationContext) CodeBlockScanFlags {
+    var flags = CodeBlockScanFlags{};
     if (block.relocation == layouts.false_object) return flags;
     if (!layouts.hasTag(block.relocation, .byte_array)) return flags;
 
@@ -882,11 +847,11 @@ fn isQuotationCompiled(quot: *const layouts.Quotation, lazy_jit_ep: Cell) bool {
     return quot.entry_point != 0 and quot.entry_point != lazy_jit_ep;
 }
 
-fn computeEntryPointPicAddress(word_cell: Cell, max_pic_size: Cell, lazy_jit_ep: Cell) Cell {
+fn computeEntryPointPic(word_cell: Cell, max_pic_size: Cell, lazy_jit_ep: Cell, comptime tail: bool) Cell {
     std.debug.assert(layouts.hasTag(word_cell, .word));
 
     const word: *const layouts.Word = @ptrFromInt(layouts.UNTAG(word_cell));
-    const pic_def = word.pic_def;
+    const pic_def = if (tail) word.pic_tail_def else word.pic_def;
 
     if (pic_def == layouts.false_object or max_pic_size == 0) {
         return word.entry_point;
@@ -902,24 +867,12 @@ fn computeEntryPointPicAddress(word_cell: Cell, max_pic_size: Cell, lazy_jit_ep:
     return word.entry_point;
 }
 
+fn computeEntryPointPicAddress(word_cell: Cell, max_pic_size: Cell, lazy_jit_ep: Cell) Cell {
+    return computeEntryPointPic(word_cell, max_pic_size, lazy_jit_ep, false);
+}
+
 fn computeEntryPointPicTailAddress(word_cell: Cell, max_pic_size: Cell, lazy_jit_ep: Cell) Cell {
-    std.debug.assert(layouts.hasTag(word_cell, .word));
-
-    const word: *const layouts.Word = @ptrFromInt(layouts.UNTAG(word_cell));
-    const pic_tail_def = word.pic_tail_def;
-
-    if (pic_tail_def == layouts.false_object or max_pic_size == 0) {
-        return word.entry_point;
-    }
-
-    if (layouts.hasTag(pic_tail_def, .quotation)) {
-        const quot: *const layouts.Quotation = @ptrFromInt(layouts.UNTAG(pic_tail_def));
-        if (isQuotationCompiled(quot, lazy_jit_ep)) {
-            return quot.entry_point;
-        }
-    }
-
-    return word.entry_point;
+    return computeEntryPointPic(word_cell, max_pic_size, lazy_jit_ep, true);
 }
 
 fn lookupInternalSymbol(name: [*:0]const u8) ?usize {
