@@ -70,14 +70,20 @@ IN: compiler.cfg.register-allocation.ssa.phases
 ERROR: unsafe-late-ssa-reload interval ;
 
 :: check-phase-ssa-transports ( cfg intervals -- )
-    cfg cfg>insns [ dup ##phi? not swap phase-split-insn? and ] filter
-    [ insn#>> 1 + ] map :> late
-    intervals [| interval |
-        interval reload-from>> [
-            interval live-interval-start late member?
-            [ interval unsafe-late-ssa-reload ] when
-        ] when
-    ] each ;
+    intervals [ reload-from>> ] any? [
+        HS{ } clone :> late
+        cfg cfg>insns [| insn |
+            insn ##phi? not insn phase-split-insn? and [
+                insn insn#>> 1 + late adjoin
+            ] when
+        ] each
+        intervals [| interval |
+            interval reload-from>> [
+                interval live-interval-start late in?
+                [ interval unsafe-late-ssa-reload ] when
+            ] when
+        ] each
+    ] when ;
 
 ! Allocator parallel transitions execute after interval expiry/activation,
 ! before any instruction-generated GC saves. Phi pseudo-instructions also

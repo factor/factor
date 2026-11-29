@@ -293,12 +293,22 @@ ERROR: unsatisfiable-register-pressure interval ;
     sites empty? [ f ] [
         sites [ conflict < ] filter :> prefix-sites
         prefix-sites empty? [ sites first ] [
+            bundle intervals>> [ uses>> ] map concat [ n>> ] sort-by :> uses
+            uses length :> ulen
             prefix-sites last :> best!
-            bundle best bundle-site-weights + :> cost!
+            ulen 1 - :> last-idx!
+            [ last-idx 0 > [ last-idx uses nth n>> best > ] [ f ] if ]
+            [ last-idx 1 - last-idx! ] while
+            last-idx uses nth spill-site-weight
+            last-idx 1 + uses nth spill-site-weight + :> cost!
             ! Preserve the obstruction-free prefix, but cut at a cooler
             ! loop-depth transition if it avoids transport in a hot cluster.
+            0 :> idx!
             prefix-sites [| site |
-                bundle site bundle-site-weights :> ( before after )
+                [ idx ulen < [ idx uses nth n>> site <= ] [ f ] if ]
+                [ idx 1 + idx! ] while
+                idx 1 - uses nth spill-site-weight :> before
+                idx uses nth spill-site-weight :> after
                 before after + :> candidate
                 before after = not candidate cost < and [
                     site best! candidate cost!
@@ -772,8 +782,8 @@ ERROR: invalid-recorded-entry-reload interval instructions incoming ;
     check-allocation? get [
         intervals machine-regs check-allocated-intervals
         intervals uses check-register-uses
+        cfg intervals check-phase-ssa-transports
     ] when
-    cfg intervals check-phase-ssa-transports
     intervals prepare-backtracking-moves
     cfg intervals assign-backtracking-registers
     cfg resolve-ssa-data-flow
