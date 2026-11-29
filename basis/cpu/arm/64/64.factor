@@ -54,14 +54,33 @@ M: arm.64 gc-root-offset n>> spill-offset 16 + 8 /i ;
         [ first2 MOVK ] with each
     ] if-empty ;
 
-: (%load-immediate) ( DST src -- )
+: (%load-immediate-multi) ( DST src -- )
     imm>halfwords
     dup keys [ [ 0 = ] count ] [ [ 0xffff = ] count ] bi >=
     [ %load-immediate-movz ] [ %load-immediate-movn ] if ;
 
+: (%load-immediate) ( DST src -- )
+    dup 0 0xffff between? [
+        0 MOVZ
+    ] [
+        dup -0x10000 -1 between? [
+            bitnot 16 bits 0 MOVN
+        ] [
+            (%load-immediate-multi)
+        ] if
+    ] if ;
+
 M: arm.64 %load-immediate
-    dup logical-64-bit-immediate?
-    [ MOVbi ] [ (%load-immediate) ] if ;
+    dup 0 0xffff between? [
+        0 MOVZ
+    ] [
+        dup -0x10000 -1 between? [
+            bitnot 16 bits 0 MOVN
+        ] [
+            dup logical-64-bit-immediate?
+            [ MOVbi ] [ (%load-immediate-multi) ] if
+        ] if
+    ] if ;
 
 M: arm.64 %load-reference
     [ swap (LDR=) rel-literal ] [ \ f type-number MOV ] if* ;

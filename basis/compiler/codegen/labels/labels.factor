@@ -32,10 +32,17 @@ TUPLE: label-fixup-state { label label } { class integer } { offset integer } ;
     [ [ class>> rt-here ] [ offset>> ] bi add-relocation-at ] bi ;
 
 : compute-labels ( label-fixups -- labels' )
-    [ class>> rc-absolute? ] partition
-    [ [ compute-absolute-label ] each ]
-    [ [ compute-relative-label ] map concat ]
-    bi* ;
+    dup length 3 * <vector> [
+        swap [
+            dup class>> rc-absolute? [
+                nip compute-absolute-label
+            ] [
+                [ class>> over push ]
+                [ offset>> over push ]
+                [ compute-target over push ] tri drop
+            ] if
+        ] with each
+    ] keep >array ;
 
 SYMBOL: binary-literal-table
 
