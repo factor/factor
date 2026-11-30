@@ -1,81 +1,25 @@
 ! Copyright (C) 2008, 2010 Slava Pestov, Joe Groff.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays assocs combinators effects grouping
-kernel math namespaces quotations sequences
-stack-checker.backend stack-checker.errors
-stack-checker.recursive-state stack-checker.row-polymorphism
-stack-checker.state stack-checker.values stack-checker.visitor
-vectors words ;
+USING: accessors arrays assocs combinators effects kernel locals math
+math.order namespaces quotations sequences stack-checker.backend
+stack-checker.errors stack-checker.recursive-state
+stack-checker.row-polymorphism stack-checker.state
+stack-checker.values stack-checker.visitor vectors words ;
 FROM: sequences.private => dispatch ;
 IN: stack-checker.branches
 
-: balanced? ( pairs -- ? )
-    [ second ] filter [ first2 length - ] map all-equal? ;
-
 SYMBOLS: +bottom+ +top+ ;
 
-: unify-inputs ( max-input-count input-count meta-d -- new-meta-d )
-    ! Introduced values can be anything, and don't unify with
-    ! literals.
-    [ [ - +top+ <repetition> ] dip append ] [ 2drop f ] if* ;
-
-: pad-with-bottom ( seq -- newseq )
-    ! Terminated branches are padded with bottom values which
-    ! unify with literals.
-    dup empty? [
-        dup longest length
-        '[ _ +bottom+ pad-head ] map
-    ] unless ;
-
-: phi-inputs ( max-input-count pairs -- newseq )
-    dup empty? [ nip ] [
-        swap '[ [ _ ] dip first2 unify-inputs ] map
-        pad-with-bottom
-    ] if ;
-
-: remove-bottom ( seq -- seq' )
-    +bottom+ swap remove ;
-
-<PRIVATE
-
-:: same-runtime-effect? ( knowns -- ? )
-    knowns [ runtime-effect? ] all? [
-        knowns first effect>> :> effect
-        knowns [ effect>> effect effect= ] all?
-    ] [ f ] if ;
-
-: same-known? ( knowns -- ? )
-    dup all-eq? [ drop t ] [ same-runtime-effect? ] if ;
-
-PRIVATE>
-
-: branch-value-known ( value knowns/f -- known )
-    [ 2dup key? [ at ] [ drop known ] if ] [ known ] if* ;
-
-:: unify-values-with-knowns ( values knowns-seq -- phi-out )
-    V{ } clone :> knowns
-    values knowns-seq [| val br-knowns |
-        val +bottom+ eq? [
-            val br-knowns branch-value-known knowns push
-        ] unless
-    ] 2each
-    knowns [ <value> ] [
-        dup same-known? [ first make-known ] [ drop <value> ] if
-    ] if-empty ;
-
-: unify-values ( values -- phi-out )
-    remove-bottom
-    [ <value> ] [
-        [ known ] map dup same-known?
-        [ first make-known ] [ drop <value> ] if
-    ] if-empty ;
-
-: phi-outputs ( phi-in knowns-seq -- stack )
-    dup [ ] any? [
-        [ flip ] dip '[ _ unify-values-with-knowns ] map
-    ] [
-        drop flip [ unify-values ] map
-    ] if ;
+TUPLE: branch-result
+    meta-d
+    inner-d-index
+    input-count
+    quotation
+    stack-visitor
+    terminated?
+    branch-in
+    branch-out
+    knowns ;
 
 SYMBOLS: combinator quotations ;
 
@@ -83,47 +27,123 @@ SYMBOLS: combinator quotations ;
     >array dup length [ ( ..a -- ..b ) ] replicate swap
     unbalanced-branches-error ;
 
-:: unify-branches ( ins stacks knowns-seq actuals -- in phi-in phi-out )
-    ins stacks zip [ 0 { } { } ] [
-        [ keys maximum ] [ ] [ balanced? ] tri
-        [ dupd phi-inputs dup knowns-seq phi-outputs ] [
-            2drop combinator get quotations get actuals
-            simple-unbalanced-branches-error
+<PRIVATE
+
+: branch-result-effect ( branch -- effect )
+    [ branch-in>> "x" <array> ] [ branch-out>> "x" <array> ] bi
+    f <terminated-effect> ;
+
+: report-unbalanced-branches ( branches -- * )
+    [ terminated?>> ] reject
+    [ [ quotation>> ] map ] [ [ branch-result-effect ] map ] bi
+    [ combinator get ] 2dip
+    simple-unbalanced-branches-error ;
+
+:: known-compatible? ( k1 k2 -- ? )
+    k1 k2 eq? [ t ] [
+        k1 runtime-effect? k2 runtime-effect? and [
+            k1 effect>> k2 effect>> effect=
+        ] [ f ] if
+    ] if ;
+
+:: branch-slot-known ( branch max-in j kv -- known )
+    max-in branch input-count>> - :> pad
+    j pad < [ f ] [
+        j pad - branch meta-d>> nth :> val
+        branch knowns>> [| br-knowns |
+            val br-knowns key? [ val br-knowns at ] [ val kv at ] if
+        ] [
+            val kv at
+        ] if*
+    ] if ;
+
+:: unify-slot ( branches max-in j kv -- value )
+    f :> first-found?!
+    f :> first-known!
+    t :> all-same?!
+    branches [| b |
+        b terminated?>> [
+            all-same? [
+                b max-in j kv branch-slot-known :> k
+                first-found? [
+                    first-known k known-compatible? [ f all-same?! ] unless
+                ] [
+                    k first-known!
+                    t first-found?!
+                ] if
+            ] when
+        ] unless
+    ] each
+    all-same? first-known and [ make-known ] [ <value> ] if* ;
+
+:: build-phi-inputs ( branches max-in out-len -- phi-in )
+    branches [| b |
+        b terminated?>> [
+            out-len +bottom+ <array>
+        ] [
+            max-in b input-count>> - :> pad
+            pad 0 = [
+                b meta-d>>
+            ] [
+                pad +top+ <repetition> b meta-d>> append
+            ] if
         ] if
-    ] if-empty ;
+    ] map ;
 
-: branch-variable ( seq symbol -- seq )
-    '[ _ of ] map ;
+PRIVATE>
 
-: active-variable ( seq symbol -- seq )
-    [ [ terminated? over at [ drop f ] when ] map ] dip
-    branch-variable ;
-
-SYMBOLS: branch-effect branch-knowns ;
-
-: datastack-phi ( seq -- phi-in phi-out )
-    [
-        {
-            [ input-count branch-variable ]
-            [ [ inner-d-index branch-variable minimum inner-d-index set ] unless-empty ]
-            [ (meta-d) active-variable ]
-            [ branch-knowns active-variable ]
-        } cleave
-    ] [ branch-effect active-variable sift ] bi
-    unify-branches
-    [ input-count set ] [ ] [ dup >vector (meta-d) set ] tri* ;
-
-: terminated-phi ( seq -- terminated )
-    terminated? branch-variable ;
-
-: terminate-branches ( seq -- )
-    [ terminated? of ] all? [ terminate ] when ;
-
-: compute-phi-function ( seq -- )
-    [ quotation active-variable sift quotations set ]
-    [ [ datastack-phi ] [ terminated-phi ] bi #phi, ]
-    [ terminate-branches ]
-    tri ;
+:: compute-phi-function ( branches -- )
+    branches empty? [
+        0 input-count set
+        V{ } clone (meta-d) set
+        stack-visitor get [ { } { } { } #phi, ] when
+        terminate
+    ] [
+        branches first inner-d-index>> :> min-inner!
+        branches first input-count>> :> max-in!
+        f :> has-active?!
+        0 :> expected-height!
+        branches [| b |
+            b inner-d-index>> min-inner min min-inner!
+            b input-count>> max-in max max-in!
+            b terminated?>> [
+                b meta-d>> length b input-count>> - :> h
+                has-active? [
+                    h expected-height = [ branches report-unbalanced-branches ] unless
+                ] [
+                    h expected-height!
+                    t has-active?!
+                ] if
+            ] unless
+        ] each
+        min-inner inner-d-index set
+        max-in input-count set
+        has-active? [
+            max-in expected-height + :> out-len
+            known-values get :> kv
+            stack-visitor get [
+                out-len <iota> [| j | branches max-in j kv unify-slot ] map :> phi-out
+                branches max-in out-len build-phi-inputs
+                phi-out
+                branches [ terminated?>> ] map
+                #phi,
+                phi-out >vector (meta-d) set
+            ] [
+                out-len <vector> :> phi-out
+                out-len [| j | branches max-in j kv unify-slot phi-out push ] each-integer
+                phi-out (meta-d) set
+            ] if
+        ] [
+            V{ } clone (meta-d) set
+            stack-visitor get [
+                branches length f <array>
+                { }
+                branches [ terminated?>> ] map
+                #phi,
+            ] when
+            terminate
+        ] if
+    ] if ;
 
 : copy-inference ( -- )
     (meta-d) [ clone ] change
@@ -145,21 +165,16 @@ SYMBOLS: branch-effect branch-knowns ;
         ] assoc-each
     ] if ;
 
-: collect-variables ( -- hash )
-    {
-        (meta-d)
-        (meta-r)
-        current-word
-        inner-d-index
-        input-count
-        literals
-        quotation
-        recursive-state
-        stack-visitor
-        terminated?
-        branch-effect
-        branch-knowns
-    } [ dup get ] H{ } map>assoc ;
+: collect-variables ( branch-in branch-out knowns -- result )
+    [
+        (meta-d) get
+        inner-d-index get
+        input-count get
+        quotation get
+        stack-visitor get
+        terminated? get
+    ] 3dip
+    branch-result boa ;
 
 GENERIC: infer-branch-body ( branch -- )
 
@@ -175,27 +190,27 @@ M: word infer-branch-body
 M: object infer-branch-body
     <literal> infer-branch-body ;
 
-: infer-branch-effect ( quot -- )
-    meta-d length input-count get
-    [ with-inner-d ] 2dip (effect-here) branch-effect set ; inline
-
-: infer-branch ( literal -- namespace )
+:: infer-branch ( literal -- result )
     [
         copy-inference
         nest-visitor
-        [ infer-branch-body ] infer-branch-effect
-        finish-branch-knowns branch-knowns set
-        collect-variables
+        meta-d length :> old-d-len
+        input-count get :> old-in
+        [ literal infer-branch-body ] with-inner-d :> inner-d
+        old-d-len inner-d - input-count get old-in - + :> b-in
+        terminated? get [ 0 ] [ meta-d length inner-d - ] if :> b-out
+        b-in b-out finish-branch-knowns collect-variables
     ] with-scope ;
 
 : infer-branches ( branches -- input children data )
     [ pop-d ] dip
     [ infer-branch ] map
-    [ stack-visitor branch-variable ] keep ; inline
+    stack-visitor get [ [ [ stack-visitor>> ] map ] keep ] [ f swap ] if ; inline
 
 : (infer-if) ( branches -- )
     infer-branches
-    [ first2 #if, ] dip compute-phi-function ;
+    stack-visitor get [ [ first2 #if, ] dip ] [ [ 2drop ] dip ] if
+    compute-phi-function ;
 
 GENERIC: indirect-branch? ( known -- ? )
 M: object indirect-branch? drop f ;
@@ -225,7 +240,8 @@ M: declared-effect indirect-branch? known>> indirect-branch? ;
             infer-quot-here
         ] [
             2 shorten-d
-            [ #drop, ] [ [ branch-known ] map (infer-if) ] bi
+            [ stack-visitor get [ #drop, ] [ drop ] if ]
+            [ [ branch-known ] map (infer-if) ] bi
         ] if
     ] if ;
 
@@ -233,8 +249,9 @@ M: declared-effect indirect-branch? known>> indirect-branch? ;
     \ dispatch combinator set
     pop-literal dup array? [ \ dispatch bad-macro-input ] unless
     dup empty? [
-        drop pop-d 1array #drop, terminate
+        drop pop-d stack-visitor get [ 1array #drop, ] [ drop ] if terminate
     ] [
         infer-branches
-        [ #dispatch, ] dip compute-phi-function
+        stack-visitor get [ [ #dispatch, ] dip ] [ [ 2drop ] dip ] if
+        compute-phi-function
     ] if ;

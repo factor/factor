@@ -18,7 +18,7 @@ IN: stack-checker.row-polymorphism
 
 : with-effect-here ( quot -- effect )
     effect-scope get [
-        V{ } clone effect-scope set
+        \ effect-scope counter effect-scope set
         meta-d length input-count get
         [ with-inner-d ] 2dip (effect-here)
     ] dip effect-scope set ; inline
@@ -34,12 +34,12 @@ TUPLE: row-variable group height ;
 :: raise-row ( row amount vars -- ? )
     amount 0 <= [ t ] [
         row group>> :> group
-        f vars get-row group>> group eq? [ f ] [
-            vars values [| other |
+        f vars at [ group>> group eq? ] [ f ] if* [ f ] [
+            vars [| _ other |
                 other group>> group eq? [
                     other [ amount + ] change-height drop
                 ] when
-            ] each t
+            ] assoc-each t
         ] if
     ] if ;
 
@@ -49,9 +49,9 @@ TUPLE: row-variable group height ;
 :: join-rows ( left right vars -- )
     left group>> :> group
     right group>> :> old-group
-    vars values [| row |
+    vars [| _ row |
         row group>> old-group eq? [ row group >>group drop ] when
-    ] each ;
+    ] assoc-each ;
 
 :: equate-rows ( left right difference vars -- ? )
     difference left height>> right height>> - - :> adjustment

@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: assocs arrays namespaces sequences kernel definitions
+USING: assocs arrays namespaces sequences kernel locals definitions
 math effects accessors words classes.algebra
 compiler.units stack-checker.values stack-checker.visitor
 stack-checker.errors ;
@@ -29,8 +29,17 @@ SYMBOL: literals
     dup <literal> make-known
     [ nip (meta-d) get push ] [ #push, ] 2bi ;
 
-: commit-literals ( -- )
-    literals get [ [ (push-literal) ] each ] [ delete-all ] bi ;
+:: commit-literals ( -- )
+    literals get :> lits
+    lits empty? [
+        (meta-d) get :> d
+        stack-visitor get [
+            lits [ dup <literal> make-known [ nip d push ] [ #push, ] 2bi ] each
+        ] [
+            lits [ <literal> make-known d push ] each
+        ] if
+        lits delete-all
+    ] unless ;
 
 : current-stack-height ( -- n )
     meta-d length input-count get - ;

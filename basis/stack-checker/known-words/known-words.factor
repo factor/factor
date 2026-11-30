@@ -25,11 +25,47 @@ stack-checker.transforms
 stack-checker.dependencies
 stack-checker.recursive-state
 stack-checker.row-polymorphism ;
+FROM: sets => all-unique? ;
 QUALIFIED-WITH: generic.single.private gsp
 IN: stack-checker.known-words
 
 : infer-special ( word -- )
     [ current-word set ] [ "special" word-prop call( -- ) ] bi ;
+
+TUPLE: shuffle-info in-count mapping duplicates? ;
+
+: <shuffle-info> ( effect -- info )
+    [ in>> length ] [ shuffle-mapping ] bi
+    dup all-unique? not
+    shuffle-info boa ;
+
+:: infer-shuffle-info ( info -- )
+    info in-count>> :> n
+    info mapping>> :> mapping
+    stack-visitor get [
+        n consume-d :> inputs
+        mapping inputs nths :> outputs
+        outputs copy-values :> copies
+        copies output-d
+        inputs copies f f copies outputs zip #shuffle,
+    ] [
+        mapping empty? [
+            n consume-d-drop
+        ] [
+            n consume-d :> inputs
+            meta-d :> d
+            info duplicates?>> [
+                known-values get :> kv
+                mapping [
+                    inputs nth kv at
+                    [ <value> [ kv set-at ] keep ] [ <value> ] if*
+                    d push
+                ] each
+            ] [
+                mapping [ inputs nth d push ] each
+            ] if
+        ] if
+    ] if ;
 
 : infer-shuffle ( shuffle -- )
     [ in>> length consume-d ] keep ! inputs shuffle
@@ -46,19 +82,40 @@ IN: stack-checker.known-words
 : infer-local-writer ( word -- )
     ( value -- ) apply-word/effect ;
 
-: non-inline-word ( word -- )
-    dup +effect+ depends-on
-    {
-        { [ dup "shuffle" word-prop ] [ infer-shuffle-word ] }
-        { [ dup "special" word-prop ] [ infer-special ] }
-        { [ dup "transform-quot" word-prop ] [ apply-transform ] }
-        { [ dup macro? ] [ apply-macro ] }
-        { [ dup local? ] [ infer-local-reader ] }
-        { [ dup local-reader? ] [ infer-local-reader ] }
-        { [ dup local-writer? ] [ infer-local-writer ] }
-        { [ dup "no-compile" word-prop ] [ do-not-compile ] }
-        [ dup required-stack-effect apply-word/effect ]
-    } cond ;
+:: non-inline-word ( word -- )
+    word +effect+ depends-on
+    word props>> [| props |
+        "shuffle-info" props at [ infer-shuffle-info ] [
+            "special" props at [ word current-word set call( -- ) ] [
+                "transform-quot" props at [
+                    word +definition+ depends-on
+                    word current-word set
+                    "transform-n" props at (apply-transform)
+                ] [
+                    "macro" props at [
+                        word +definition+ depends-on
+                        word current-word set
+                        "declared-effect" props at in>> length (apply-transform)
+                    ] [
+                        "shuffle" props at [ infer-shuffle ] [
+                            "no-compile" props at [ drop word do-not-compile ] [
+                                "declared-effect" props at [ word swap apply-word/effect ] [
+                                    {
+                                        { [ "local?" props at ] [ word infer-local-reader ] }
+                                        { [ "local-reader?" props at ] [ word infer-local-reader ] }
+                                        { [ "local-writer?" props at ] [ word infer-local-writer ] }
+                                        [ word dup required-stack-effect apply-word/effect ]
+                                    } cond
+                                ] if*
+                            ] if*
+                        ] if*
+                    ] if*
+                ] if*
+            ] if*
+        ] if*
+    ] [
+        word dup required-stack-effect apply-word/effect
+    ] if* ;
 
 AL{
     { drop  ( x         --                 ) }
@@ -89,7 +146,10 @@ AL{
     { pickd ( w x y z   -- w x y w z       ) }
     { swap  ( x y       -- y x             ) }
     { tuck  ( x y       -- y x y           ) }
-} [ "shuffle" set-word-prop ] assoc-each
+} [
+    [ "shuffle" set-word-prop ]
+    [ <shuffle-info> "shuffle-info" set-word-prop ] 2bi
+] assoc-each
 
 : check-declaration ( declaration -- declaration )
     dup { [ array? ] [ [ classoid? ] all? ] } 1&&
@@ -114,23 +174,37 @@ GENERIC: infer-call* ( value known -- )
 \ (call) [ infer-call ] "special" set-word-prop
 
 M: literal-tuple infer-call*
-    [ 1array #drop, ] [ infer-literal-quot ] bi* ;
+    [ stack-visitor get [ 1array #drop, ] [ drop ] if ]
+    [ infer-literal-quot ] bi* ;
 
 M: curried-effect infer-call*
-    swap push-d
-    [ uncurry ] infer-quot-here
-    [ quot>> known pop-d [ set-known ] keep ]
-    [ obj>> known pop-d [ set-known ] keep ] bi
-    push-d (infer-call) ;
+    stack-visitor get [
+        swap push-d
+        [ uncurry ] infer-quot-here
+        [ quot>> known pop-d [ set-known ] keep ]
+        [ obj>> known pop-d [ set-known ] keep ] bi
+        push-d (infer-call)
+    ] [
+        nip
+        [ obj>> copy-value push-d ]
+        [ quot>> copy-value (infer-call) ] bi
+    ] if ;
 
 M: composed-effect infer-call*
-    swap push-d
-    [ uncompose ] infer-quot-here
-    [ quot2>> known pop-d [ set-known ] keep ]
-    [ quot1>> known pop-d [ set-known ] keep ] bi
-    push-d push-d
-    1 infer->r infer-call
-    terminated? get [ 1 infer-r> infer-call ] unless ;
+    stack-visitor get [
+        swap push-d
+        [ uncompose ] infer-quot-here
+        [ quot2>> known pop-d [ set-known ] keep ]
+        [ quot1>> known pop-d [ set-known ] keep ] bi
+        push-d push-d
+        1 infer->r infer-call
+        terminated? get [ 1 infer-r> infer-call ] unless
+    ] [
+        nip
+        [ quot2>> copy-value meta-r push ]
+        [ quot1>> copy-value (infer-call) ] bi
+        terminated? get [ 1 infer-r> infer-call ] unless
+    ] if ;
 
 M: declared-effect infer-call*
     [ [ known>> infer-call* ] keep ] with-effect-here check-declared-effect ;
