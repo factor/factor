@@ -1,6 +1,6 @@
 ! Copyright (C) 2004, 2009 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays effects kernel math
+USING: accessors arrays assocs combinators effects kernel math
 math.order namespaces quotations sequences
 stack-checker.dependencies stack-checker.errors
 stack-checker.recursive-state stack-checker.state
@@ -110,20 +110,21 @@ M: object apply-object push-literal ;
     time-bomb-quot infer-quot-here ;
 
 : infer-literal-quot ( literal -- )
-    dup value>> word? [
-        value>> apply-object
+    dup recursive-quotation? [
+        value>> recursive-quotation-error
     ] [
-        dup recursive-quotation? [
-            value>> recursive-quotation-error
-        ] [
-            dup value>> callable? [
-                [ value>> ]
-                [ [ recursion>> ] keep add-local-quotation ]
-                bi infer-quot
-            ] [
-                value>> \ call time-bomb
-            ] if
-        ] if
+        dup value>> {
+            { [ dup word? ] [
+                1quotation
+                swap [ recursion>> ] keep add-local-quotation
+                infer-quot
+            ] }
+            { [ dup callable? ] [
+                swap [ recursion>> ] keep add-local-quotation
+                infer-quot
+            ] }
+            [ nip \ call time-bomb ]
+        } cond
     ] if ;
 
 : infer->r ( n -- )
@@ -149,6 +150,9 @@ M: object apply-object push-literal ;
 : with-infer ( quot -- effect visitor )
     [
         init-inference
+        <recursive-state> recursive-state set
+        effect-scope off
+        current-recursive off
         H{ } clone known-values set
         stack-visitor off
         call
@@ -160,25 +164,34 @@ M: object apply-object push-literal ;
 : ?quotation-effect ( in -- effect/f )
     dup pair? [ second [ effect? ] 1guard ] [ drop f ] if ;
 
+:: record-known-undo ( value old-known -- )
+    known-value-undo get [
+        dup t eq? [ drop H{ } clone dup known-value-undo set ] when
+        value over key? [ drop ] [ [ old-known value ] dip set-at ] if
+    ] when* ;
+
 :: declare-effect-d ( word effect variables branches n -- )
-    meta-d length :> d-length
+    meta-d :> d
+    d length :> d-length
     n d-length < [
-        d-length 1 - n - :> n'
-        n' meta-d nth :> value
+        d-length 1 - n - d nth :> value
         value known :> known
+        value known record-known-undo
         known word effect variables branches <declared-effect> :> known'
         known' value set-known
         known' branches push
     ] [ word unknown-macro-input ] if ;
 
 :: declare-input-effects ( word -- )
-    word stack-effect in>> :> ins
-    ins [ ?quotation-effect ] any? [
-        H{ } clone :> variables
-        V{ } clone :> branches
-        ins <reversed> [| in n |
-            in ?quotation-effect [| effect |
-                word effect variables branches n declare-effect-d
-            ] when*
-        ] each-index
-    ] when ;
+    word stack-effect [
+        in>> :> ins
+        ins [ ?quotation-effect ] any? [
+            H{ } clone :> variables
+            V{ } clone :> branches
+            ins <reversed> [| in n |
+                in ?quotation-effect [| effect |
+                    word effect variables branches n declare-effect-d
+                ] when*
+            ] each-index
+        ] when
+    ] when* ;

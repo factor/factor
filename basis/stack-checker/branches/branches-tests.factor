@@ -10,7 +10,7 @@ IN: stack-checker.branches.tests
     H{
         { recursive-state T{ recursive-state } }
         { current-word f }
-        { (meta-r) f }
+        { (meta-r) V{ } }
         { input-count 2 }
         { quotation [ 2drop ] }
         { literals V{ } }
@@ -19,6 +19,7 @@ IN: stack-checker.branches.tests
         { (meta-d) V{ } }
         { inner-d-index 0 }
         { branch-effect ( x x -- ) }
+        { branch-knowns f }
     }
 } [
     init-inference

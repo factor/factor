@@ -50,9 +50,12 @@ M: literal-tuple (literal-value?) drop t ;
 
 M: literal-tuple (literal) ;
 
+SYMBOL: current-word
+
 : curried/composed-literal ( input1 input2 quot -- literal )
     [ [ literal ] bi@ ] dip
-    [ [ [ value>> ] bi@ ] dip call ] [ drop nip recursion>> ] 3bi
+    [ [ [ value>> ] bi@ ] dip call ]
+    [ drop [ recursion>> ] bi@ merge-recursive-states ] 3bi
     literal-tuple boa ; inline
 
 TUPLE: curried-effect obj quot ;
@@ -69,7 +72,9 @@ M: curried-effect (literal-value?)
     >curried-effect< [ literal-value? ] both? ;
 
 M: curried-effect (literal)
-    >curried-effect< [ curry ] curried/composed-literal ;
+    >curried-effect< [
+        dup callable? [ curry ] [ current-word get bad-macro-input ] if
+    ] curried/composed-literal ;
 
 TUPLE: composed-effect quot1 quot2 ;
 
@@ -85,11 +90,11 @@ M: composed-effect (literal-value?)
     >composed-effect< [ literal-value? ] both? ;
 
 M: composed-effect (literal)
-    >composed-effect< [ compose ] curried/composed-literal ;
+    >composed-effect< [
+        2dup [ callable? ] both? [ compose ] [ current-word get bad-macro-input ] if
+    ] curried/composed-literal ;
 
 SINGLETON: input-parameter
-
-SYMBOL: current-word
 
 M: input-parameter (input-value?) drop t ;
 
@@ -141,7 +146,8 @@ M: composed-effect known>callable
 
 M: curried-effect known>callable
     >curried-effect<
-    [ known known>callable ] [ known known>callable ?@ ] bi* swap prefix ;
+    [ known known>callable dup \ _ eq? [ literalize ] unless ]
+    [ known known>callable ?@ ] bi* swap prefix ;
 
 M: declared-effect known>callable
     known>> known>callable ;

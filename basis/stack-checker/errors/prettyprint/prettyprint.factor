@@ -53,6 +53,9 @@ M: transform-expansion-error error.
 M: do-not-compile summary
     word>> name>> "Cannot compile call to '" "'" surround ;
 
+M: bad-declaration-error summary
+    drop "Invalid type declaration" ;
+
 M: unbalanced-branches-error summary
     [ word>> name>> ] [ quots>> length 1 = ] bi
     [ "The input quotation to '" "' doesn't match its expected effect" ]

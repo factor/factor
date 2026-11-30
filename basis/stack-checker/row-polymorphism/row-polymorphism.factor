@@ -6,8 +6,6 @@ math.order namespaces sequences stack-checker.errors
 stack-checker.state stack-checker.values ;
 IN: stack-checker.row-polymorphism
 
-SYMBOL: effect-scope
-
 : with-inner-d ( quot -- inner-d )
     inner-d-index get
     [ meta-d length inner-d-index set call ] dip
@@ -77,10 +75,15 @@ TUPLE: row-variable group height ;
         left right inputs outputs - vars equate-rows
     ] [ f ] if ;
 
+:: (check-terminated-variables) ( vars declared actual -- ? )
+    declared in-var>> vars get-row
+    actual in>> length declared in>> length -
+    vars bound-row ;
+
 PRIVATE>
 
 : check-variables ( vars declared actual -- ? )
-    dup terminated?>> [ 3drop t ] [
+    dup terminated?>> [ (check-terminated-variables) ] [
         over terminated?>> [ 3drop f ] [ (check-variables) ] if
     ] if ;
 
