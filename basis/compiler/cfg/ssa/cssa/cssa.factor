@@ -30,8 +30,12 @@ SYMBOLS: edge-copies phi-copies ;
         pred inputs [ pred rep convert-operand ] change-at
     ] each ;
 
-: insert-edge-copies ( from to copies -- )
-    [ ##parallel-copy, ##branch, ] { } make insert-basic-block ;
+:: insert-edge-copies ( from to copies -- )
+    from to copies [ ##parallel-copy, ##branch, ] { } make
+    (insert-basic-block) :> bb
+    to [
+        [ [ [ dup from eq? [ drop bb ] when ] dip ] assoc-map ] change-inputs drop
+    ] each-phi ;
 
 : insert-all-edge-copies ( bb -- )
     [ edge-copies get ] dip '[

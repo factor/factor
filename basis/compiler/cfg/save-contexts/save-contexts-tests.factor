@@ -81,3 +81,25 @@ V{
         T{ insn }
     } save-context-offset
 ] unit-test
+
+! Joined blocks with ##inc after non-modifier or between calls must save context after ##inc
+10 vreg-counter set-global
+{
+    V{
+        T{ ##load-reference f 1 t }
+        T{ ##inc f D: 1 }
+        T{ ##save-context f 11 12 }
+        T{ ##box }
+        T{ ##inc f D: -1 }
+        T{ ##save-context f 13 14 }
+        T{ ##alien-invoke }
+    }
+} [
+    V{
+        T{ ##load-reference f 1 t }
+        T{ ##inc f D: 1 }
+        T{ ##box }
+        T{ ##inc f D: -1 }
+        T{ ##alien-invoke }
+    } insert-save-context
+] unit-test

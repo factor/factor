@@ -1174,13 +1174,13 @@ cpu x86.32? [
 {
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
-        T{ ##test-imm f 2 0 10 cc= }
+        T{ ##load-integer f 1 15 }
+        T{ ##test-imm f 2 0 15 cc= }
     }
 } [
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
+        T{ ##load-integer f 1 15 }
         T{ ##test f 2 0 1 cc= }
     } value-numbering-step trim-temps
 ] unit-test
@@ -1188,13 +1188,13 @@ cpu x86.32? [
 {
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
-        T{ ##test-imm f 2 0 10 cc= }
+        T{ ##load-integer f 1 15 }
+        T{ ##test-imm f 2 0 15 cc= }
     }
 } [
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
+        T{ ##load-integer f 1 15 }
         T{ ##test f 2 1 0 cc= }
     } value-numbering-step trim-temps
 ] unit-test
@@ -1202,13 +1202,13 @@ cpu x86.32? [
 {
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
-        T{ ##test-imm-branch f 0 10 cc= }
+        T{ ##load-integer f 1 15 }
+        T{ ##test-imm-branch f 0 15 cc= }
     }
 } [
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
+        T{ ##load-integer f 1 15 }
         T{ ##test-branch f 0 1 cc= }
     } value-numbering-step
 ] unit-test
@@ -1216,27 +1216,13 @@ cpu x86.32? [
 {
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
-        T{ ##test-imm-branch f 0 10 cc= }
+        T{ ##load-integer f 1 15 }
+        T{ ##test-imm-branch f 0 15 cc= }
     }
 } [
     {
         T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
-        T{ ##test-branch f 1 0 cc= }
-    } value-numbering-step
-] unit-test
-
-{
-    {
-        T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
-        T{ ##test-imm-branch f 0 10 cc= }
-    }
-} [
-    {
-        T{ ##peek f 0 D: 0 }
-        T{ ##load-integer f 1 10 }
+        T{ ##load-integer f 1 15 }
         T{ ##test-branch f 1 0 cc= }
     } value-numbering-step
 ] unit-test

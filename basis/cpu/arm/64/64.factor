@@ -1343,7 +1343,7 @@ M: arm.64 test-instruction? t ;
 M: arm.64 immediate-arithmetic? signed-add/sub-immediate? ;
 M: arm.64 immediate-bitwise? logical-64-bit-immediate? ;
 M: arm.64 immediate-comparand?
-    dup fixnum? [ signed-add/sub-immediate? ] [ not ] if ;
+    dup fixnum? [ tag-fixnum signed-add/sub-immediate? ] [ not ] if ;
 M: arm.64 immediate-store?
     {
         { [ dup fixnum? ] [ tag-fixnum 16 unsigned-immediate? ] }

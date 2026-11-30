@@ -52,7 +52,7 @@ M: bit-set diff
     [ bitnot bitand ] bit-set-op ;
 
 M: bit-set subset?
-    [ intersect ] keep = ;
+    (bit-set-op) [ underlying>> ] bi@ [ dupd bitand = ] 2all? ;
 
 M: bit-set members
     table>> [ length <iota> ] keep '[ _ nth-unsafe ] filter ;

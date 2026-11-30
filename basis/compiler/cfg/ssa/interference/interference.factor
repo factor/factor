@@ -21,7 +21,7 @@ TUPLE: vreg-info vreg value def-index bb pre-of color equal-anc-in equal-anc-out
 ! per-basic block level. Rig up a more fine-grained dominance
 ! test here.
 : locally-dominates? ( vreg1 vreg2 -- ? )
-    [ def-index>> ] bi@ < ;
+    [ def-index>> ] bi@ <= ;
 
 :: vreg-dominates? ( vreg1 vreg2 -- ? )
     vreg1 bb>> :> bb1
@@ -49,10 +49,12 @@ TUPLE: vreg-info vreg value def-index bb pre-of color equal-anc-in equal-anc-out
     swap interferes-first-dominates? ;
 
 : interferes-same-block? ( vreg1 vreg2 -- ? )
-    ! If both are defined in the same basic block, they interfere if their
-    ! local live ranges intersect.
-    2dup locally-dominates? [ swap ] unless
-    interferes-first-dominates? ;
+    ! If both are defined in the same basic block, they interfere if they are
+    ! defined simultaneously or their local live ranges intersect.
+    2dup [ def-index>> ] same? [ 2drop t ] [
+        2dup locally-dominates? [ swap ] unless
+        interferes-first-dominates?
+    ] if ;
 
 :: vregs-intersect? ( vreg1 vreg2 -- ? )
     vreg1 bb>> :> bb1

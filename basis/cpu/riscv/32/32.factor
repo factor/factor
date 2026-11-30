@@ -384,5 +384,5 @@ M: riscv.32 integer-float-needs-stack-frame? f ;
 M: riscv.32 fused-unboxing? t ;
 M: riscv.32 immediate-arithmetic? simm12? ;
 M: riscv.32 immediate-bitwise? simm12? ;
-M: riscv.32 immediate-comparand? dup fixnum? [ simm12? ] [ not ] if ;
+M: riscv.32 immediate-comparand? dup fixnum? [ tag-fixnum simm12? ] [ not ] if ;
 M: riscv.32 immediate-store? drop f ;

@@ -18,7 +18,8 @@ M: ##unbox-any-c-ptr derived-definition? 2drop t ;
 M: ##copy derived-definition? swap [ src>> ] dip at >boolean ;
 M: ##add-imm derived-definition? swap [ src1>> ] dip at >boolean ;
 M: ##sub-imm derived-definition? swap [ src1>> ] dip at >boolean ;
-M: ##sub derived-definition? swap [ src1>> ] dip at >boolean ;
+M: ##sub derived-definition?
+    swap [ [ src1>> ] [ src2>> ] bi ] dip '[ _ at >boolean ] bi@ [ drop f ] when ;
 M: ##add derived-definition?
     swap [ [ src1>> ] [ src2>> ] bi ] dip '[ _ at >boolean ] bi@ xor ;
 M: ##phi derived-definition?

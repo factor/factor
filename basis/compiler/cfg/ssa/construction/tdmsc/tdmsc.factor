@@ -22,11 +22,11 @@ SYMBOLS: merge-sets levels again? ;
     0 over entry>> associate [
         '[
             _ [ [ dom-parent ] dip at 1 + ] 2keep set-at
-        ] each-basic-block
+        ] [ reverse-post-order rest-slice ] dip each
     ] keep levels namespaces:set ;
 
 : j-edge? ( from to -- ? )
-    2dup eq? [ 2drop f ] [ dominates? not ] if ;
+    2dup eq? [ 2drop t ] [ dominates? not ] if ;
 
 : level ( bb -- n ) levels get at ; inline
 
@@ -41,15 +41,19 @@ SYMBOLS: merge-sets levels again? ;
 :: walk ( tmp to lnode -- lnode )
     tmp level to level >= [
         tmp to update-merge-set
-        tmp dom-parent to tmp walk
+        tmp dom-parent :> parent
+        parent tmp eq? [ tmp ] [ parent to tmp walk ] if
     ] [ lnode ] if ;
 
 : each-incoming-j-edge ( ... bb quot: ( ... from to -- ... ) -- ... )
     [ [ predecessors>> ] keep ] dip
     '[ _ 2dup j-edge? _ [ 2drop ] if ] each ; inline
 
+: bit-set-subset? ( sub sup -- ? )
+    [ table>> underlying>> ] bi@ [ dupd bitand = ] 2all? ;
+
 : consistent? ( snode lnode -- ? )
-    merge-sets get '[ _ at ] bi@ subset? ;
+    merge-sets get '[ _ at ] bi@ swap bit-set-subset? ;
 
 : (process-edge) ( from to visited -- )
     [ f walk ] dip '[

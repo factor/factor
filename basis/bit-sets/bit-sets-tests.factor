@@ -23,22 +23,22 @@ USING: bit-arrays bit-sets kernel sets tools.test ;
     T{ bit-set f ?{ f t f f t t } } subset?
 ] unit-test
 
-{ t } [
+{ f } [
     T{ bit-set f ?{ t t t f f f } }
     T{ bit-set f ?{ f t f f f f } } subset?
 ] unit-test
 
-{ t } [
+{ f } [
     { 0 1 2 }
     T{ bit-set f ?{ f t f f f f } } subset?
 ] unit-test
 
-{ f } [
+{ t } [
     T{ bit-set f ?{ f t f f f f } }
     T{ bit-set f ?{ t t t f f f } } subset?
 ] unit-test
 
-{ f } [
+{ t } [
     { 1 }
     T{ bit-set f ?{ t t t f f f } } subset?
 ] unit-test
