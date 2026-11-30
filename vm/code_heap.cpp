@@ -252,7 +252,7 @@ cell code_heap::frame_predecessor(cell frame_top) {
   return *(cell*)frame_top;
 #else
   cell addr = *(cell*)frame_top;
-  FACTOR_ASSERT(seg->in_segment_p(addr));
+  FACTOR_ASSERT(allocator->contains_p((code_block*)addr));
   code_block* owner = code_block_for_address(addr);
   cell frame_size = owner->stack_frame_size_for_address(addr);
   return frame_top + frame_size;
@@ -317,6 +317,16 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
     code->free(pic);
   for (code_block* pic : blanket_pics)
     code->free(pic);
+
+  // Update live C-to-Factor callback stubs so redefined words don't leave
+  // callbacks jumping into stale/freed code blocks.
+  if (callbacks && callbacks->allocator->occupied_space() > 0) {
+    auto callback_updater = [&](code_block* stub, cell size) {
+      (void)size;
+      callbacks->update(stub);
+    };
+    callbacks->allocator->iterate(callback_updater, no_fixup());
+  }
 }
 
 // Allocates memory
@@ -324,6 +334,7 @@ void factor_vm::primitive_modify_code_heap() {
   bool reset_inline_caches = to_boolean(ctx->pop());
   bool update_existing_words = to_boolean(ctx->pop());
   data_root<array> alist(ctx->pop(), this);
+  check_tagged(alist);
 
   cell count = array_capacity(alist.untagged());
 
@@ -331,16 +342,30 @@ void factor_vm::primitive_modify_code_heap() {
     return;
 
   for (cell i = 0; i < count; i++) {
-    array* pair = untag<array>(array_nth(alist.untagged(), i));
+    array* pair = untag_check<array>(array_nth(alist.untagged(), i));
+    if (array_capacity(pair) < 2)
+      general_error(ERROR_ARRAY_SIZE, tag_fixnum(array_capacity(pair)), tag_fixnum(2));
+    untag_check<word>(array_nth(pair, 0));
     tagged<object> definition(array_nth(pair, 1));
     switch (definition.type()) {
       case QUOTATION_TYPE:
         break;
       case ARRAY_TYPE: {
-        cell instructions = array_nth(definition.as<array>().untagged(), 4);
-        cell code_length = array_capacity(untag<byte_array>(instructions));
+        array* compiled_data = definition.as<array>().untagged();
+        if (array_capacity(compiled_data) < 6)
+          general_error(ERROR_ARRAY_SIZE, tag_fixnum(array_capacity(compiled_data)), tag_fixnum(6));
+        byte_array* instructions = untag_check<byte_array>(array_nth(compiled_data, 4));
+        cell code_length = array_capacity(instructions);
         if (code_length > code_length_max)
           code_length_error(code_length);
+        cell frame_size_cell = array_nth(compiled_data, 5);
+        if (TAG(frame_size_cell) != FIXNUM_TYPE)
+          type_error(FIXNUM_TYPE, frame_size_cell);
+        fixnum frame_size = untag_fixnum(frame_size_cell);
+        if (frame_size < 0 || (frame_size % 16) != 0 ||
+            (cell)frame_size > stack_frame_size_max)
+          general_error(ERROR_ARRAY_SIZE, frame_size_cell,
+                        tag_fixnum(stack_frame_size_max + 1));
       } break;
       default:
         type_error(QUOTATION_TYPE, definition.value());

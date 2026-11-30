@@ -4,8 +4,8 @@ namespace factor {
 
 bool factor_arg(const vm_char* str, const vm_char* arg, cell* value) {
   int val;
-  if (SSCANF(str, arg, &val) > 0) {
-    *value = val;
+  if (SSCANF(str, arg, &val) > 0 && val >= 0) {
+    *value = (cell)val;
     return true;
   }
   return false;
@@ -107,7 +107,9 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
   }
 #endif
 
-  p->tenured_size = std::max((h->data_size * 3) / 2, p->tenured_size);
+  if (h->data_size > std::numeric_limits<cell>::max() - h->data_size / 2)
+    fatal_error("Data heap size overflow", h->data_size);
+  p->tenured_size = std::max(h->data_size + h->data_size / 2, p->tenured_size);
 
   data_heap* d = new data_heap(&nursery, p->young_size, p->aging_size,
                                p->tenured_size, preferred_tenured_start,
@@ -116,7 +118,9 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
 
   bool uncompress = h->data_size != h->compressed_data_size;
   auto uncompressed_data_size = uncompress ? align_page(h->data_size) : 0;
-  auto temp = uncompress && uncompressed_data_size+h->compressed_data_size > data->tenured->size;
+  auto temp = uncompress &&
+              (uncompressed_data_size > data->tenured->size ||
+               h->compressed_data_size > data->tenured->size - uncompressed_data_size);
   auto buf = temp ? malloc(h->compressed_data_size) : (char*)data->tenured->start+uncompressed_data_size;
   if (!buf) fatal_error("Out of memory in load_data_heap", 0);
 
@@ -134,6 +138,11 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
     size_t result = zstd.decompress((void*)data->tenured->start, h->data_size, buf, h->compressed_data_size);
     if (zstd.is_error(result)) {
       std::cout << "data heap decompression: " << zstd.get_error_name(result) << '\n';
+      fatal_error("load_data_heap failed", 0);
+    }
+    if (result != h->data_size) {
+      std::cout << "data heap decompression size mismatch: " << result
+                << " bytes decompressed, " << h->data_size << " bytes expected\n";
       fatal_error("load_data_heap failed", 0);
     }
     zstd.close();
@@ -160,6 +169,8 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
 
   if (h->code_size > code->allocator->size)
     fatal_error("Code heap too small to fit image", h->code_size);
+
+  jit_writable_scope jit_writable;
 
   if (h->code_size != 0) {
     auto uncompress = h->code_size != h->compressed_code_size;
@@ -194,7 +205,9 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
       auto temp = true;
 #else
-      auto temp = uncompress && uncompressed_code_size+h->compressed_code_size > code->allocator->size;
+      auto temp = uncompress &&
+                  (uncompressed_code_size > code->allocator->size ||
+                   h->compressed_code_size > code->allocator->size - uncompressed_code_size);
 #endif
 
       auto buf = temp ? malloc(h->compressed_code_size) : (char*)code->allocator->start+uncompressed_code_size;
@@ -213,12 +226,18 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
         zstd.open();
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
         auto buf2 = malloc(uncompressed_code_size);
+        if (!buf2) fatal_error("Out of memory in load_code_heap", 0);
 #else
         auto buf2 = (void*)code->allocator->start;
 #endif
         size_t result = zstd.decompress(buf2, h->code_size, buf, h->compressed_code_size);
         if (zstd.is_error(result)) {
           std::cout << "code heap decompression: " << zstd.get_error_name(result) << '\n';
+          fatal_error("load_code_heap failed", 0);
+        }
+        if (result != h->code_size) {
+          std::cout << "code heap decompression size mismatch: " << result
+                    << " bytes decompressed, " << h->code_size << " bytes expected\n";
           fatal_error("load_code_heap failed", 0);
         }
         zstd.close();
@@ -307,6 +326,7 @@ struct save_image_fixup {
 
 void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
                             bool pre_fixed) {
+  jit_writable_scope jit_writable;
   startup_dlsym_table dlsym_table;
   startup_dlsym_cache = &dlsym_table;
 
@@ -477,6 +497,8 @@ void factor_vm::load_image(vm_parameters* p) {
   cell data_offset = data->tenured->start - h.data_relocation_base;
   cell code_offset = code->allocator->start - h.code_relocation_base;
   fixup_heaps(data_offset, code_offset, pre_fixed);
+  if (h.code_size > 0)
+    factor::flush_icache(code->allocator->start, h.code_size);
 }
 
 // Save the current image to disk. We don't throw any exceptions here

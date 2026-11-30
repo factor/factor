@@ -75,7 +75,8 @@ struct relocation_entry {
 
   relocation_entry(relocation_type rel_type, relocation_class rel_class,
                    cell offset) {
-    value = (uint32_t)((rel_type << 28) | (rel_class << 24) | offset);
+    value = ((uint32_t)rel_type << 28) | ((uint32_t)rel_class << 24) |
+            (uint32_t)(offset & 0x00ffffff);
   }
 
   relocation_type type() {

@@ -9,9 +9,12 @@ namespace lib { namespace zstd {
     if (!handle)
       factor::fatal_error(
           "Unable to find zstd library to open compressed image", 0);
-    *(void**)(&decompress) = factor::native_dlsym(handle, "ZSTD_decompress");
-    *(void**)(&is_error) = factor::native_dlsym(handle, "ZSTD_isError");
-    *(void**)(&get_error_name) = factor::native_dlsym(handle, "ZSTD_getErrorName");
+    void* sym_decompress = factor::native_dlsym(handle, "ZSTD_decompress");
+    void* sym_is_error = factor::native_dlsym(handle, "ZSTD_isError");
+    void* sym_get_error_name = factor::native_dlsym(handle, "ZSTD_getErrorName");
+    memcpy(&decompress, &sym_decompress, sizeof(decompress));
+    memcpy(&is_error, &sym_is_error, sizeof(is_error));
+    memcpy(&get_error_name, &sym_get_error_name, sizeof(get_error_name));
     if (!decompress || !is_error || !get_error_name)
       factor::fatal_error(
           "Unable to find zstd functions to open compressed image", 0);
