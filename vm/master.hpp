@@ -27,10 +27,12 @@
 
 // C++ headers
 #include <algorithm>
+#include <cstddef>
 #include <deque>
 #include <list>
 #include <map>
 #include <set>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>

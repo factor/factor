@@ -48,9 +48,10 @@ QUALIFIED-WITH: cpu.riscv.32.assembler.registers rv32
     V{
         T{ ##load-reference { dst 1 } { obj t } }
         T{ ##load-integer { dst 2 } { val 3 } }
-        T{ ##copy { dst 4 } { src 1 } { rep any-rep } }
-        T{ ##copy { dst 3 } { src 2 } { rep any-rep } }
-        T{ ##inc { loc D: 2 } }
+        T{ ##vm-field { dst 3 } { offset 0 } }
+        T{ ##set-slot-imm { src 1 } { obj 3 } { slot 11 } { tag 0 } }
+        T{ ##copy { dst 4 } { src 2 } { rep any-rep } }
+        T{ ##copy { dst 5 } { src 1 } { rep any-rep } }
         T{ ##branch }
     }
 } [

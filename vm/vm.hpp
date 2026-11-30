@@ -142,10 +142,17 @@ struct factor_vm {
     startup_dlsym_table() : entries(1024), count(0) {}
 
     static inline cell hash_key(cell symbol, void* handle, bool toc) {
+#ifdef FACTOR_64
       cell h = symbol ^ ((cell)handle * 0x9e3779b97f4a7c15ULL) ^ (toc ? 1 : 0);
       h ^= h >> 33;
       h *= 0xff51afd7ed558ccdULL;
       h ^= h >> 33;
+#else
+      cell h = symbol ^ ((cell)handle * 0x9e3779b9U) ^ (toc ? 1 : 0);
+      h ^= h >> 16;
+      h *= 0x85ebca6bU;
+      h ^= h >> 13;
+#endif
       return h;
     }
 
