@@ -42,7 +42,6 @@ loop? ;
 
 SYMBOL: enter-in
 SYMBOL: enter-out
-SYMBOL: current-recursive
 
 : prepare-stack ( word -- )
     required-stack-effect in>>
@@ -62,12 +61,11 @@ SYMBOL: current-recursive
     enter-out>> length ;
 
 :: check-return ( word label -- )
-    word stack-height
-    current-stack-height label entry-stack-height -
-    = [
+    current-stack-height label entry-stack-height - :> height
+    word stack-height height = [
         terminated? get [
-            label word>> current-stack-height
-            unbalanced-recursion-error inference-error
+            label word>> height
+            unbalanced-recursion-error
         ] unless
     ] unless ;
 
@@ -99,7 +97,8 @@ SYMBOL: current-recursive
     ] with-scope ;
 
 :: preserve-recursive-prefix ( out n -- )
-    enter-in get n head out n head
+    enter-in get out [ length ] bi@ min n min :> n'
+    enter-in get n' head out n' head
     [ [ known ] dip set-known ] 2each ;
 
 : inline-recursive-word ( word -- )
@@ -143,9 +142,11 @@ M: declared-effect (undeclared-known) known>> (undeclared-known) ;
     [ check-call-height ] [ check-call-site-stack ] bi ;
 
 : adjust-stack-effect ( effect -- effect' )
-    [ in>> ] [ out>> ] bi meta-d length pick length [-]
-    object <repetition> '[ _ prepend ] bi@
-    <effect> ;
+    [
+        [ in>> ] [ out>> ] bi meta-d length pick length [-]
+        object <repetition> '[ _ prepend ] bi@
+    ] [ terminated?>> ] bi
+    <terminated-effect> ;
 
 : call-recursive-inline-word ( word label -- )
     over recursive? [
@@ -158,23 +159,21 @@ M: declared-effect (undeclared-known) known>> (undeclared-known) ;
             [ check-call ] [ '[ _ #call-recursive, ] consume/produce ] bi
         ] dip [ inner-d-index set ] when*
     ] [
-        drop undeclared-recursion-error inference-error
+        drop undeclared-recursion-error
     ] if ;
 
 : inline-word ( word -- )
     commit-literals
-    [ +definition+ depends-on ]
-    [ declare-input-effects ]
-    [
-        dup inline-recursive-label [
-            call-recursive-inline-word
-        ] [
-            dup recursive?
-            [ inline-recursive-word ]
-            [ dup infer-inline-word-def ]
-            if
-        ] if*
-    ] tri ;
+    dup +definition+ depends-on
+    dup inline-recursive-label [
+        call-recursive-inline-word
+    ] [
+        dup declare-input-effects
+        dup recursive?
+        [ inline-recursive-word ]
+        [ dup infer-inline-word-def ]
+        if
+    ] if* ;
 
 M: word apply-object
     dup inline? [ inline-word ] [ non-inline-word ] if ;

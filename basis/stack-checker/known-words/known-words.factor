@@ -150,7 +150,7 @@ M: object infer-call* \ call bad-macro-input ;
         ] [
             obj \ call time-bomb
         ] if
-        n infer-r>
+        terminated? get [ n infer-r> ] unless
     ] if-empty ;
 
 : infer-dip ( -- ) \ dip 1 infer-ndip ;
@@ -286,7 +286,7 @@ M: runtime-effect infer-call*
     execute (execute) call-effect-unsafe execute-effect-unsafe
     if dispatch <tuple-boa> do-primitive
     load-local load-locals get-local drop-locals
-    alien-invoke alien-indirect alien-callback alien-callback-varargs alien-assembly
+    alien-invoke alien-indirect alien-indirect-varargs alien-callback alien-callback-varargs alien-assembly
 } [ t "no-compile" set-word-prop ] each
 
 ! Exceptions to the above

@@ -1,7 +1,7 @@
 ! Copyright (C) 2007, 2009 Slava Pestov, Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
 
-USING: accessors classes.struct classes.tuple
+USING: accessors classes classes.struct classes.tuple
 classes.tuple.private combinators combinators.short-circuit
 continuations generic kernel namespaces quotations sequences
 stack-checker.backend stack-checker.dependencies
@@ -11,7 +11,10 @@ stack-checker.values stack-checker.visitor words ;
 IN: stack-checker.transforms
 
 : call-transformer ( stack quot -- newquot )
-    '[ _ _ with-datastack [ length 1 assert= ] [ first ] bi ]
+    '[
+        _ _ with-datastack [ length 1 assert= ] [ first ] bi
+        callable check-instance dup word? [ 1quotation ] when
+    ]
     [ error-continuation get current-word get transform-expansion-error ]
     recover ;
 
@@ -29,9 +32,9 @@ IN: stack-checker.transforms
     ensure-d {
         { [ dup literal-values? ] [
             dup empty? [ dup recursive-state get ] [
-                [ ]
-                [ [ literal value>> ] map ]
-                [ first literal recursion>> ] tri
+                dup [ literal ] map
+                [ [ value>> ] map ]
+                [ unclip recursion>> [ recursion>> merge-recursive-states ] reduce ] bi
             ] if
             apply-literal-values-transform
         ] }

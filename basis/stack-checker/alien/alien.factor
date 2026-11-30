@@ -3,8 +3,8 @@
 USING: accessors alien alien.c-types alien.c-types.varargs alien.libraries
 alien.private arrays assocs combinators cpu.architecture effects generalizations kernel locals math math.order
 namespaces quotations sequences sequences.generalizations stack-checker.backend
-stack-checker.dependencies stack-checker.state
-stack-checker.visitor strings system vocabs vocabs.loader words ;
+stack-checker.dependencies stack-checker.recursive-state stack-checker.state
+stack-checker.values stack-checker.visitor strings system vocabs vocabs.loader words ;
 FROM: kernel.private => CALLBACK-STUB declare special-object ;
 QUALIFIED-WITH: alien.c-types c
 IN: stack-checker.alien
@@ -197,6 +197,9 @@ M: callable wrap-callback-quot
 : infer-callback-quot ( params quot -- child )
     [
         init-inference
+        effect-scope off
+        current-recursive off
+        H{ } clone known-values set
         nest-visitor
         infer-quot-here
         end-infer

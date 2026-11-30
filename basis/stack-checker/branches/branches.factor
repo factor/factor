@@ -1,10 +1,10 @@
 ! Copyright (C) 2008, 2010 Slava Pestov, Joe Groff.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays assocs effects grouping kernel math
-namespaces quotations sequences stack-checker.backend
-stack-checker.errors stack-checker.recursive-state
-stack-checker.row-polymorphism stack-checker.state
-stack-checker.values stack-checker.visitor
+USING: accessors arrays assocs combinators effects grouping
+kernel math namespaces quotations sequences
+stack-checker.backend stack-checker.errors
+stack-checker.recursive-state stack-checker.row-polymorphism
+stack-checker.state stack-checker.values stack-checker.visitor
 vectors words ;
 FROM: sequences.private => dispatch ;
 IN: stack-checker.branches
@@ -49,6 +49,20 @@ SYMBOLS: +bottom+ +top+ ;
 
 PRIVATE>
 
+: branch-value-known ( value knowns/f -- known )
+    [ 2dup key? [ at ] [ drop known ] if ] [ known ] if* ;
+
+:: unify-values-with-knowns ( values knowns-seq -- phi-out )
+    V{ } clone :> knowns
+    values knowns-seq [| val br-knowns |
+        val +bottom+ eq? [
+            val br-knowns branch-value-known knowns push
+        ] unless
+    ] 2each
+    knowns [ <value> ] [
+        dup same-known? [ first make-known ] [ drop <value> ] if
+    ] if-empty ;
+
 : unify-values ( values -- phi-out )
     remove-bottom
     [ <value> ] [
@@ -56,8 +70,12 @@ PRIVATE>
         [ first make-known ] [ drop <value> ] if
     ] if-empty ;
 
-: phi-outputs ( phi-in -- stack )
-    flip [ unify-values ] map ;
+: phi-outputs ( phi-in knowns-seq -- stack )
+    dup [ ] any? [
+        [ flip ] dip '[ _ unify-values-with-knowns ] map
+    ] [
+        drop flip [ unify-values ] map
+    ] if ;
 
 SYMBOLS: combinator quotations ;
 
@@ -65,10 +83,10 @@ SYMBOLS: combinator quotations ;
     >array dup length [ ( ..a -- ..b ) ] replicate swap
     unbalanced-branches-error ;
 
-:: unify-branches ( ins stacks actuals -- in phi-in phi-out )
+:: unify-branches ( ins stacks knowns-seq actuals -- in phi-in phi-out )
     ins stacks zip [ 0 { } { } ] [
         [ keys maximum ] [ ] [ balanced? ] tri
-        [ dupd phi-inputs dup phi-outputs ] [
+        [ dupd phi-inputs dup knowns-seq phi-outputs ] [
             2drop combinator get quotations get actuals
             simple-unbalanced-branches-error
         ] if
@@ -81,13 +99,16 @@ SYMBOLS: combinator quotations ;
     [ [ terminated? over at [ drop f ] when ] map ] dip
     branch-variable ;
 
-SYMBOL: branch-effect
+SYMBOLS: branch-effect branch-knowns ;
 
 : datastack-phi ( seq -- phi-in phi-out )
     [
-        [ input-count branch-variable ]
-        [ inner-d-index branch-variable minimum inner-d-index set ]
-        [ (meta-d) active-variable ] tri
+        {
+            [ input-count branch-variable ]
+            [ [ inner-d-index branch-variable minimum inner-d-index set ] unless-empty ]
+            [ (meta-d) active-variable ]
+            [ branch-knowns active-variable ]
+        } cleave
     ] [ branch-effect active-variable sift ] bi
     unify-branches
     [ input-count set ] [ ] [ dup >vector (meta-d) set ] tri* ;
@@ -108,7 +129,21 @@ SYMBOL: branch-effect
     (meta-d) [ clone ] change
     literals [ clone ] change
     input-count [ ] change
-    inner-d-index [ ] change ;
+    inner-d-index [ ] change
+    terminated? [ ] change
+    t known-value-undo set ;
+
+:: finish-branch-knowns ( -- knowns/f )
+    known-value-undo get dup t eq? [ drop f ] [
+        :> undo
+        terminated? get [ f ] [
+            undo keys [ dup known ] H{ } map>assoc
+        ] if
+        known-values get :> kv
+        undo [| value old-known |
+            old-known [ value kv set-at ] [ value kv delete-at ] if*
+        ] assoc-each
+    ] if ;
 
 : collect-variables ( -- hash )
     {
@@ -123,29 +158,35 @@ SYMBOL: branch-effect
         stack-visitor
         terminated?
         branch-effect
+        branch-knowns
     } [ dup get ] H{ } map>assoc ;
 
-GENERIC: infer-branch ( literal -- namespace )
+GENERIC: infer-branch-body ( branch -- )
+
+M: literal-tuple infer-branch-body
+    [ value>> quotation set ] [ infer-literal-quot ] bi ;
+
+M: declared-effect infer-branch-body
+    [ [ known>> infer-branch-body ] keep ] with-effect-here check-declared-effect ;
+
+M: word infer-branch-body
+    >quotation <literal> infer-branch-body ;
+
+M: object infer-branch-body
+    <literal> infer-branch-body ;
 
 : infer-branch-effect ( quot -- )
     meta-d length input-count get
     [ with-inner-d ] 2dip (effect-here) branch-effect set ; inline
 
-M: literal-tuple infer-branch
+: infer-branch ( literal -- namespace )
     [
         copy-inference
         nest-visitor
-        [ [ value>> quotation set ] [ infer-literal-quot ] bi ] infer-branch-effect
+        [ infer-branch-body ] infer-branch-effect
+        finish-branch-knowns branch-knowns set
         collect-variables
     ] with-scope ;
-
-M: declared-effect infer-branch
-    known>> infer-branch ;
-
-M: word infer-branch >quotation infer-branch ;
-
-M: object infer-branch
-    <literal> infer-branch ;
 
 : infer-branches ( branches -- input children data )
     [ pop-d ] dip
@@ -168,24 +209,32 @@ M: declared-effect indirect-branch? known>> indirect-branch? ;
     [ [ \ if ( ..a -- ..b ) ] 2dip 0 declare-effect-d ]
     [ [ \ if ( ..a -- ..b ) ] 2dip 1 declare-effect-d ] 2bi ;
 
+: branch-known ( value -- branch )
+    dup literal drop known ;
+
 : infer-if ( -- )
     \ if combinator set
     2 literals-available? [
         (infer-if)
     ] [
         drop 2 ensure-d
-        declare-if-effects
-        2 shorten-d
         dup [ known indirect-branch? ] any? [
-            output-d
+            drop
+            declare-if-effects
             [ rot [ drop call ] [ nip call ] if ]
             infer-quot-here
         ] [
-            [ #drop, ] [ [ literal ] map (infer-if) ] bi
+            2 shorten-d
+            [ #drop, ] [ [ branch-known ] map (infer-if) ] bi
         ] if
     ] if ;
 
 : infer-dispatch ( -- )
     \ dispatch combinator set
-    pop-literal infer-branches
-    [ #dispatch, ] dip compute-phi-function ;
+    pop-literal dup array? [ \ dispatch bad-macro-input ] unless
+    dup empty? [
+        drop pop-d 1array #drop, terminate
+    ] [
+        infer-branches
+        [ #dispatch, ] dip compute-phi-function
+    ] if ;

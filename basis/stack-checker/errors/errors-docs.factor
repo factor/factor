@@ -1,4 +1,4 @@
-USING: help.markup help.syntax kernel effects sequences
+USING: help.markup help.syntax kernel kernel.private effects sequences
 sequences.private words combinators ;
 IN: stack-checker.errors
 
@@ -80,6 +80,9 @@ HELP: too-many->r
 
 HELP: too-many-r>
 { $error-description "Thrown if inference notices a quotation popping elements from the return stack it did not place there." } ;
+
+HELP: bad-declaration-error
+{ $error-description "Thrown when " { $link declare } " is given an object that is not an array of classoids." } ;
 
 HELP: missing-effect
 { $error-description "Thrown when inference encounters a word lacking a stack effect declaration. Stack effects of words must be declared, with the exception of words which only push literals on the stack." }
@@ -163,6 +166,7 @@ ARTICLE: "inference-errors" "Stack checker errors"
     too-many->r
     too-many-r>
     missing-effect
+    bad-declaration-error
 } ;
 
 ABOUT: "inference-errors"

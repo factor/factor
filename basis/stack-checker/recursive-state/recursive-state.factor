@@ -21,3 +21,10 @@ TUPLE: recursive-state quotations inline-words ;
 
 : recursive-quotation? ( quot -- ? )
     recursive-state get quotations>> lookup ;
+
+: merge-recursive-states ( state1 state2 -- state )
+    2dup eq? [ drop ] [
+        [ [ quotations>> ] bi@ merge-trees ]
+        [ [ inline-words>> ] bi@ merge-trees ] 2bi
+        recursive-state boa
+    ] if ;

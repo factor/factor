@@ -10,6 +10,9 @@ SYMBOL: terminated?
 
 SYMBOL: input-count
 SYMBOL: inner-d-index
+SYMBOL: effect-scope
+SYMBOL: current-recursive
+SYMBOL: known-value-undo
 
 DEFER: commit-literals
 
@@ -43,6 +46,8 @@ SYMBOL: literals
 : init-inference ( -- )
     terminated? off
     V{ } clone (meta-d) set
+    V{ } clone (meta-r) set
     V{ } clone literals set
     0 input-count set
-    0 inner-d-index set ;
+    0 inner-d-index set
+    known-value-undo off ;

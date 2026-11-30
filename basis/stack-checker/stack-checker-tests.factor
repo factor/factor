@@ -310,7 +310,7 @@ ERROR: custom-error ;
     [ custom-error inference-error ] infer
 ] unit-test
 
-{ T{ effect f { "x" } { "x" "x" } t } } [
+{ T{ effect f { "x" } { "x" } t } } [
     [ dup [ 3 throw ] dip ] infer
 ] unit-test
 
@@ -557,3 +557,49 @@ USING: alien.c-types alien ;
 [ [ 1 2 \ + dip ] infer ] must-not-fail
 [ [ t 1 2 if ] infer ] must-not-fail
 [ [ 0 { 1 2 } dispatch ] infer ] must-not-fail
+
+! Regression: declared-effect mutations must not leak across branches
+USING: alien.private locals.backend macros stack-checker.recursive-state.tree summary ;
+: early-throw-test ( quot: ( -- ) -- * ) "boom" throw ; inline
+{ 1 1 } [ [ 42 ] swap [ early-throw-test ] [ call ] if ] must-infer-as
+{ 1 1 } [ [ 42 ] swap [ call ] [ early-throw-test ] if ] must-infer-as
+
+! Regression: infer-if must enforce enclosing declared-effect contracts
+: strict-if-test ( ? q1: ( -- x ) q2: ( -- x ) -- x ) if ; inline
+[ [ [ 1 + ] [ 1 - ] strict-if-test ] infer ] [ unbalanced-branches-error? ] must-fail-with
+{ 1 1 } [ [ 1 ] [ 2 ] strict-if-test ] must-infer-as
+
+! Regression: check-variables must bound inputs of terminated quotations
+: bury-zero-test ( quot: ( -- ) -- ) 0 swap call drop ; inline
+[ [ [ drop "boom" throw ] bury-zero-test ] infer ] [ unbalanced-branches-error? ] must-fail-with
+{ t } [ [ [ "boom" throw ] bury-zero-test ] infer terminated?>> ] unit-test
+
+! Regression: literal word calls must isolate retain stack & with-infer must isolate recursive-state
+[ [ \ load-local call 1 drop-locals ] infer ] [ too-many->r? ] must-fail-with
+[ [ 1 t \ load-local dup if 2 drop-locals ] infer ] [ too-many->r? ] must-fail-with
+MACRO: infer-inside-test ( q -- q ) [ infer drop ] keep ;
+: rec-with-macro-test ( x -- x ) dup 0 > [ [ 1 - ] infer-inside-test rec-with-macro-test ] when ; inline recursive
+{ 1 1 } [ rec-with-macro-test ] must-infer-as
+
+! Regression: terminating dip must not emit post-terminate shuffle
+GENERIC: terminating-dip-bomb ( x -- y )
+M: fixnum terminating-dip-bomb dup [ 3 throw ] dip ; inline
+: call-terminating-dip-bomb ( -- y ) 5 terminating-dip-bomb ;
+
+! Regression: terminating inline recursive words
+: rec-boom-test ( -- * ) t [ "boom" throw ] [ rec-boom-test ] if ; inline recursive
+{ t } [ [ 1 rec-boom-test ] infer terminated?>> ] unit-test
+: spin-test ( -- * ) spin-test ; inline recursive
+{ t } [ [ spin-test ] infer terminated?>> ] unit-test
+
+! Regression: dispatch, transformer output validation, non-callable curry/compose, tree duplicate store
+{ t } [ [ { } dispatch ] infer terminated?>> ] unit-test
+[ [ 0 123 dispatch ] infer ] [ bad-macro-input? ] must-fail-with
+{ 2 1 } [ { + } case ] must-infer-as
+MACRO: str-ret-test ( -- quot ) "abc" ;
+[ [ str-ret-test ] infer ] [ transform-expansion-error? ] must-fail-with
+[ [ 1 2 curry cond ] infer ] [ bad-macro-input? ] must-fail-with
+[ [ 1 2 compose cond ] infer ] [ bad-macro-input? ] must-fail-with
+{ "b" } [ "a" 1 f store "b" 1 rot store 1 swap lookup ] unit-test
+{ t } [ \ alien-indirect-varargs "no-compile" word-prop >boolean ] unit-test
+{ "Invalid type declaration" } [ T{ bad-declaration-error f { 1 } } summary ] unit-test
