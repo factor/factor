@@ -15,9 +15,6 @@ jit::jit(cell owner, factor_vm* vm)
       parameters_count(0),
       literals_elements(false_object, vm),
       literals_count(0),
-      computing_offset_p(false),
-      position(0),
-      offset(0),
       parent(vm) {
   fixnum depth = atomic::fetch_add(&parent->current_jit_count, 1);
   FACTOR_ASSERT(depth >= 0);
@@ -113,17 +110,6 @@ void jit::emit(cell code_template_) {
   byte_array* insns = untag<byte_array>(array_nth(code_template, 1));
   cell size = array_capacity(insns);
 
-  if (computing_offset_p) {
-    if (offset == 0) {
-      position--;
-      computing_offset_p = false;
-    } else if (offset < size) {
-      position++;
-      computing_offset_p = false;
-    } else
-      offset -= size;
-  }
-
   if (size > 0) {
     size_t old_size = code->size();
     code->resize(old_size + size);
@@ -135,13 +121,6 @@ void jit::emit(cell code_template_) {
 void jit::emit_with_literal(cell code_template_, cell argument_) {
   data_root<array> code_template(code_template_, parent);
   literal(argument_);
-  emit(code_template.value());
-}
-
-// Allocates memory
-void jit::emit_with_parameter(cell code_template_, cell argument_) {
-  data_root<array> code_template(code_template_, parent);
-  parameter(argument_);
   emit(code_template.value());
 }
 
@@ -165,13 +144,6 @@ bool jit::emit_subprimitive(cell word_, bool tail_call_p, bool stack_frame_p) {
       emit(array_nth(code_template.untagged(), 3));
   }
   return false;
-}
-
-// Facility to convert compiled code offsets to quotation offsets.
-void jit::compute_position(cell offset_) {
-  computing_offset_p = true;
-  position = 0;
-  offset = offset_;
 }
 
 // Allocates memory (trim, add_code_block_from_buffer)

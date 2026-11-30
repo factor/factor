@@ -1,3 +1,0 @@
-include vm/Config.linux
-PLAF_DLL_OBJS += $(BUILD_DIR)/os-linux-arm.o
-PLAF_MASTER_HEADERS += vm/os-linux-arm.hpp

@@ -122,6 +122,7 @@ ifdef CONFIG
 
 	ifneq ($(REPRODUCIBLE), 0)
 		CFLAGS += -DFACTOR_REPRODUCIBLE
+		CXXFLAGS += -DFACTOR_REPRODUCIBLE
 	endif
 
 	ENGINE := $(DLL_PREFIX)factor$(DLL_SUFFIX)$(DLL_EXTENSION)
@@ -367,7 +368,7 @@ macos.app: $(EXECUTABLE)
 	mkdir -p $(BUNDLE)/Contents/MacOS
 	mkdir -p $(BUNDLE)/Contents/Frameworks
 	mv $(EXECUTABLE) $(BUNDLE)/Contents/MacOS/factor
-	ln -s $(BUNDLE)/Contents/MacOS/factor ./factor
+	ln -sf $(BUNDLE)/Contents/MacOS/factor ./factor
 	codesign --force --sign - $(BUNDLE)
 
 $(ENGINE): $(DLL_OBJS)
@@ -463,4 +464,4 @@ clean:
 	rm -f Factor.app/Contents/Frameworks/libfactor.dylib
 
 .PHONY: factor-executable factor-lib factor-console factor-ffi-test test-vm tags clean help macos.app
-.PHONY: linux-riscv-32 linux-riscv-64 linux-x86-32 linux-x86-64 linux-ppc-32 linux-ppc-64 linux-arm-64 freebsd-x86-32 freebsd-x86-64 freebsd-arm-64 macos-x86-32 macos-x86-64 macos-x86-fat macos-arm64 windows-x86-32 windows-x86-64 windows-arm-64
+.PHONY: linux-riscv-32 linux-riscv-64 linux-x86-32 linux-x86-64 linux-ppc-32 linux-ppc-64 linux-arm-32 linux-arm-64 freebsd-x86-32 freebsd-x86-64 freebsd-arm-64 macos-x86-32 macos-x86-64 macos-x86-fat macos-arm-64 windows-x86-32 windows-x86-64 windows-arm-64

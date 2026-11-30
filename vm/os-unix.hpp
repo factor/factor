@@ -4,7 +4,6 @@
 #include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <unistd.h>
 #include <sys/time.h>
 #include <dlfcn.h>
 #include <signal.h>
@@ -39,8 +38,6 @@ extern "C" {
 
 #define THREADSAFE_STRERROR(errnum, buf, buflen) strerror_r(errnum, buf, buflen)
 
-#define print_native_string(string) print_string(string)
-
 typedef pthread_t THREADHANDLE;
 
 THREADHANDLE start_thread(void* (*start_routine)(void*), void* args);
@@ -52,8 +49,6 @@ void sleep_nanos(uint64_t nsec);
 void* native_dlopen(const char* path);
 void* native_dlsym(void* handle, const char* symbol);
 void native_dlclose(void* handle);
-
-void check_ENOMEM(const char* msg);
 
 static inline void breakpoint() { __builtin_trap(); }
 

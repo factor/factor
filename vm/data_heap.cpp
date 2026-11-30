@@ -123,11 +123,6 @@ bool data_heap::low_memory_p() {
   return tenured->free_space <= high_water_mark();
 }
 
-void data_heap::mark_all_cards() {
-  memset(cards, 0xff, cards_end - cards);
-  memset(decks, 0xff, decks_end - decks);
-}
-
 void factor_vm::set_data_heap(data_heap* data_) {
   data = data_;
   cards_offset = (cell)data->cards - addr_to_card(data->start);

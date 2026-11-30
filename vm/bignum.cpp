@@ -1080,25 +1080,6 @@ bignum* factor_vm::bignum_multiply_unsigned_small_factor(bignum* x_,
   return (bignum_trim(p));
 }
 
-void factor_vm::bignum_destructive_add(bignum* bn, bignum_digit_type n) {
-  bignum_digit_type* scan = (BIGNUM_START_PTR(bn));
-  bignum_digit_type digit;
-  digit = ((*scan) + n);
-  if (digit < BIGNUM_RADIX) {
-    (*scan) = digit;
-    return;
-  }
-  (*scan++) = (digit - BIGNUM_RADIX);
-  while (1) {
-    digit = ((*scan) + 1);
-    if (digit < BIGNUM_RADIX) {
-      (*scan) = digit;
-      return;
-    }
-    (*scan++) = (digit - BIGNUM_RADIX);
-  }
-}
-
 void factor_vm::bignum_destructive_scale_up(bignum* bn,
                                             bignum_digit_type factor) {
   bignum_digit_type* scan = BIGNUM_START_PTR(bn);
@@ -2157,27 +2138,6 @@ void factor_vm::bignum_negate_magnitude(bignum* arg) {
 
     *scan++ = digit;
   }
-}
-
-// Allocates memory
-bignum* factor_vm::bignum_integer_length(bignum* x_) {
-  data_root<bignum> x(x_, this);
-  bignum_length_type index = ((BIGNUM_LENGTH(x)) - 1);
-  bignum_digit_type digit = (BIGNUM_REF(x, index));
-  bignum_digit_type carry = (bignum_digit_type)log2((cell)digit);
-  bignum* result;
-
-  if (index < BIGNUM_RADIX_ROOT) {
-     result = allot_bignum(1, 0);
-     (BIGNUM_REF(result, 0)) = (index * BIGNUM_DIGIT_LENGTH) + carry;
-  } else {
-     result = allot_bignum(2, 0);
-     (BIGNUM_REF(result, 0)) = index;
-     (BIGNUM_REF(result, 1)) = 0;
-     bignum_destructive_scale_up(result, BIGNUM_DIGIT_LENGTH);
-     bignum_destructive_add(result, carry);
-  }
-  return (bignum_trim(result));
 }
 
 int factor_vm::bignum_logbitp(fixnum shift, bignum* arg) {

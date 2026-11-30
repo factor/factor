@@ -36,7 +36,6 @@ struct data_heap {
   void reset_tenured();
   bool high_fragmentation_p();
   bool low_memory_p();
-  void mark_all_cards();
   cell high_water_mark() { return nursery->size + aging->size; }
 };
 

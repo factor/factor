@@ -434,20 +434,18 @@ void factor_vm::unix_init_signals() {
 // pipe.
 
 // The read end of the size pipe can be set to non-blocking.
-extern "C" {
-int stdin_read;
-int stdin_write;
+// Exported for basis/io/backend/unix/unix.factor FFI lookups.
+VM_C_API int stdin_read = -1;
+VM_C_API int control_write = -1;
+VM_C_API int size_read = -1;
 
-int control_read;
-int control_write;
+static int stdin_write;
+static int control_read;
+static int size_write;
 
-int size_read;
-int size_write;
-
-bool stdin_thread_initialized_p = false;
-THREADHANDLE stdin_thread;
-pthread_mutex_t stdin_mutex;
-}
+static bool stdin_thread_initialized_p = false;
+static THREADHANDLE stdin_thread;
+static pthread_mutex_t stdin_mutex;
 
 void safe_close(int fd) {
   if (close(fd) < 0)

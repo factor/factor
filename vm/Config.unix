@@ -1,4 +1,4 @@
-ifneq ($(DEBUG), 0)
+ifeq ($(DEBUG), 0)
 	SITE_CFLAGS += -fomit-frame-pointer
 endif
 

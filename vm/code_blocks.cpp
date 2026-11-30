@@ -410,13 +410,6 @@ void factor_vm::initialize_code_block(code_block* compiled, cell literals) {
   code->write_barrier(compiled);
 }
 
-void factor_vm::initialize_code_block(code_block* compiled) {
-  std::map<code_block*, cell>::iterator iter =
-      code->uninitialized_blocks.find(compiled);
-  initialize_code_block(compiled, iter->second);
-  code->uninitialized_blocks.erase(iter);
-}
-
 // Fixup labels. This is done at compile time, not image load time
 void factor_vm::fixup_labels(array* labels, code_block* compiled) {
   cell size = array_capacity(labels);
