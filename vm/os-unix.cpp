@@ -86,8 +86,16 @@ segment::segment(cell size_, bool executable_p, cell low_guard_size_,
                  cell preferred_start) {
   size = size_;
 
-  int pagesize = getpagesize();
-  low_guard_size = std::max((cell)pagesize, align_page(low_guard_size_));
+  cell pagesize = (cell)getpagesize();
+  const cell max_size = std::numeric_limits<cell>::max();
+  if (size_ == 0 || (size_ % pagesize) != 0 ||
+      low_guard_size_ > max_size - pagesize)
+    fatal_error("Invalid segment size", size_);
+
+  low_guard_size = std::max(pagesize, align_page(low_guard_size_));
+  if (low_guard_size > max_size - pagesize ||
+      size > max_size - low_guard_size - pagesize)
+    fatal_error("Segment size overflow", size_);
 
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
   int prot = PROT_READ | PROT_WRITE;
@@ -447,11 +455,21 @@ void safe_close(int fd) {
 }
 
 bool check_write(int fd, void* data, ssize_t size) {
-  if (write(fd, data, size) == size)
-    return true;
-  if (errno == EINTR)
-    return check_write(fd, data, size);
-  return false;
+  const char* ptr = (const char*)data;
+  ssize_t remaining = size;
+  while (remaining > 0) {
+    ssize_t written = write(fd, ptr, (size_t)remaining);
+    if (written < 0) {
+      if (errno == EINTR)
+        continue;
+      return false;
+    }
+    if (written == 0)
+      return false;
+    ptr += written;
+    remaining -= written;
+  }
+  return true;
 }
 
 void safe_write(int fd, void* data, ssize_t size) {
@@ -521,6 +539,7 @@ void* stdin_loop(void* arg) {
 
   safe_close(stdin_write);
   safe_close(control_read);
+  safe_close(size_write);
 
   return NULL;
 }
@@ -543,11 +562,16 @@ void close_console() {
     stdin_thread_initialized_p = false;
     pthread_cancel(stdin_thread);
     pthread_join(stdin_thread, 0);
+    close(control_write);
+    close(size_read);
+    close(stdin_read);
+    pthread_mutex_destroy(&stdin_mutex);
   }
 }
 
 void lock_console() {
-  FACTOR_ASSERT(stdin_thread_initialized_p);
+  if (!stdin_thread_initialized_p)
+    return;
   // Lock the stdin_mutex and send the stdin_loop thread a signal to interrupt
   // any read() it has in progress. When the stdin loop iterates again, it will
   // try to lock the same mutex and wait until unlock_console() is called.
@@ -556,7 +580,8 @@ void lock_console() {
 }
 
 void unlock_console() {
-  FACTOR_ASSERT(stdin_thread_initialized_p);
+  if (!stdin_thread_initialized_p)
+    return;
   pthread_mutex_unlock(&stdin_mutex);
 }
 

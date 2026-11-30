@@ -79,7 +79,8 @@ static bool call_fault_handler(mach_port_t thread, exception_type_t exception,
                                MACH_FLOAT_STATE_TYPE* float_state) {
   // Look up the VM instance involved
   THREADHANDLE thread_id = pthread_from_mach_thread_np(thread);
-  FACTOR_ASSERT(thread_id);
+  if (!thread_id)
+    return false;
   factor_vm* vm = thread_vm(thread_id);
   if (!vm)
     return false;
@@ -93,9 +94,10 @@ static bool call_fault_handler(mach_port_t thread, exception_type_t exception,
 // the duty to the previously installed handlers.
 static kern_return_t handle_exception(mach_port_t thread, mach_port_t task,
                                       exception_type_t exception,
-                                      exception_data_t code) {
+                                      exception_data_t code,
+                                      mach_msg_type_number_t code_count) {
   // 10.6 likes to report exceptions from child processes too. Ignore those
-  if (task != mach_task_self())
+  if (task != mach_task_self() || code_count < 1)
     return KERN_FAILURE;
 
   // Get fault information and the faulting thread's register contents..
@@ -169,8 +171,7 @@ extern "C" kern_return_t catch_exception_raise(
     exception_type_t exception, exception_data_t code,
     mach_msg_type_number_t code_count) {
   (void) exception_port;
-  (void) code_count;
-  kern_return_t result = handle_exception(thread, task, exception, code);
+  kern_return_t result = handle_exception(thread, task, exception, code, code_count);
   mach_port_deallocate(mach_task_self(), thread);
   mach_port_deallocate(mach_task_self(), task);
   return result;
@@ -179,6 +180,11 @@ extern "C" kern_return_t catch_exception_raise(
 // The main function of the thread listening for exceptions.
 static void* mach_exception_thread(void* arg) {
   (void) arg;
+  // Block async POSIX signals on the Mach exception helper thread so signals
+  // such as SIGINT/SIGALRM are delivered only to Factor VM threads.
+  sigset_t sigmask;
+  sigfillset(&sigmask);
+  pthread_sigmask(SIG_SETMASK, &sigmask, NULL);
   for (;;) {
     // These two structures contain some private kernel data. We don't need
     // to access any of it so we don't bother defining a proper struct. The

@@ -173,7 +173,7 @@ void factor_vm::print_obj(ostream& out, cell obj) {
 void factor_vm::print_objects(ostream& out, cell* start, cell* end) {
   for (; start <= end; start++) {
     print_obj(out, *start);
-    cout << endl;
+    out << endl;
   }
 }
 
@@ -261,8 +261,15 @@ void factor_vm::dump_cell(ostream& out, cell x) {
 void factor_vm::dump_memory(ostream& out, cell from, cell to) {
   from = UNTAG(from);
 
-  for (; from <= to; from += sizeof(cell))
+  if (from > to)
+    return;
+
+  for (;;) {
     dump_cell(out, from);
+    if (to - from < sizeof(cell))
+      break;
+    from += sizeof(cell);
+  }
 }
 
 void dump_memory_range(ostream& out, const char* name, cell name_w,
@@ -503,11 +510,17 @@ void factor_vm::factorbug() {
       cout << endl;
     } else if (cmd == "trim")
       full_output = !full_output;
-    else if (cmd == "ds")
-      dump_memory(cout, ctx->datastack_seg->start, ctx->datastack);
-    else if (cmd == "dr")
-      dump_memory(cout, ctx->retainstack_seg->start, ctx->retainstack);
-    else if (cmd == ".s")
+    else if (cmd == "ds") {
+      if (ctx)
+        dump_memory(cout, ctx->datastack_seg->start, ctx->datastack);
+      else
+        cout << "*** Context not initialized" << endl;
+    } else if (cmd == "dr") {
+      if (ctx)
+        dump_memory(cout, ctx->retainstack_seg->start, ctx->retainstack);
+      else
+        cout << "*** Context not initialized" << endl;
+    } else if (cmd == ".s")
       print_datastack(cout);
     else if (cmd == ".r")
       print_retainstack(cout);
@@ -522,9 +535,13 @@ void factor_vm::factorbug() {
       exit_fep(this);
       return;
     } else if (cmd == "t") {
-      exit_fep(this);
-      general_error(ERROR_INTERRUPT, false_object, false_object);
-      FACTOR_ASSERT(false);
+      if (!ctx) {
+        cout << "*** Context not initialized" << endl;
+      } else {
+        exit_fep(this);
+        general_error(ERROR_INTERRUPT, false_object, false_object);
+        FACTOR_ASSERT(false);
+      }
     } else if (cmd == "data")
       dump_objects(cout, TYPE_COUNT);
     else if (cmd == "edges")
@@ -540,7 +557,10 @@ void factor_vm::factorbug() {
       dump_objects(cout, TUPLE_TYPE);
     else if (cmd == "push") {
       cell addr = read_cell_hex();
-      ctx->push(addr);
+      if (ctx)
+        ctx->push(addr);
+      else
+        cout << "*** Context not initialized" << endl;
     } else if (cmd == "code")
       dump_code_heap(cout);
     else if (cmd == "gc")

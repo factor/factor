@@ -205,7 +205,10 @@ void factor_vm::primitive_set_context_object() {
 }
 
 void factor_vm::primitive_context_object_for() {
-  context* other_ctx = (context*)pinned_alien_offset(ctx->pop());
+  cell alien_cell = ctx->pop();
+  context* other_ctx = (context*)pinned_alien_offset(alien_cell);
+  if (!other_ctx)
+    type_error(ALIEN_TYPE, alien_cell);
   fixnum n = untag_fixnum(ctx->peek());
   ctx->replace(other_ctx->context_objects[n]);
 }
@@ -233,6 +236,8 @@ cell factor_vm::datastack_to_array(context* stack_ctx) {
 void factor_vm::primitive_datastack_for() {
   data_root<alien> alien_ctx(ctx->pop(), this);
   context* other_ctx = (context*)pinned_alien_offset(alien_ctx.value());
+  if (!other_ctx)
+    type_error(ALIEN_TYPE, alien_ctx.value());
   cell array = datastack_to_array(other_ctx);
   ctx->push(array);
 }
@@ -247,24 +252,32 @@ cell factor_vm::retainstack_to_array(context* stack_ctx) {
 // Allocates memory
 void factor_vm::primitive_retainstack_for() {
   context* other_ctx = (context*)pinned_alien_offset(ctx->peek());
+  if (!other_ctx)
+    type_error(ALIEN_TYPE, ctx->peek());
   ctx->replace(retainstack_to_array(other_ctx));
 }
 
 // returns pointer to top of stack
-static cell array_to_stack(array* array, cell bottom) {
-  cell depth = array_capacity(array) * sizeof(cell);
-  memcpy((void*)bottom, array + 1, depth);
-  return bottom + depth - sizeof(cell);
+static cell array_to_stack(factor_vm* vm, array* array, segment* seg,
+                           vm_error_type overflow_error) {
+  cell cap = array_capacity(array);
+  if (cap > seg->size / sizeof(cell))
+    vm->general_error(overflow_error, false_object, false_object);
+  cell depth = cap * sizeof(cell);
+  memcpy((void*)seg->start, array + 1, depth);
+  return seg->start + depth - sizeof(cell);
 }
 
 void factor_vm::primitive_set_datastack() {
   array* arr = untag_check<array>(ctx->pop());
-  ctx->datastack = array_to_stack(arr, ctx->datastack_seg->start);
+  ctx->datastack =
+      array_to_stack(this, arr, ctx->datastack_seg, ERROR_DATASTACK_OVERFLOW);
 }
 
 void factor_vm::primitive_set_retainstack() {
   array* arr = untag_check<array>(ctx->pop());
-  ctx->retainstack = array_to_stack(arr, ctx->retainstack_seg->start);
+  ctx->retainstack =
+      array_to_stack(this, arr, ctx->retainstack_seg, ERROR_RETAINSTACK_OVERFLOW);
 }
 
 // Used to implement call(

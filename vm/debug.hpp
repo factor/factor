@@ -8,7 +8,8 @@ extern bool factor_print_p;
 inline const char* abbrev_path(const char* path) {
   const char* p1 = strrchr(path, '\\');
   const char* p2 = strrchr(path, '/');
-  return (p1 > p2 ? p1 : p2) + 1;
+  const char* p = p1 > p2 ? p1 : p2;
+  return p ? p + 1 : path;
 }
 
 #define FACTOR_PRINT(x)                                          \

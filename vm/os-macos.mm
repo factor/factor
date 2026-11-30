@@ -55,41 +55,45 @@ void early_init(void) {
 
 // You must free() this yourself.
 const char* vm_executable_path(void) {
-  return safe_strdup([[[NSBundle mainBundle] executablePath] UTF8String]);
+  @autoreleasepool {
+    return safe_strdup([[[NSBundle mainBundle] executablePath] UTF8String]);
+  }
 }
 
 const char* default_image_path(void) {
-  NSBundle* bundle = [NSBundle mainBundle];
-  NSString* path = [bundle bundlePath];
-  NSString* executablePath = [[bundle executablePath] stringByResolvingSymlinksInPath];
-  NSString* executable = [executablePath lastPathComponent];
-  NSString* image = [executable stringByAppendingString:@".image"];
+  @autoreleasepool {
+    NSBundle* bundle = [NSBundle mainBundle];
+    NSString* path = [bundle bundlePath];
+    NSString* executablePath = [[bundle executablePath] stringByResolvingSymlinksInPath];
+    NSString* executable = [executablePath lastPathComponent];
+    NSString* image = [executable stringByAppendingString:@".image"];
 
-  NSString* returnVal;
+    NSString* returnVal;
 
-  if ([path hasSuffix:@".app"] || [path hasSuffix:@".app/"]) {
-    NSFileManager* mgr = [NSFileManager defaultManager];
-    NSString* root = [path stringByDeletingLastPathComponent];
-    NSString* resources = [path stringByAppendingPathComponent:@"Contents/Resources"];
+    if ([path hasSuffix:@".app"] || [path hasSuffix:@".app/"]) {
+      NSFileManager* mgr = [NSFileManager defaultManager];
+      NSString* root = [path stringByDeletingLastPathComponent];
+      NSString* resources = [path stringByAppendingPathComponent:@"Contents/Resources"];
 
-    NSString* imageInBundle = [resources stringByAppendingPathComponent:image];
-    NSString* imageAlongBundle = [root stringByAppendingPathComponent:image];
+      NSString* imageInBundle = [resources stringByAppendingPathComponent:image];
+      NSString* imageAlongBundle = [root stringByAppendingPathComponent:image];
 
-    returnVal = ([mgr fileExistsAtPath:imageInBundle] ? imageInBundle
-                                                      : imageAlongBundle);
-  } else if ([executablePath hasSuffix:@".app/Contents/MacOS/factor"]) {
-    returnVal = executablePath;
-    returnVal = [returnVal stringByDeletingLastPathComponent];
-    returnVal = [returnVal stringByDeletingLastPathComponent];
-    returnVal = [returnVal stringByDeletingLastPathComponent];
-    returnVal = [returnVal stringByDeletingLastPathComponent];
-    returnVal = [returnVal stringByAppendingPathComponent:image];
+      returnVal = ([mgr fileExistsAtPath:imageInBundle] ? imageInBundle
+                                                        : imageAlongBundle);
+    } else if ([executablePath hasSuffix:@".app/Contents/MacOS/factor"]) {
+      returnVal = executablePath;
+      returnVal = [returnVal stringByDeletingLastPathComponent];
+      returnVal = [returnVal stringByDeletingLastPathComponent];
+      returnVal = [returnVal stringByDeletingLastPathComponent];
+      returnVal = [returnVal stringByDeletingLastPathComponent];
+      returnVal = [returnVal stringByAppendingPathComponent:image];
 
-  } else {
-    returnVal = [path stringByAppendingPathComponent:image];
+    } else {
+      returnVal = [path stringByAppendingPathComponent:image];
+    }
+
+    return safe_strdup([returnVal UTF8String]);
   }
-
-  return [returnVal UTF8String];
 }
 
 void factor_vm::init_signals(void) {
@@ -105,17 +109,16 @@ Protocol* objc_getProtocol(char* name) {
     return nil;
 }
 
-static mach_timebase_info_data_t cached_timebase = {0, 0};
-
-static void init_mach_timebase() {
-  kern_return_t ret = mach_timebase_info(&cached_timebase);
-  if (ret != 0)
+static mach_timebase_info_data_t init_mach_timebase() {
+  mach_timebase_info_data_t info = {0, 0};
+  kern_return_t ret = mach_timebase_info(&info);
+  if (ret != 0 || info.denom == 0)
     fatal_error("mach_timebase_info failed", ret);
+  return info;
 }
 
 uint64_t nano_count() {
-  if (__builtin_expect(cached_timebase.denom == 0, 0))
-    init_mach_timebase();
+  static const mach_timebase_info_data_t cached_timebase = init_mach_timebase();
   uint64_t time = mach_absolute_time();
   uint32_t numer = cached_timebase.numer;
   uint32_t denom = cached_timebase.denom;

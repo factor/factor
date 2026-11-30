@@ -257,7 +257,12 @@ void factor_vm::primitive_bignum_bitp() {
 
 void factor_vm::primitive_bignum_log2() {
   bignum* x = untag<bignum>(ctx->peek());
-  bignum_length_type index = BIGNUM_LENGTH(x) - 1;
+  bignum_length_type len = BIGNUM_LENGTH(x);
+  if (len == 0) {
+    ctx->replace(tag_fixnum(0));
+    return;
+  }
+  bignum_length_type index = len - 1;
   bignum_digit_type top = BIGNUM_REF(x, index);
   cell bits = (cell)index * BIGNUM_DIGIT_LENGTH + log2((cell)top);
   ctx->replace(from_unsigned_cell(bits));
@@ -579,6 +584,10 @@ VM_C_API void overflow_fixnum_subtract(fixnum x, fixnum y, factor_vm* parent) {
 inline void factor_vm::overflow_fixnum_multiply(fixnum x, fixnum y) {
 #ifndef _WIN64
   bignum_twodigit_type prod = (bignum_twodigit_type)x * (bignum_twodigit_type)y;
+  if (prod == 0) {
+    ctx->replace(tag_fixnum(0));
+    return;
+  }
   int negative_p = prod < 0;
   bignum_twodigit_type mag = negative_p ? -prod : prod;
   bignum_digit_type low = (bignum_digit_type)(mag & BIGNUM_DIGIT_MASK);

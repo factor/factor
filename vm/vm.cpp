@@ -49,13 +49,23 @@ factor_vm::factor_vm(THREADHANDLE thread)
       sampler_thread(NULL)
 #endif
 {
+  for (cell i = 0; i < special_object_count; i++)
+    special_objects[i] = false_object;
   primitive_reset_dispatch_stats();
 }
 
 factor_vm::~factor_vm() {
+  if (atomic::load(&sampling_profiler_p)) {
+    end_sampling_profiler_timer();
+    atomic::store(&sampling_profiler_p, false);
+  }
   unregister_thread_vm(this);
-  free(alien_offset(special_objects[OBJ_EXECUTABLE]));
-  free(alien_offset(special_objects[OBJ_IMAGE]));
+  if (current_vm_p() == this)
+    register_vm_with_thread(NULL);
+  if (TAG(special_objects[OBJ_EXECUTABLE]) == ALIEN_TYPE)
+    free(alien_offset(special_objects[OBJ_EXECUTABLE]));
+  if (TAG(special_objects[OBJ_IMAGE]) == ALIEN_TYPE)
+    free(alien_offset(special_objects[OBJ_IMAGE]));
   close_console();
   FACTOR_ASSERT(!ctx);
   FACTOR_FOR_EACH(unused_contexts) {
@@ -72,9 +82,29 @@ factor_vm::~factor_vm() {
     delete code;
   delete gc_events;
   if (signal_callstack_seg) {
+#ifndef WINDOWS
+    stack_t disabled_stack = {};
+    disabled_stack.ss_flags = SS_DISABLE;
+    sigaltstack(&disabled_stack, NULL);
+#endif
     delete signal_callstack_seg;
     signal_callstack_seg = NULL;
   }
+#ifndef WINDOWS
+  if (signal_pipe_input >= 0) {
+    close(signal_pipe_input);
+    signal_pipe_input = -1;
+  }
+  if (signal_pipe_output >= 0) {
+    close(signal_pipe_output);
+    signal_pipe_output = -1;
+  }
+#else
+  if (thread) {
+    CloseHandle(thread);
+    thread = NULL;
+  }
+#endif
   FACTOR_FOR_EACH(function_descriptors) {
     delete[] * iter;
   }

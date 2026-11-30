@@ -61,6 +61,7 @@ static void test_signal_pipe_errno() {
   }
   check(factor::atomic::load(&vm.safepoint_fep_p), "full pipe lost debugger interrupt");
   check(read(fds[0], &signal, sizeof(signal)) == sizeof(signal), "read failed");
+  vm.signal_pipe_output = -1;
   close(fds[0]);
   close(fds[1]);
 }
@@ -79,6 +80,7 @@ static void test_signal_pipe_fd_zero() {
   check(read(fds[0], &signal, sizeof(signal)) == sizeof(signal),
         "signal notification skipped fd zero");
   check(signal == SIGUSR1, "wrong signal notification");
+  vm.signal_pipe_output = -1;
   close(fds[0]);
   close(STDIN_FILENO);
 }

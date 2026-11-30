@@ -18,19 +18,25 @@ size_t raw_fread(void* ptr, size_t size, size_t nitems, FILE* stream) {
   size_t items_read = 0;
 
   do {
+    errno = 0;
     size_t ret = fread((char*)ptr + items_read * size, size,
                        nitems - items_read, stream);
-    if (ret == 0) {
-      if (feof(stream)) {
-        break;
-      }
-      else if (errno != EINTR) {
-        return 0;
-      }
-    }
-    if (ferror(stream) && errno == EINTR)
-      clearerr(stream);
     items_read += ret;
+    if (ret == 0) {
+      if (feof(stream))
+        break;
+      if (ferror(stream) && errno == EINTR) {
+        clearerr(stream);
+        continue;
+      }
+      return 0;
+    }
+    if (ferror(stream)) {
+      if (errno == EINTR)
+        clearerr(stream);
+      else
+        return 0;
+    }
   } while (items_read != nitems);
 
   return items_read;
@@ -66,12 +72,13 @@ FILE* factor_vm::safe_fopen(char* filename, const char* mode) {
 int factor_vm::safe_fgetc(FILE* stream) {
   int c;
   for (;;) {
+    errno = 0;
     c = getc(stream);
     if (c == EOF) {
       if (feof(stream))
         return EOF;
-      else
-        io_error_if_not_EINTR();
+      io_error_if_not_EINTR();
+      clearerr(stream);
     } else
       break;
   }
@@ -88,9 +95,11 @@ size_t factor_vm::safe_fread(void* ptr, size_t size, size_t nitems,
 
 void factor_vm::safe_fputc(int c, FILE* stream) {
   for (;;) {
-    if (putc(c, stream) == EOF)
+    errno = 0;
+    if (putc(c, stream) == EOF) {
       io_error_if_not_EINTR();
-    else
+      clearerr(stream);
+    } else
       break;
   }
 }
@@ -100,13 +109,23 @@ size_t raw_fwrite(void* ptr, size_t size, size_t nitems, FILE* stream) {
   size_t ret = 0;
 
   do {
+    errno = 0;
     ret = fwrite((char*)ptr + items_written * size, size,
                  nitems - items_written, stream);
-    if (ret == 0 && errno != EINTR)
-      return 0;
-    if (ferror(stream) && errno == EINTR)
-      clearerr(stream);
     items_written += ret;
+    if (ret == 0) {
+      if (ferror(stream) && errno == EINTR) {
+        clearerr(stream);
+        continue;
+      }
+      return 0;
+    }
+    if (ferror(stream)) {
+      if (errno == EINTR)
+        clearerr(stream);
+      else
+        return 0;
+    }
   } while (items_written != nitems);
 
   return items_written;
@@ -156,9 +175,11 @@ void factor_vm::safe_fseek(FILE* stream, file_offset offset, int whence) {
 
 void factor_vm::safe_fflush(FILE* stream) {
   for (;;) {
-    if (fflush(stream) == EOF)
+    errno = 0;
+    if (fflush(stream) == EOF) {
       io_error_if_not_EINTR();
-    else
+      clearerr(stream);
+    } else
       break;
   }
 }
@@ -220,9 +241,7 @@ void factor_vm::primitive_fwrite() {
   if (length == 0)
     return;
 
-  size_t written = safe_fwrite(text, 1, length, file);
-  if (written != length)
-    io_error_if_not_EINTR();
+  safe_fwrite(text, 1, length, file);
 }
 
 void factor_vm::primitive_ftell() {
