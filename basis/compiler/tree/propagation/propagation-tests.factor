@@ -633,6 +633,10 @@ TUPLE: immutable-prop-test-tuple { x sequence read-only } ;
     [ { integer } declare dup 1 <= [ drop f ] [ 0 number= ] if ] final-classes
 ] unit-test
 
+{ V{ POSTPONE: f } } [
+    [ { float } declare dup 1.0 <= [ drop f ] [ 0 number= ] if ] final-classes
+] unit-test
+
 ! Don't fold this
 TUPLE: mutable-tuple-test { x sequence } ;
 
@@ -1245,3 +1249,23 @@ TUPLE: cyclic-escape-a { b cyclic-escape-b read-only } ;
 
 ! Regression: modular-arithmetic generic bitnot on float must still throw no-method
 [ [ 1.5 bitnot >fixnum ] compile-call ] [ no-method? ] must-fail-with
+
+! Regression: NaN-safe false-branch float comparison folding eliminates redundant sqrt check
+{ V{ float } } [
+    [ { float } declare dup 0.0 < [ drop 1/0. ] [ sqrt ] if ] final-classes
+] unit-test
+{ t } [
+    0/0. [ { float } declare dup 0.0 < [ drop 1/0. ] [ sqrt ] if ] compile-call fp-nan?
+] unit-test
+{ 3 } [
+    0/0. [ { float } declare dup 0.0 < [ drop 1 ] [ dup 0.0 >= [ drop 2 ] [ drop 3 ] if ] if ] compile-call
+] unit-test
+{ t } [
+    0/0. [ { float } declare dup 0.0 < [ drop 1 ] [ dup 0.0 < [ drop 2 ] [ drop 3 ] if ] if ] compile-call 3 =
+] unit-test
+{ f } [
+    0/0. [ { float } declare dup 1.0 <= [ drop f ] [ 0 number= ] if ] compile-call
+] unit-test
+{ 1 } [
+    -5.0 0/0. [ { float float } declare 2dup < [ 2drop 0 ] [ drop 0.0 < [ 1 ] [ 2 ] if ] if ] compile-call
+] unit-test

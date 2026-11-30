@@ -56,6 +56,12 @@ ERROR: invalid-outputs #call infos ;
     [ "outputs" word-prop ] bi*
     with-datastack check-outputs ;
 
+: call-value-outputs-quot ( #call word -- infos )
+    dupd
+    [ in-d>> ]
+    [ "value-outputs" word-prop ] bi*
+    with-datastack check-outputs ;
+
 : literal-inputs? ( #call -- ? )
     in-d>> [ value-info literal?>> ] all? ;
 
@@ -111,6 +117,7 @@ ERROR: invalid-outputs #call infos ;
         { [ dup \ <tuple-boa> eq? ] [ drop propagate-<tuple-boa> ] }
         { [ dup sequence-constructor? ] [ propagate-sequence-constructor ] }
         { [ dup predicate? ] [ propagate-predicate ] }
+        { [ dup "value-outputs" word-prop ] [ call-value-outputs-quot ] }
         { [ dup "outputs" word-prop ] [ call-outputs-quot ] }
         [ default-output-value-infos ]
     } cond ;
