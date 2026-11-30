@@ -127,7 +127,8 @@ IN: compiler.tree.propagation.tests
 ! The value interval should be limited for these.
 { t t } [
     [ fixnum>bignum ] final-info first interval>> fixnum-interval =
-    [ fixnum>float ] final-info first interval>> fixnum-interval =
+    [ fixnum>float ] final-info first interval>>
+    most-negative-fixnum >float most-positive-fixnum >float [a,b] =
 ] unit-test
 
 { V{ } } [ [ ] final-classes ] unit-test
@@ -267,13 +268,13 @@ IN: compiler.tree.propagation.tests
     ] final-literals
 ] unit-test
 
-{ V{ t } } [ [ 40 mod 40 < ] final-literals ] unit-test
+{ V{ t } } [ [ { integer } declare 40 mod 40 < ] final-literals ] unit-test
 
 { V{ f } } [ [ 40 mod 0 >= ] final-literals ] unit-test
 
-{ V{ t } } [ [ 40 rem 0 >= ] final-literals ] unit-test
+{ V{ t } } [ [ { integer } declare 40 rem 0 >= ] final-literals ] unit-test
 
-{ V{ t } } [ [ abs 40 mod 0 >= ] final-literals ] unit-test
+{ V{ t } } [ [ { integer } declare abs 40 mod 0 >= ] final-literals ] unit-test
 
 { t } [ [ abs ] final-info first interval>> [0,inf] = ] unit-test
 
@@ -387,6 +388,14 @@ IN: compiler.tree.propagation.tests
     [ /f 1.5 1.5 clamp ] final-literals
 ] unit-test
 
+{ 1.5 } [
+    0 0 [ /f 1.5 1.5 clamp ] compile-call
+] unit-test
+
+{ V{ 1 } } [
+    [ { integer } declare 1 1 clamp ] final-literals
+] unit-test
+
 { V{ 1.5 } } [
     [
         /f
@@ -450,11 +459,11 @@ IN: compiler.tree.propagation.tests
 ] unit-test
 
 { V{ t } } [
-    [ dup 10 < [ 3 * 30 < ] [ drop t ] if ] final-literals
+    [ { integer } declare dup 10 < [ 3 * 30 < ] [ drop t ] if ] final-literals
 ] unit-test
 
 { V{ t } } [
-    [ dup 10 u< [ 3 * 30 u< ] [ drop t ] if ] final-literals
+    [ { integer } declare dup 10 u< [ 3 * 30 u< ] [ drop t ] if ] final-literals
 ] unit-test
 
 { V{ "d" } } [
@@ -1268,4 +1277,40 @@ TUPLE: cyclic-escape-a { b cyclic-escape-b read-only } ;
 ] unit-test
 { 1 } [
     -5.0 0/0. [ { float float } declare 2dup < [ 2drop 0 ] [ drop 0.0 < [ 1 ] [ 2 ] if ] if ] compile-call
+] unit-test
+
+! Regression: IEEE-754 NaN, -0.0, +/-inf, and rounding soundness in intervals & propagation
+{ t } [ t [ [ 0/0. ] [ 0/0. ] if ] compile-call fp-nan? ] unit-test
+{ t } [ t [ [ 0/0. ] [ 0/0. ] if 1.0 + ] compile-call fp-nan? ] unit-test
+{ t } [ t [ [ 0/0. ] [ 0/0. ] if abs ] compile-call fp-nan? ] unit-test
+{ f } [ 0/0. [ { float } declare abs 0.0 >= ] compile-call ] unit-test
+{ f } [ 0/0. [ { float } declare absq 0.0 >= ] compile-call ] unit-test
+{ V{ float } } [ [ { float } declare absq sqrt ] final-classes ] unit-test
+{ f } [ 1/0. [ { float } declare dup 0.0 >= [ 1/0. - 0.0 <= ] [ drop f ] if ] compile-call ] unit-test
+{ f } [ 1/0. [ { float } declare dup 0.0 >= [ 0.0 * 0.0 >= ] [ drop f ] if ] compile-call ] unit-test
+{ f } [ 0/0. [ { float } declare 40.0 mod 40.0 < ] compile-call ] unit-test
+{ f } [ 0/0. [ { float } declare 40.0 rem 0.0 >= ] compile-call ] unit-test
+{ f } [ 0/0. [ { float } declare abs dup float-max 0.0 >= ] compile-call ] unit-test
+{ t } [ 0/0. [ { float } declare abs 1.0 + 1/0. * ] compile-call fp-nan? ] unit-test
+{ "A" } [ 1.0 [ { float } declare 0.0 mod [ "A" ] [ "B" ] if ] compile-call ] unit-test
+{ "A" } [ 1.0 [ { float } declare 0.0 rem [ "A" ] [ "B" ] if ] compile-call ] unit-test
+{ 3.0 } [
+    1e-21 [ { float } declare dup 0.0 > [ dup 1e-20 < [ 1.0 + ] [ drop 0.0 ] if ] [ drop 0.0 ] if 2.0 + ] compile-call
+] unit-test
+{ f } [
+    1e-20 [ { float } declare dup 0.0 > [ dup 1.0 < [ 1.0 + 1.0 > ] [ drop f ] if ] [ drop f ] if ] compile-call
+] unit-test
+{ f } [ 1/0. [ { float } declare dup 1.0 >= [ >bignum 0 > ] [ drop f ] if ] compile-call ] unit-test
+{ f } [
+    9007199254740995 9007199254740996 [
+        { fixnum fixnum } declare
+        [ dup 9007199254740995 <= [ >float ] [ drop 0.0 ] if ]
+        [ dup 9007199254740996 >= [ >float ] [ drop 1e20 ] if ] bi* <
+    ] compile-call
+] unit-test
+{ t } [ 1 [ dup 0.5 > [ dup integer? [ 1 = ] [ drop f ] if ] [ drop f ] if ] compile-call ] unit-test
+{ f } [ integer 0.5 [a,a] <class/interval-info> literal?>> ] unit-test
+{ f } [ integer 1/0. [a,a] <class/interval-info> literal?>> ] unit-test
+{ 9223372036854775808 } [
+    f [ [ C{ 0.0 0.0 } ] [ C{ -0.0 0.0 } ] if real-part double>bits ] compile-call
 ] unit-test

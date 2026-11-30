@@ -20,7 +20,11 @@ M: fixnum eql? eq? ;
 M: bignum eql? over bignum? [ = ] [ 2drop f ] if ;
 M: ratio eql? over ratio? [ = ] [ 2drop f ] if ;
 M: float eql? over float? [ [ double>bits ] same? ] [ 2drop f ] if ;
-M: complex eql? over complex? [ = ] [ 2drop f ] if ;
+M: complex eql?
+    over complex? [
+        [ [ real-part ] bi@ eql? ]
+        [ [ imaginary-part ] bi@ eql? ] 2bi and
+    ] [ 2drop f ] if ;
 
 TUPLE: value-info-state
     class
@@ -33,14 +37,21 @@ CONSTANT: null-info T{ value-info-state f null empty-interval }
 
 CONSTANT: object-info T{ value-info-state f object full-interval }
 
+: non-nan-info? ( info -- ? )
+    {
+        [ class>> float classes-intersect? not ]
+        [ { [ literal?>> ] [ literal>> dup real? [ fp-nan? not ] [ drop f ] if ] } 1&& ]
+    } 1|| ;
+
 : interval>literal ( class interval -- literal literal? )
     dup special-interval? [
         2drop f f
     ] [
         dup from>> first {
-            { [ over interval-length 0 > ] [ 3drop f f ] }
-            { [ pick bignum class<= ] [ 2nip >bignum t ] }
-            { [ pick integer class<= ] [ 2nip >integer t ] }
+            { [ over interval-length zero? not ] [ 3drop f f ] }
+            { [ dup fp-infinity? ] [ 3drop f f ] }
+            { [ pick bignum class<= ] [ 2nip dup integer? [ >bignum t ] [ drop f f ] if ] }
+            { [ pick integer class<= ] [ 2nip dup integer? [ >integer t ] [ drop f f ] if ] }
             { [ pick float class<= ] [ 2nip [ f f ] [ >float t ] if-zero ] }
             [ 3drop f f ]
         } cond
@@ -74,7 +85,7 @@ UNION: fixed-length array byte-array string ;
     empty-interval >>interval
     dup literal>> literal-class >>class
     dup literal>> {
-        { [ dup real? ] [ [a,a] >>interval ] }
+        { [ dup real? ] [ dup fp-nan? [ drop full-interval ] [ [a,a] ] if >>interval ] }
         { [ dup tuple? ] [ tuple-slot-infos >>slots ] }
         { [ dup fixed-length? ] [ slots-with-length >>slots ] }
         [ drop ]

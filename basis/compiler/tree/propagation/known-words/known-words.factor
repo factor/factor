@@ -94,6 +94,7 @@ IN: compiler.tree.propagation.known-words
 : unary-op ( word interval-quot post-proc-quot -- )
     '[
         [ unary-op-class ] [ _ unary-op-interval ] bi
+        over float classes-intersect? [ interval-closure ] when
         @
         <class/interval-info>
     ] "outputs" set-word-prop ;
@@ -125,26 +126,46 @@ IN: compiler.tree.propagation.known-words
 : binary-op ( word interval-quot post-proc-quot -- )
     '[
         [ binary-op-class ] [ _ binary-op-interval ] 2bi
+        over float classes-intersect? [ interval-closure ] when
         @
         <class/interval-info>
     ] "outputs" set-word-prop ;
 
-\ + [ [ interval+ ] [ may-overflow number-valued ] binary-op ] each-derived-op
-\ + [ [ interval+ ] [ number-valued ] binary-op ] each-fast-derived-op
+: float-binary-op-interval ( info1 info2 cls quot -- newinterval )
+    [ [ [ interval>> ] bi@ ] dip float classes-intersect? [ [ interval-closure ] bi@ ] when ] dip call ; inline
 
-\ - [ [ interval- ] [ may-overflow number-valued ] binary-op ] each-derived-op
-\ - [ [ interval- ] [ number-valued ] binary-op ] each-fast-derived-op
+: float-safe-binary-op ( word interval-quot post-proc-quot -- )
+    '[
+        2dup binary-op-class dup [ _ float-binary-op-interval ] dip swap
+        over float classes-intersect? [ interval-closure ] when
+        @
+        <class/interval-info>
+    ] "outputs" set-word-prop ;
 
-\ * [ [ interval* ] [ may-overflow number-valued ] binary-op ] each-derived-op
-\ * [ [ interval* ] [ number-valued ] binary-op ] each-fast-derived-op
+\ + [ [ interval+ ] [ may-overflow number-valued ] float-safe-binary-op ] each-derived-op
+\ + [ [ interval+ ] [ number-valued ] float-safe-binary-op ] each-fast-derived-op
 
-\ / [ [ interval/-safe ] [ may-be-rational number-valued ] binary-op ] each-derived-op
+\ - [ [ interval- ] [ may-overflow number-valued ] float-safe-binary-op ] each-derived-op
+\ - [ [ interval- ] [ number-valued ] float-safe-binary-op ] each-fast-derived-op
+
+\ * [ [ interval* ] [ may-overflow number-valued ] float-safe-binary-op ] each-derived-op
+\ * [ [ interval* ] [ number-valued ] float-safe-binary-op ] each-fast-derived-op
+
+\ / [ [ interval/-safe ] [ may-be-rational number-valued ] float-safe-binary-op ] each-derived-op
 \ /i [ [ interval/i ] [ may-overflow integer-valued ] binary-op ] each-derived-op
-\ /f [ [ interval/f ] [ float-valued ] binary-op ] each-derived-op
+\ /f [ [ interval/f ] [ float-valued ] float-safe-binary-op ] each-derived-op
 
 : mod-merge-classes/intervals ( c1 c2 i1 i2 -- c3 i3 )
-    [ merge-classes dup bignum = [ drop integer ] when ]
-    [ interval-mod ] 2bi*
+    2dup [ empty-interval? ] either? [
+        [ merge-classes dup bignum = [ drop integer ] when ]
+        [ interval-mod ] 2bi*
+    ] [
+        [ merge-classes dup bignum = [ drop integer ] when ]
+        [ interval-mod ] 2bi*
+        over float classes-intersect? over empty-interval? and [
+            drop full-interval
+        ] when
+    ] if
     over integer class<= [
         integral-closure dup fixnum-interval interval-subset? [
             nip fixnum swap
@@ -167,7 +188,21 @@ AL{
     { fixnum-mod fixnum-valued }
 } [ '[ _ mod-outputs-info ] "outputs" set-word-prop ] assoc-each
 
-\ rem [ [ interval-rem ] [ may-overflow real-valued ] binary-op ] each-derived-op
+:: rem-interval ( info1 info2 cls -- interval )
+    info1 interval>> :> i1
+    info2 interval>> :> i2
+    i1 i2 interval-rem :> i3
+    i1 empty-interval? i2 empty-interval? or not
+    cls float classes-intersect? and
+    i3 empty-interval? and
+    [ full-interval ] [ i3 ] if ;
+
+\ rem [
+    [
+        2dup binary-op-class dup [ rem-interval ] dip swap
+        may-overflow real-valued <class/interval-info>
+    ] "outputs" set-word-prop
+] each-derived-op
 
 ! /mod is the combination of /i and mod, fixnum/mod of /i and fixnum-mod
 \ /mod
@@ -196,18 +231,14 @@ AL{
 \ bitor [ [ interval-bitor ] [ integer-valued ] binary-op ] each-derived-op
 \ bitxor [ [ interval-bitxor ] [ integer-valued ] binary-op ] each-derived-op
 
-: non-nan-info? ( info -- ? )
-    {
-        [ class>> float classes-intersect? not ]
-        [ { [ literal?>> ] [ literal>> dup real? [ fp-nan? not ] [ drop f ] if ] } 1&& ]
-    } 1|| ;
-
 :: (comparison-constraints) ( in1 in2 op -- constraint )
     in1 value-info interval>> :> i1
     in2 value-info interval>> :> i2
     in1 i1 i2 op assumption is-in-interval
     in2 i2 i1 op swap-comparison assumption is-in-interval
-    2array ;
+    in1 is-non-nan
+    in2 is-non-nan
+    4array ;
 
 :: (false-float-comparison-constraints) ( in1 in2 op -- constraint )
     in1 value-info :> info1
@@ -237,21 +268,29 @@ comparison-ops
 
 ! Remove redundant comparisons
 : fold-comparison ( info1 info2 word -- info )
-    [ [ interval>> ] bi@ ] dip interval-comparison {
-        { incomparable [ object-info ] }
-        { t [ t <literal-info> ] }
-        { f [ f <literal-info> ] }
+    3dup [ [ interval>> ] bi@ ] dip interval-comparison {
+        { incomparable [ 3drop object-info ] }
+        { t [
+            drop [ non-nan-info? ] both?
+            [ t <literal-info> ] [ object-info ] if
+        ] }
+        { f [ 3drop f <literal-info> ] }
     } case ;
 
 : fold-comparison-values ( in1 in2 word -- info )
-    3dup [ [ value-info ] bi@ ] dip fold-comparison
-    dup literal?>> [ 3nip ] [
-        drop
-        [ 2dup [ value-info class>> real class<= ] both? ] dip swap [
-            [ [ value-non-nan-interval ] bi@ ] dip interval-comparison
-            f eq? [ f <literal-info> ] [ object-info ] if
-        ] [ 3drop object-info ] if
-    ] if ;
+    3dup [ [ value-info interval>> ] bi@ ] dip interval-comparison {
+        { t [
+            drop [ value-non-nan? ] both?
+            [ t <literal-info> ] [ object-info ] if
+        ] }
+        { f [ 3drop f <literal-info> ] }
+        { incomparable [
+            [ 2dup [ value-info class>> real class<= ] both? ] dip swap [
+                [ [ value-non-nan-interval ] bi@ ] dip interval-comparison
+                f eq? [ f <literal-info> ] [ object-info ] if
+            ] [ 3drop object-info ] if
+        ] }
+    } case ;
 
 comparison-ops [
     [ dup '[ [ _ fold-comparison ] "outputs" set-word-prop ] each-derived-op ]
@@ -332,11 +371,24 @@ generic-comparison-ops [
 ] "outputs" set-word-prop
 
 : truncate-endpoint ( endpoint -- endpoint' )
-    first dup { -1/0. 1/0. } member? [ f ] [ truncate >integer t ] if 2array ;
+    first dup fp-infinity? [ f ] [ truncate >integer t ] if 2array ;
 
-: truncate-interval ( interval -- interval' )
-    dup interval? [
+: truncate-interval ( info -- interval' )
+    dup interval>> dup interval? [
         [ from>> truncate-endpoint ] [ to>> truncate-endpoint ] bi <interval>
+        swap dup class>> float classes-intersect? [
+            dup non-nan-info? not
+            swap interval>> [ from>> first fp-infinity? ] [ to>> first fp-infinity? ] bi or or
+            [ 0 [a,a] interval-union ] when
+        ] [ drop ] if
+    ] [ nip ] if ;
+
+: float-endpoint ( endpoint -- endpoint' )
+    first >float t 2array ;
+
+: float-interval ( interval -- interval' )
+    dup interval? [
+        [ from>> float-endpoint ] [ to>> float-endpoint ] bi <interval>
     ] when ;
 
 AL{
@@ -350,31 +402,37 @@ AL{
     { >bignum bignum }
     { float>bignum bignum }
 } [
-    '[ _ swap interval>> truncate-interval <class/interval-info> ] "outputs" set-word-prop
+    '[ _ swap truncate-interval <class/interval-info> ] "outputs" set-word-prop
 ] assoc-each
 
 AL{
     { >float float }
     { bignum>float float }
 } [
-    '[ _ swap interval>> <class/interval-info> ] "outputs" set-word-prop
+    '[ _ swap interval>> float-interval <class/interval-info> ] "outputs" set-word-prop
 ] assoc-each
 
 \ >integer [
-    integer swap interval>> truncate-interval
+    integer swap truncate-interval
     normalize-integer-result <class/interval-info>
 ] "outputs" set-word-prop
 
 ! For these we limit the output interval
-AL{
-    { fixnum>bignum bignum }
-    { fixnum>float float }
-} [
-    '[
-        _ swap interval>> fixnum-interval interval-intersect
-        <class/interval-info>
-    ] "outputs" set-word-prop
-] assoc-each
+\ fixnum>bignum [
+    bignum swap interval>> fixnum-interval interval-intersect
+    <class/interval-info>
+] "outputs" set-word-prop
+
+\ fixnum>float [
+    float swap interval>> fixnum-interval interval-intersect
+    float-interval <class/interval-info>
+] "outputs" set-word-prop
+
+{ >float fixnum>float bignum>float } [
+    [
+        swap value-non-nan? [ is-non-nan ] [ drop f ] if
+    ] "constraints" set-word-prop
+] each
 
 AL{
     { >array array }
@@ -480,11 +538,17 @@ AL{
 \ fsqrt { float } "default-output-classes" set-word-prop
 
 ! Find a less repetitive way of doing this
+: float-minmax-output ( info1 info2 quot -- info )
+    over non-nan-info? [
+        [ [ interval>> ] bi@ ] dip call
+        float swap <class/interval-info>
+    ] [ 3drop float <class-info> ] if ; inline
+
 \ float-min { float float } "input-classes" set-word-prop
-\ float-min [ interval-min ] [ float-valued ] binary-op
+\ float-min [ [ interval-min ] float-minmax-output ] "outputs" set-word-prop
 
 \ float-max { float float } "input-classes" set-word-prop
-\ float-max [ interval-max ] [ float-valued ] binary-op
+\ float-max [ [ interval-max ] float-minmax-output ] "outputs" set-word-prop
 
 \ fixnum-min { fixnum fixnum } "input-classes" set-word-prop
 \ fixnum-min [ interval-min ] [ fixnum-valued ] binary-op
