@@ -69,9 +69,8 @@ IN: compiler.tree.propagation.recursive
     out-d>> set-value-infos ;
 
 M: #recursive propagate-around ( #recursive -- )
-    constraints [ H{ } clone suffix ] change
     [
-        constraints [ but-last H{ } clone suffix ] change
+        constraints [ H{ } clone suffix ] change
 
         child>>
         [ first compute-copy-equiv ]

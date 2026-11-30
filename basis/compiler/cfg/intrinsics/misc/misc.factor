@@ -14,8 +14,11 @@ IN: compiler.cfg.intrinsics.misc
     node-input-infos first2 [ class>> fixnum class<= ] both?
     [ [ cc= ^^compare-integer ] binary-op ] [ [ cc= ^^compare ] binary-op ] if ;
 
+: literal-integer-info ( info -- n/f )
+    literal>> dup integer? [ drop f ] unless ; inline
+
 : emit-special-object ( block node -- block' )
-    [ node-input-infos first literal>> ]
+    [ node-input-infos first literal-integer-info ]
     [
         ds-drop
         vm-special-object-offset ^^vm-field
@@ -23,7 +26,7 @@ IN: compiler.cfg.intrinsics.misc
     ] [ emit-primitive ] ?if ;
 
 : emit-set-special-object ( block node -- block' )
-    [ node-input-infos second literal>> ]
+    [ node-input-infos second literal-integer-info ]
     [
         ds-drop
         [ ds-pop ] dip vm-special-object-offset ##set-vm-field,
@@ -33,13 +36,13 @@ IN: compiler.cfg.intrinsics.misc
     cells "context-objects" context offset-of + ;
 
 : emit-context-object ( block node -- block' )
-    [ node-input-infos first literal>> ] [
+    [ node-input-infos first literal-integer-info ] [
         "ctx" vm offset-of ^^vm-field
         ds-drop swap context-object-offset cell /i 0 ^^slot-imm ds-push
     ] [ emit-primitive ] ?if ;
 
 : emit-set-context-object ( block node -- block' )
-    [ node-input-infos second literal>> dup integer? [ drop f ] unless ] [
+    [ node-input-infos second literal-integer-info ] [
         ds-drop ds-pop
         "ctx" vm offset-of ^^vm-field
         rot context-object-offset cell /i 0 ##set-slot-imm,

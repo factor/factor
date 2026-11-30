@@ -1,6 +1,6 @@
 ! Copyright (C) 2009, 2011 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors assocs compiler.cfg.def-use compiler.cfg.dominance
+USING: accessors assocs compiler.cfg.def-use
 compiler.cfg.instructions compiler.cfg.liveness
 compiler.cfg.parallel-copy compiler.cfg.rpo compiler.cfg.ssa.cssa
 compiler.cfg.ssa.destruction.coalescing compiler.cfg.ssa.destruction.leaders

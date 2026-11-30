@@ -5,14 +5,14 @@ IN: compiler.cfg.loop-detection.tests
 
 { V{ 0 } { 1 } } [
     V{ } 0 insns>block V{ } 1 insns>block [ connect-bbs ] keep
-    f f <natural-loop> [ process-loop-block ] keep
+    f <natural-loop> [ process-loop-block ] keep
     blocks>> members
     [ [ number>> ] map ] bi@
 ] unit-test
 
 ! process-loop-ends
 { } [
-    f f <natural-loop> process-loop-ends
+    f <natural-loop> process-loop-ends
 ] unit-test
 
 

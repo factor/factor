@@ -13,7 +13,7 @@ HELP: emit-gc-roots
 { $values
   { "seqs" "a sequence of sequences" }
   { "n" "maximum number of spill slots" }
-} { $description "Emits the sequences of spill slots as a sequence of " { $link t } " and " { $link f } " values to the current make sequence." } ;
+} { $description "Emits the sequences of spill slots as packed bitmap bytes to the current make sequence." } ;
 
 HELP: emit-uint
 { $values { "n" integer } }

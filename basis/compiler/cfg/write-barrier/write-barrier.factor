@@ -46,7 +46,7 @@ M: ##write-barrier-imm eliminate-write-barrier
     src>> needs-write-barrier? ;
 
 M: gc-map-insn eliminate-write-barrier
-    fresh-allocations get clear-set ;
+    drop fresh-allocations get clear-set t ;
 
 M: ##copy eliminate-write-barrier
     [ src>> resolve-copy ] [ dst>> ] bi copies get set-at t ;

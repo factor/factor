@@ -167,7 +167,6 @@ TUPLE: slp-tree pair opcode children ;
                     ] when
                 ] each ] each
                 cfg [ uses vectorize-slp-block ] simple-optimization
-                cfg cfg-changed
             ] if
         ] when
     ] when ;

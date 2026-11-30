@@ -3,7 +3,7 @@ combinators compiler.cfg compiler.cfg.builder
 compiler.cfg.builder.alien compiler.cfg.builder.alien.params
 compiler.cfg.builder.blocks compiler.cfg.instructions
 compiler.cfg.registers compiler.cfg.stacks compiler.errors
-compiler.test compiler.tree.builder compiler.tree.optimizer compiler.units
+compiler.test compiler.tree compiler.tree.builder compiler.tree.optimizer compiler.units
 continuations definitions
 cpu.architecture cpu.x86.assembler cpu.x86.assembler.operands
 cpu.arm.64.assembler.registers kernel layouts literals make namespaces
@@ -56,7 +56,7 @@ QUALIFIED-WITH: cpu.riscv.32.assembler.registers rv32
     }
 } [
     <basic-block> dup set-basic-block
-    \ dummy-callback build-tree optimize-tree 3 swap nth child>>
+    \ dummy-callback build-tree optimize-tree [ #alien-callback? ] find nip child>>
     [ emit-callback-body drop ] V{ } make
 ] cfg-unit-test
 

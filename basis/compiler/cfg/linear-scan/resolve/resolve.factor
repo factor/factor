@@ -8,6 +8,7 @@ compiler.cfg.predecessors compiler.cfg.registers
 compiler.cfg.register-allocation.rematerialization
 compiler.cfg.rpo compiler.cfg.utilities cpu.architecture kernel
 make namespaces sequences ;
+FROM: sets => members ;
 IN: compiler.cfg.linear-scan.resolve
 
 TUPLE: location
@@ -101,7 +102,7 @@ SYMBOL: temp-locations
 
 : resolve-block-data-flow ( bb -- )
     dup kill-block?>> [ drop ] [
-        dup successors>> [ resolve-edge-data-flow ] with each
+        dup successors>> members [ resolve-edge-data-flow ] with each
     ] if ;
 
 : resolve-data-flow ( cfg -- )

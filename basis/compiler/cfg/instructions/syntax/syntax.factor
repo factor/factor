@@ -62,12 +62,6 @@ TUPLE: insn-slot-spec type name rep ;
 : foldable-insn-word ( -- word )
     "foldable-insn" "compiler.cfg.instructions" lookup-word ;
 
-: insn-effect ( word -- effect )
-    boa-effect in>> but-last { } <effect> ;
-
-: uses-vregs? ( specs -- ? )
-    [ type>> { def use temp } member-eq? ] any? ;
-
 : define-insn-tuple ( class superclass specs -- )
     [ name>> ] map "insn#" suffix define-tuple-class ;
 

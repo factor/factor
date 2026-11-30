@@ -38,12 +38,6 @@ SYMBOL: active-intervals
 : add-active ( live-interval -- )
     dup active-intervals-for push ;
 
-: delete-active ( live-interval -- )
-    dup active-intervals-for remove-eq! drop ;
-
-: assign-free-register ( new registers -- )
-    pop >>reg add-active ;
-
 SYMBOL: inactive-intervals
 
 : inactive-intervals-for ( live-interval -- seq )
@@ -51,9 +45,6 @@ SYMBOL: inactive-intervals
 
 : add-inactive ( live-interval -- )
     dup inactive-intervals-for push ;
-
-: delete-inactive ( live-interval -- )
-    dup inactive-intervals-for remove-eq! drop ;
 
 SYMBOL: handled-intervals
 

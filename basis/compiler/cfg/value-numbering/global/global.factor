@@ -193,8 +193,9 @@ PRIVATE>
     dup post-order length 1 <= [ drop f ] [
         dup needs-predecessors
         dup post-order [ kill-block?>> ] any?
-        [ dup needs-dominance ] unless
-        [
+        [ [ dup needs-dominance ] unless ] keep
+        '[
+            _ has-kill-blocks? set
             dup determine-value-numbers
             compute-congruence-classes
             dup compute-candidates
@@ -202,9 +203,7 @@ PRIVATE>
             ! propagate them through availability analysis.
             candidate-vns get assoc-empty? [ drop f ] [
                 dup record-candidate-defs
-                dup post-order [ kill-block?>> ] any?
-                dup has-kill-blocks? set
-                [ dup compute-available-sets ] when
+                has-kill-blocks? get [ dup compute-available-sets ] when
                 eliminated? off
                 reverse-post-order [ eliminate-block ] each
                 eliminated? get

@@ -11,9 +11,6 @@ GENERIC: normalize* ( node -- node' )
 
 SYMBOL: introduction-stack
 
-: pop-introduction ( -- value )
-    introduction-stack [ unclip-last swap ] change ;
-
 : pop-introductions ( n -- values )
     introduction-stack [ swap cut* swap ] change ;
 

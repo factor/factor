@@ -39,18 +39,3 @@ HELP: box-return
 HELP: flatten-c-type
 { $values { "c-type" abstract-c-type } { "pairs" sequence } }
 { $description "pairs have shape { rep on-stack? f }" } ;
-
-HELP: stack-size
-{ $values
-  { "c-type" c-type }
-  { "n" number }
-}
-{ $description "Calculates how many bytes of stack space an instance of the C type requires." }
-{ $examples
-  { $unchecked-example
-    "USING: compiler.cfg.builder.alien.boxing prettyprint vm ;"
-    "context base-type stack-size ."
-    "144"
-  }
-}
-{ $see-also heap-size } ;

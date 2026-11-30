@@ -101,6 +101,7 @@ M: ##box-displaced-alien allocation-size* drop 5 cells ;
 :: (insert-gc-checks) ( bb bbs -- )
     bb predecessors>> bbs first predecessors<<
     bb successors>> bbs last successors<<
+    bb cfg get entry>> eq? [ bbs first cfg get entry<< ] when
     bb predecessors>> [ bb bbs first update-successors ] each
     bb successors>> [
         [ bb ] dip bbs last

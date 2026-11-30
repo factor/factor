@@ -44,12 +44,12 @@ M: vector-rep tagged>rep
     [ byte-array-offset ] dip f ##load-memory-imm, ;
 
 M:: scalar-rep rep>tagged ( dst src rep -- )
-    tagged-rep next-vreg-rep :> temp
+    int-rep next-vreg-rep :> temp
     temp src rep ##scalar>integer,
     dst temp int-rep rep>tagged ;
 
 M:: scalar-rep tagged>rep ( dst src rep -- )
-    tagged-rep next-vreg-rep :> temp
+    int-rep next-vreg-rep :> temp
     temp src int-rep tagged>rep
     dst temp rep ##integer>scalar, ;
 

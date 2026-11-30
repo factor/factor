@@ -198,10 +198,8 @@ UNION: fixed-length array byte-array string ;
 
 DEFER: value-info-intersect
 
-DEFER: (value-info-intersect)
-
 : intersect-slot ( info1 info2 -- info )
-    2dup and [ (value-info-intersect) ] [ 2drop f ] if ;
+    2dup and [ value-info-intersect ] [ or ] if ;
 
 : intersect-slots ( info1 info2 -- slots )
     [ slots>> ] bi@ {
@@ -238,10 +236,8 @@ DEFER: (value-info-intersect)
 
 DEFER: value-info-union
 
-DEFER: (value-info-union)
-
 : union-slot ( info1 info2 -- info )
-    2dup and [ (value-info-union) ] [ 2drop f ] if ;
+    2dup and [ value-info-union ] [ 2drop f ] if ;
 
 : union-slots ( info1 info2 -- slots )
     [ slots>> ] bi@
@@ -352,12 +348,6 @@ SYMBOL: value-infos
 
 : node-output-infos ( node -- seq )
     dup out-d>> [ node-value-info ] with map ;
-
-: first-literal ( #call -- obj )
-    dup in-d>> first node-value-info literal>> ;
-
-: last-literal ( #call -- obj )
-    dup out-d>> last node-value-info literal>> ;
 
 : immutable-tuple-boa? ( #call -- ? )
     dup word>> \ <tuple-boa> eq? [

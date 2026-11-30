@@ -91,7 +91,7 @@ TUPLE: #return < node in-d info ;
     #return new
         swap >>in-d ;
 
-TUPLE: #recursive < node in-d word label loop? child ;
+TUPLE: #recursive < node in-d label child ;
 
 : <#recursive> ( label inputs child -- node )
     #recursive new
