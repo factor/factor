@@ -173,6 +173,71 @@ void factor_vm::update_word_references(
     compiled->flush_icache();
 }
 
+struct internal_vm_symbol {
+  const char* name;
+  cell addr;
+};
+
+static cell lookup_internal_vm_symbol(const char* name) {
+  static const std::vector<internal_vm_symbol> table = []() {
+    std::vector<internal_vm_symbol> syms = {
+#define PRIM_ENTRY(n) {"primitive_" #n, (cell)&factor::primitive_##n},
+        EACH_PRIMITIVE(PRIM_ENTRY)
+#undef PRIM_ENTRY
+#define ALIEN_PRIM_ENTRY(n, type, from, to)                              \
+  {"primitive_alien_" #n, (cell)&factor::primitive_alien_##n},           \
+      {"primitive_set_alien_" #n, (cell)&factor::primitive_set_alien_##n},
+            EACH_ALIEN_PRIMITIVE(ALIEN_PRIM_ENTRY)
+#undef ALIEN_PRIM_ENTRY
+                {"begin_callback", (cell)&factor::begin_callback},
+        {"delete_context", (cell)&factor::delete_context},
+        {"divide_by_zero", (cell)&factor::divide_by_zero},
+        {"end_callback", (cell)&factor::end_callback},
+        {"err_no", (cell)&factor::err_no},
+        {"factor_memcpy", (cell)&factor::factor_memcpy},
+        {"from_signed_4", (cell)&factor::from_signed_4},
+        {"from_signed_8", (cell)&factor::from_signed_8},
+        {"from_signed_cell", (cell)&factor::from_signed_cell},
+        {"from_unsigned_4", (cell)&factor::from_unsigned_4},
+        {"from_unsigned_8", (cell)&factor::from_unsigned_8},
+        {"from_unsigned_cell", (cell)&factor::from_unsigned_cell},
+        {"inline_cache_miss", (cell)&factor::inline_cache_miss},
+        {"lazy_jit_compile", (cell)&factor::lazy_jit_compile},
+        {"new_context", (cell)&factor::new_context},
+        {"overflow_fixnum_add", (cell)&factor::overflow_fixnum_add},
+        {"overflow_fixnum_multiply", (cell)&factor::overflow_fixnum_multiply},
+        {"overflow_fixnum_subtract", (cell)&factor::overflow_fixnum_subtract},
+        {"reset_context", (cell)&factor::reset_context},
+        {"set_err_no", (cell)&factor::set_err_no},
+        {"to_cell", (cell)&factor::to_cell},
+        {"to_fixnum", (cell)&factor::to_fixnum},
+        {"to_signed_4", (cell)&factor::to_signed_4},
+        {"to_signed_8", (cell)&factor::to_signed_8},
+        {"to_unsigned_4", (cell)&factor::to_unsigned_4},
+        {"to_unsigned_8", (cell)&factor::to_unsigned_8},
+        {"undefined_symbol", (cell)&factor::undefined_symbol},
+#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
+        {"trampoline", (cell)&factor::trampoline},
+        {"trampoline2", (cell)&factor::trampoline2},
+#endif
+    };
+    std::sort(syms.begin(), syms.end(),
+              [](const internal_vm_symbol& a, const internal_vm_symbol& b) {
+                return strcmp(a.name, b.name) < 0;
+              });
+    return syms;
+  }();
+
+  auto it = std::lower_bound(
+      table.begin(), table.end(), name,
+      [](const internal_vm_symbol& entry, const char* key) {
+        return strcmp(entry.name, key) < 0;
+      });
+  if (it != table.end() && strcmp(it->name, name) == 0)
+    return it->addr;
+  return 0;
+}
+
 // Look up an external library symbol referenced by a compiled code block
 cell factor_vm::compute_dlsym_address(array* parameters,
                                       cell index,
@@ -198,6 +263,17 @@ cell factor_vm::compute_dlsym_address(array* parameters,
   }
 
   symbol_char* name = alien_offset(symbol);
+
+  if (d == NULL) {
+    cell internal = lookup_internal_vm_symbol(name);
+    if (internal) {
+      cell sym = toc ? FUNCTION_TOC_POINTER(internal)
+                     : FUNCTION_CODE_POINTER(internal);
+      if (startup_dlsym_cache)
+        startup_dlsym_cache->insert(symbol, handle, toc, sym);
+      return sym;
+    }
+  }
 
   // dlsym walks the dyld export trie on every call, and the same handful of
   // symbols are re-resolved for every code block that references them.

@@ -181,8 +181,9 @@ void code_heap::free(code_block* compiled) {
   cell line = (addr - allocator->start) / data_alignment;
   cell word = line / mark_bits_granularity;
   cell mask = ~((cell)1 << (line & mark_bits_mask));
-  nursery_bits[word] &= mask;
-  aging_bits[word] &= mask;
+  // Keep nursery_bits/aging_bits set until the next GC clears the remembered
+  // sets so rapid PIC churn reusing this address does not append duplicates.
+  // visit_code_heap_roots skips blocks where free_p() is true.
   block_starts[word] &= mask;
   invalidate_callsite_cache();
   // Writes a free-list header into the MAP_JIT code heap.

@@ -2,7 +2,7 @@
 
 namespace factor {
 
-static cell search_lookup_alist(cell table, cell klass) {
+static inline cell search_lookup_alist(cell table, cell klass) {
   array* elements = untag<array>(table);
   for (fixnum index = array_capacity(elements) - 2; index >= 0; index -= 2) {
     if (array_nth(elements, index) == klass)
@@ -11,7 +11,7 @@ static cell search_lookup_alist(cell table, cell klass) {
   return false_object;
 }
 
-static cell search_lookup_hash(cell table, cell klass, cell hashcode) {
+static inline cell search_lookup_hash(cell table, cell klass, cell hashcode) {
   array* buckets = untag<array>(table);
   cell bucket = array_nth(buckets, hashcode & (array_capacity(buckets) - 1));
   if (TAG(bucket) == ARRAY_TYPE)
@@ -19,19 +19,18 @@ static cell search_lookup_hash(cell table, cell klass, cell hashcode) {
   return bucket;
 }
 
-static cell nth_superclass(tuple_layout* layout, fixnum echelon) {
+static inline cell nth_superclass(tuple_layout* layout, fixnum echelon) {
   cell* ptr = (cell*)(layout + 1);
   return ptr[echelon * 2];
 }
 
-static cell nth_hashcode(tuple_layout* layout, fixnum echelon) {
+static inline cell nth_hashcode(tuple_layout* layout, fixnum echelon) {
   cell* ptr = (cell*)(layout + 1);
   return ptr[echelon * 2 + 1];
 }
 
-cell factor_vm::lookup_tuple_method(cell obj, cell methods) {
-  tuple_layout* layout = untag<tuple_layout>(untag<tuple>(obj)->layout);
-
+static inline cell lookup_tuple_method_layout(tuple_layout* layout,
+                                              cell methods) {
   array* echelons = untag<array>(methods);
 
   fixnum echelon = std::min(untag_fixnum(layout->echelon),
@@ -53,26 +52,48 @@ cell factor_vm::lookup_tuple_method(cell obj, cell methods) {
     echelon--;
   }
 
-  critical_error("Cannot find tuple method", methods);
   return false_object;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline, cold))
+#endif
+static void mega_cache_miss_not_found(factor_vm* vm, cell cache, cell klass,
+                                      cell methods, context* current_ctx,
+                                      cell* new_ds) {
+  critical_error("Cannot find tuple method", methods);
+  vm->update_method_cache(cache, klass, false_object);
+  current_ctx->datastack = (cell)new_ds;
+  *new_ds = false_object;
+}
+
+cell factor_vm::lookup_tuple_method(cell obj, cell methods) {
+  tuple_layout* layout = untag<tuple_layout>(untag<tuple>(obj)->layout);
+  cell result = lookup_tuple_method_layout(layout, methods);
+  if (FACTOR_UNLIKELY(!to_boolean(result)))
+    critical_error("Cannot find tuple method", methods);
+  return result;
 }
 
 cell factor_vm::lookup_method(cell obj, cell methods) {
   cell tag = TAG(obj);
   cell method = array_nth(untag<array>(methods), tag);
 
-  if (tag == TUPLE_TYPE) {
-    if (TAG(method) == ARRAY_TYPE)
-      return lookup_tuple_method(obj, method);
-    return method;
+  if (tag == TUPLE_TYPE && TAG(method) == ARRAY_TYPE) {
+    method = lookup_tuple_method_layout(
+        untag<tuple_layout>(untag<tuple>(obj)->layout), method);
+    if (FACTOR_UNLIKELY(!to_boolean(method)))
+      critical_error("Cannot find tuple method", methods);
   }
   return method;
 }
 
 void factor_vm::primitive_lookup_method() {
-  cell methods = ctx->pop();
-  cell obj = ctx->pop();
-  ctx->push(lookup_method(obj, methods));
+  cell* ds = (cell*)ctx->datastack;
+  cell methods = ds[0];
+  cell obj = ds[-1];
+  ctx->datastack = (cell)(ds - 1);
+  ds[-1] = lookup_method(obj, methods);
 }
 
 cell factor_vm::object_class(cell obj) {
@@ -82,7 +103,7 @@ cell factor_vm::object_class(cell obj) {
   return tag_fixnum(tag);
 }
 
-static cell method_cache_hashcode(cell klass, array* array) {
+static inline cell method_cache_hashcode(cell klass, array* array) {
   cell capacity = (array_capacity(array) >> 1) - 1;
   return ((klass >> TAG_BITS) & capacity) << 1;
 }
@@ -90,24 +111,52 @@ static cell method_cache_hashcode(cell klass, array* array) {
 void factor_vm::update_method_cache(cell cache, cell klass, cell method) {
   array* cache_elements = untag<array>(cache);
   cell hashcode = method_cache_hashcode(klass, cache_elements);
-  set_array_nth(cache_elements, hashcode, klass);
-  set_array_nth(cache_elements, hashcode + 1, method);
+  // hashcode is always even and array data starts at a 2*cell-aligned address,
+  // so slot[0] and slot[1] always reside on the same 256-byte card.
+  cell* slot = &cache_elements->data()[hashcode];
+  slot[0] = klass;
+  slot[1] = method;
+  write_barrier(slot);
 }
 
 void factor_vm::primitive_mega_cache_miss() {
   dispatch_stats.megamorphic_cache_misses++;
 
-  cell cache = ctx->pop();
-  fixnum index = untag_fixnum(ctx->pop());
-  cell methods = ctx->pop();
+  context* current_ctx = ctx;
+  cell* ds = (cell*)current_ctx->datastack;
+  cell cache = ds[0];
+  fixnum index = untag_fixnum(ds[-1]);
+  cell methods = ds[-2];
+  cell object = (ds - 3)[-index];
 
-  cell object = ((cell*)ctx->datastack)[-index];
-  cell klass = object_class(object);
-  cell method = lookup_method(object, methods);
+  cell tag = TAG(object);
+  cell method = array_nth(untag<array>(methods), tag);
+  cell klass;
+  if (tag == TUPLE_TYPE) {
+    klass = untag<tuple>(object)->layout;
+    if (TAG(method) == ARRAY_TYPE) {
+      cell tuple_methods = method;
+      method = lookup_tuple_method_layout(untag<tuple_layout>(klass), tuple_methods);
+      if (FACTOR_UNLIKELY(!to_boolean(method))) {
+        mega_cache_miss_not_found(this, cache, klass, tuple_methods,
+                                  current_ctx, ds - 2);
+        return;
+      }
+    }
+  } else {
+    klass = tag_fixnum(tag);
+  }
 
-  update_method_cache(cache, klass, method);
+  array* cache_elements = untag<array>(cache);
+  cell hashcode = method_cache_hashcode(klass, cache_elements);
+  cell* slot = &cache_elements->data()[hashcode];
+  slot[0] = klass;
+  slot[1] = method;
+  write_barrier(slot);
 
-  ctx->push(method);
+  cell* new_ds = ds - 2;
+  current_ctx->datastack = (cell)new_ds;
+  *new_ds = method;
 }
 
 void factor_vm::primitive_reset_dispatch_stats() {
