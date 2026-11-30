@@ -99,7 +99,12 @@ IN: compiler.tree.propagation.known-words
     ] "outputs" set-word-prop ;
 
 { bitnot fixnum-bitnot bignum-bitnot } [
-    [ interval-bitnot ] [ integer-valued ] unary-op
+    [
+        dup class>> integer classes-intersect? [
+            [ unary-op-class ] [ [ interval-bitnot ] unary-op-interval ] bi
+            integer-valued <class/interval-info>
+        ] [ drop object-info ] if
+    ] "outputs" set-word-prop
 ] each
 
 \ abs [ interval-abs ] [ may-overflow real-valued ] unary-op
@@ -200,7 +205,9 @@ AL{
 
 :: comparison-constraints ( in1 in2 out op -- constraint )
     in1 in2 op (comparison-constraints) out t-->
-    in1 in2 op negate-comparison (comparison-constraints) out f--> 2array ;
+    in1 in2 [ value-info class>> float classes-intersect? not ] both? [
+        in1 in2 op negate-comparison (comparison-constraints) out f--> 2array
+    ] [ 1array ] if ;
 
 : define-comparison-constraints ( word op -- )
     '[ _ comparison-constraints ] "constraints" set-word-prop ;
@@ -282,8 +289,17 @@ generic-comparison-ops [
     } 2&& maybe-or-never
 ] "outputs" set-word-prop
 
+: truncate-endpoint ( endpoint -- endpoint' )
+    first dup { -1/0. 1/0. } member? [ f ] [ truncate >integer t ] if 2array ;
+
+: truncate-interval ( interval -- interval' )
+    dup interval? [
+        [ from>> truncate-endpoint ] [ to>> truncate-endpoint ] bi <interval>
+    ] when ;
+
 AL{
     { >fixnum fixnum }
+    { float>fixnum fixnum }
     { bignum>fixnum fixnum }
     { bignum>fixnum-strict fixnum }
     { integer>fixnum fixnum }
@@ -291,16 +307,20 @@ AL{
 
     { >bignum bignum }
     { float>bignum bignum }
+} [
+    '[ _ swap interval>> truncate-interval <class/interval-info> ] "outputs" set-word-prop
+] assoc-each
 
+AL{
     { >float float }
     { bignum>float float }
-
 } [
     '[ _ swap interval>> <class/interval-info> ] "outputs" set-word-prop
 ] assoc-each
 
 \ >integer [
-    integer swap interval>> normalize-integer-result <class/interval-info>
+    integer swap interval>> truncate-interval
+    normalize-integer-result <class/interval-info>
 ] "outputs" set-word-prop
 
 ! For these we limit the output interval

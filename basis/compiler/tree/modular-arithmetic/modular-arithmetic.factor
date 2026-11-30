@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2009 Slava Pestov, Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien.accessors assocs combinators
+USING: accessors alien.accessors assocs classes.algebra combinators
 combinators.short-circuit compiler.tree
 compiler.tree.combinators compiler.tree.def-use.simplified
 compiler.tree.late-optimizations compiler.tree.propagation.info
@@ -72,11 +72,21 @@ M: #push compute-modular-candidates*
 : small-shift? ( interval -- ? )
     0 cell-bits tag-bits get - 1 - [a,b] interval-subset? ;
 
+: integer-inputs? ( #call -- ? )
+    node-input-infos [ class>> integer class<= ] all? ;
+
 : modular-word? ( #call -- ? )
-    dup word>> { shift fixnum-shift bignum-shift } member-eq?
-    [ node-input-infos second interval>> small-shift? ]
-    [ word>> "modular-arithmetic" word-prop ]
-    if ;
+    dup word>> {
+        { [ dup { shift fixnum-shift bignum-shift } member-eq? ] [
+            drop dup integer-inputs?
+            [ node-input-infos second interval>> small-shift? ]
+            [ drop f ] if
+        ] }
+        { [ dup { bitand bitor bitxor bitnot } member-eq? ] [
+            drop integer-inputs?
+        ] }
+        [ nip "modular-arithmetic" word-prop ]
+    } cond ;
 
 : output-candidate ( #call -- )
     out-d>> first [ modular-value ] [ fixnum-value ] bi ;
@@ -84,13 +94,13 @@ M: #push compute-modular-candidates*
 : low-order-word? ( #call -- ? )
     word>> "low-order" word-prop ;
 
-: input-candidiate ( #call -- )
+: input-candidate ( #call -- )
     in-d>> first modular-value ;
 
 M: #call compute-modular-candidates*
     {
         { [ dup modular-word? ] [ output-candidate ] }
-        { [ dup low-order-word? ] [ input-candidiate ] }
+        { [ dup low-order-word? ] [ input-candidate ] }
         [ drop ]
     } cond ;
 
@@ -135,9 +145,12 @@ M: #push optimize-modular-arithmetic*
     dup { [ out-d>> first modular-value? ] [ literal>> real? ] } 1&&
     [ [ >fixnum ] change-literal ] when ;
 
+: modular-fixnum-value? ( value -- ? )
+    { [ modular-value? ] [ fixnum-value? ] } 1&& ;
+
 : redundant->fixnum? ( #call -- ? )
     in-d>> first actually-defined-by
-    [ value>> { [ modular-value? ] [ fixnum-value? ] } 1&& ] all? ;
+    [ value>> modular-fixnum-value? ] all? ;
 
 : optimize->fixnum ( #call -- nodes )
     dup redundant->fixnum? [ drop f ] when ;
@@ -154,16 +167,12 @@ MEMO: fixnum-coercion ( flags -- nodes )
     [ [ ] [ >fixnum ] ? ] map shallow-spread>quot
     '[ _ call ] splice-quot ;
 
-: modular-value-info ( #call -- alist )
-    [ in-d>> ] [ out-d>> ] bi append
-    fixnum <class-info> '[ _ ] map>alist ;
-
 : optimize-modular-op ( #call -- nodes )
     dup out-d>> first modular-value? [
         [ in-d>> ] [ word>> integer-op-input-classes ] [ ] tri
         [
             [
-                [ actually-defined-by [ value>> modular-value? ] all? ]
+                [ actually-defined-by [ value>> modular-fixnum-value? ] all? ]
                 [ fixnum eq? ]
                 bi* or
             ] 2map fixnum-coercion
@@ -171,7 +180,7 @@ MEMO: fixnum-coercion ( flags -- nodes )
     ] when ;
 
 : optimize-low-order-op ( #call -- nodes )
-    dup in-d>> first actually-defined-by [ value>> fixnum-value? ] all? [
+    dup in-d>> first actually-defined-by [ value>> modular-fixnum-value? ] all? [
         [ ] [ in-d>> first ] [ info>> ] tri
         [ drop fixnum <class-info> ] change-at
     ] when ;

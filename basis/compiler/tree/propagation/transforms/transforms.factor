@@ -71,17 +71,23 @@ IN: compiler.tree.propagation.transforms
 : all-ones? ( n -- ? ) dup 1 + bitand zero? ; inline
 
 : redundant-bitand? ( value1 value2 -- ? )
-    [ interval>> ] [ literal>> ] bi* {
-        [ nip integer? ]
-        [ nip all-ones? ]
-        [ [0,b] interval-subset? ]
+    {
+        [ drop class>> integer class<= ]
+        [ [ interval>> ] [ literal>> ] bi* {
+            [ nip integer? ]
+            [ nip all-ones? ]
+            [ [0,b] interval-subset? ]
+        } 2&& ]
     } 2&& ;
 
 : zero-bitand? ( value1 value2 -- ? )
-    [ interval>> ] [ literal>> ] bi* {
-        [ nip integer? ]
-        [ nip bitnot all-ones? ]
-        [ 0 swap bitnot [a,b] interval-subset? ]
+    {
+        [ drop class>> integer class<= ]
+        [ [ interval>> ] [ literal>> ] bi* {
+            [ nip integer? ]
+            [ nip bitnot all-ones? ]
+            [ 0 swap bitnot [a,b] interval-subset? ]
+        } 2&& ]
     } 2&& ;
 
 {
@@ -167,7 +173,7 @@ IN: compiler.tree.propagation.transforms
     [
         in-d>> first2 [ value-info ] bi@ {
             [ drop class>> integer class<= ]
-            [ drop interval>> 0 [a,a] interval>= ]
+            [ drop interval>> 0 [a,a] interval>= t eq? ]
             [ nip literal>> integer? ]
             [ nip literal>> power-of-2? ]
         } 2&& [ [ log2 neg shift ] ] [ f ] if
@@ -363,8 +369,10 @@ M\ sets:set intersect [ intersect-quot ] 1 define-partial-eval
 M\ sets:set intersects? [ intersects?-quot ] 1 define-partial-eval
 
 : bit-quot ( #call -- quot/f )
-    in-d>> second value-info interval>> 0 fixnum-bits [a,b] interval-subset?
-    [ [ integer>fixnum ] dip fixnum-bit? ] f ? ;
+    in-d>> second value-info {
+        [ class>> integer class<= ]
+        [ interval>> 0 fixnum-bits [a,b) interval-subset? ]
+    } 1&& [ [ integer>fixnum ] dip fixnum-bit? ] f ? ;
 
 \ bit? [ bit-quot ] "custom-inlining" set-word-prop
 
@@ -405,8 +413,17 @@ M\ sets:set intersects? [ intersects?-quot ] 1 define-partial-eval
     { [ value-info-state? ] [ literal?>> ] [ class>> integer class<= ] } 1&& ;
 
 ! Resize-sequences to existing length can be optimized out
-{ resize-array resize-string resize-byte-array } [
-    in-d>> first2 [ value-info ] bi@ slots>> ?first
-    { [ [ constant-number-info? ] both? ] [ [ literal>> ] bi@ = ] } 2&&
-    [ [ nip ] ] [ f ] if
-] [ "custom-inlining" set-word-prop ] curry each
+{
+    { resize-array array }
+    { resize-string string }
+    { resize-byte-array byte-array }
+} [
+    '[
+        in-d>> first2 [ value-info ] bi@
+        dup class>> _ class<= [
+            slots>> ?first
+            { [ [ constant-number-info? ] both? ] [ [ literal>> ] bi@ = ] } 2&&
+            [ [ nip ] ] [ f ] if
+        ] [ 2drop f ] if
+    ] "custom-inlining" set-word-prop
+] assoc-each

@@ -4,8 +4,8 @@ USING: accessors arrays assocs classes classes.tuple
 classes.tuple.private combinators compiler.tree
 compiler.tree.escape-analysis.allocations
 compiler.tree.escape-analysis.nodes
-compiler.tree.propagation.info kernel math namespaces sequences
-slots.private ;
+compiler.tree.propagation.info kernel locals math namespaces
+sequences sets slots.private ;
 IN: compiler.tree.escape-analysis.simple
 
 M: #declare escape-analysis* drop ;
@@ -17,15 +17,19 @@ M: #renaming escape-analysis* inputs/outputs copy-values ;
 : declared-class ( value -- class/f )
     next-node get dup #declare? [ declaration>> at ] [ 2drop f ] if ;
 
+:: (record-param-allocation) ( value class visited -- )
+    class immutable-tuple-class? class visited in? not and [
+        class value set-value-class
+        class visited adjoin
+        class all-slots [
+            [ <slot-value> dup ] [ class>> ] bi*
+            visited (record-param-allocation)
+        ] map value record-allocation
+        class visited delete
+    ] [ value unknown-allocation ] if ;
+
 : record-param-allocation ( value class -- )
-    dup immutable-tuple-class? [
-        [ swap set-value-class ] [
-            all-slots [
-                [ <slot-value> dup ] [ class>> ] bi*
-                record-param-allocation
-            ] map swap record-allocation
-        ] 2bi
-    ] [ drop unknown-allocation ] if ;
+    HS{ } clone (record-param-allocation) ;
 
 M: #introduce escape-analysis*
     out-d>> [ dup declared-class record-param-allocation ] each ;
@@ -64,7 +68,7 @@ M: #push escape-analysis*
     if ;
 
 : slot-offset ( #call -- n/f )
-    dup in-d>> second node-value-info literal>> dup [ 2 - ] when ;
+    dup in-d>> second node-value-info literal>> dup integer? [ 2 - ] [ drop f ] if ;
 
 : valid-slot-offset? ( slot# in -- ? )
     over [

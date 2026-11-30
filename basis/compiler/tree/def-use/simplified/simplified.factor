@@ -68,20 +68,21 @@ M: #renaming actually-used-by*
     [ (actually-used-by) ] each ;
 
 M: #return-recursive actually-used-by*
-    [ in-d>> index ] keep
-    [ out-d>> nth (actually-used-by) ]
-    [ label>> calls>> [ node>> out-d>> nth (actually-used-by) ] with each ] 2bi ;
+    [ in-d>> indices ] keep
+    [ out-d>> nths [ (actually-used-by) ] each ]
+    [ label>> calls>> [ node>> out-d>> nths [ (actually-used-by) ] each ] with each ] 2bi ;
 
 M: #call-recursive actually-used-by*
-    [ in-d>> index ] [ label>> enter-out>> nth ] bi
-    (actually-used-by) ;
+    [ in-d>> indices ] [ label>> enter-out>> nths ] bi
+    [ (actually-used-by) ] each ;
 
 M: #enter-recursive actually-used-by*
-    [ in-d>> index ] [ out-d>> nth ] bi (actually-used-by) ;
+    [ in-d>> indices ] [ out-d>> nths ] bi [ (actually-used-by) ] each ;
 
 M: #phi actually-used-by*
-    [ phi-in-d>> [ index ] with map-find drop ] [ out-d>> nth ] bi
-    (actually-used-by) ;
+    [ phi-in-d>> ] [ out-d>> ] bi [
+        [ indices ] dip nths [ (actually-used-by) ] each
+    ] curry with each ;
 
 M: #recursive actually-used-by* 2drop ;
 
