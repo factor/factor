@@ -3,10 +3,11 @@
 
 USING: accessors classes classes.struct classes.tuple
 classes.tuple.private combinators combinators.short-circuit
-continuations generic kernel namespaces quotations sequences
-stack-checker.backend stack-checker.dependencies
-stack-checker.errors stack-checker.recursive-state
-stack-checker.values stack-checker.visitor words ;
+compiler.units continuations generic kernel namespaces
+quotations sequences stack-checker.backend
+stack-checker.dependencies stack-checker.errors
+stack-checker.recursive-state stack-checker.values
+stack-checker.visitor words ;
 
 IN: stack-checker.transforms
 
@@ -43,21 +44,28 @@ IN: stack-checker.transforms
     } cond ;
 
 : apply-transform ( word -- )
+    dup +definition+ depends-on
     [ current-word set ]
     [ "transform-quot" word-prop ]
     [ "transform-n" word-prop ] tri
     (apply-transform) ;
 
 : apply-macro ( word -- )
+    dup +definition+ depends-on
     [ current-word set ]
     [ "macro" word-prop ]
     [ "declared-effect" word-prop in>> length ] tri
     (apply-transform) ;
 
-: define-transform ( word quot n -- )
-    [ drop "transform-quot" set-word-prop ]
-    [ nip "transform-n" set-word-prop ]
-    3bi ;
+:: define-transform ( word quot n -- )
+    word "transform-quot" word-prop quot =
+    word "transform-n" word-prop n = and [
+        [
+            word quot "transform-quot" set-word-prop
+            word n "transform-n" set-word-prop
+            word changed-effect
+        ] with-compilation-unit
+    ] unless ;
 
 ! Combinators
 \ cond [ cond>quot ] 1 define-transform
