@@ -33,8 +33,8 @@ IN: compiler.cfg.linear-scan.ranges.tests
     { 0 10 } { 5 30 } intersect-range
 ] unit-test
 
-! intersect-ranges
-{ 50 f f f 11 8 f f } [
+! intersect-ranges (inputs must be sorted ascending)
+{ 50 f f f 11 8 f f 4 } [
     { { 0 10 } { 20 30 } { 40 50 } }
     { { 11 15 } { 31 35 } { 50 55 } } intersect-ranges
     { { 0 10 } { 20 30 } { 40 50 } }
@@ -44,8 +44,9 @@ IN: compiler.cfg.linear-scan.ranges.tests
     { { 11 15 } } { { 10 15 } { 16 18 } } intersect-ranges
 
     { { 4 20 } } { { 8 12 } } intersect-ranges
-    { { 9 20 } { 3 5 } } { { 0 1 } { 7 8 } } intersect-ranges
+    { { 3 5 } { 9 20 } } { { 0 1 } { 7 8 } } intersect-ranges
     { { 3 5 } } { { 7 8 } } intersect-ranges
+    { { 3 5 } { 9 20 } } { { 4 6 } } intersect-ranges
 ] unit-test
 
 ! ranges-cover?

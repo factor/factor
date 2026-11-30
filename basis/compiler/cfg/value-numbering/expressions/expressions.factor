@@ -19,7 +19,7 @@ CONSTANT: commutative-binary-insns {
 
 CONSTANT: commutative-vector-insns {
     ##add-vector ##saturated-add-vector
-    ##mul-vector ##mul-high-vector ##mul-horizontal-add-vector
+    ##mul-vector ##mul-high-vector
     ##saturated-mul-vector ##avg-vector ##dot-vector ##sad-vector
     ##and-vector ##or-vector ##xor-vector
 }

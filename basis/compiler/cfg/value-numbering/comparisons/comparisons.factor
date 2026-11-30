@@ -8,8 +8,12 @@ compiler.cfg.value-numbering.rewrite cpu.architecture kernel
 math math.order namespaces sequences vectors ;
 IN: compiler.cfg.value-numbering.comparisons
 
+: equality-cc? ( cc -- ? )
+    { cc= cc/= } member-eq? ; inline
+
 : fold-compare-imm? ( insn -- ? )
-    src1>> vreg>insn literal-insn? ;
+    [ cc>> equality-cc? ]
+    [ src1>> vreg>insn literal-insn? ] bi and ;
 
 : evaluate-compare-imm ( insn -- ? )
     [ src1>> vreg>literal ] [ src2>> ] [ cc>> ] tri
@@ -146,8 +150,11 @@ M: ##test-imm-branch rewrite
     evaluate-self-compare fold-branch ;
 
 : fold-compare? ( insn -- ? )
-    [ src1>> vreg>insn literal-insn? ]
-    [ src2>> vreg>insn literal-insn? ] bi and ; inline
+    {
+        [ cc>> equality-cc? ]
+        [ src1>> vreg>insn literal-insn? ]
+        [ src2>> vreg>insn literal-insn? ]
+    } 1&& ; inline
 
 : evaluate-compare ( insn -- ? )
     [ src1>> vreg>literal ] [ src2>> vreg>literal ] [ cc>> ] tri

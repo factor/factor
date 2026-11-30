@@ -3257,3 +3257,35 @@ cpu x86? [
         T{ ##load-integer f 1 3 }
     } 2 0 1 cell log2 2 f ##slot boa suffix value-numbering-step
 ] unit-test
+
+! ##mul-horizontal-add-vector (PMADDUBSW) is unsigned * signed, not commutative
+{
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##peek f 1 D: 1 }
+        T{ ##mul-horizontal-add-vector f 2 0 1 uchar-16-rep }
+        T{ ##mul-horizontal-add-vector f 3 1 0 uchar-16-rep }
+    }
+} [
+    {
+        T{ ##peek f 0 D: 0 }
+        T{ ##peek f 1 D: 1 }
+        T{ ##mul-horizontal-add-vector f 2 0 1 uchar-16-rep }
+        T{ ##mul-horizontal-add-vector f 3 1 0 uchar-16-rep }
+    } value-numbering-step
+] unit-test
+
+! Ordering ##compare on literals must not crash fold-compare?
+{
+    {
+        T{ ##load-reference f 0 "a" }
+        T{ ##load-reference f 1 "b" }
+        T{ ##compare f 2 0 1 cc<= }
+    }
+} [
+    {
+        T{ ##load-reference f 0 "a" }
+        T{ ##load-reference f 1 "b" }
+        T{ ##compare f 2 0 1 cc<= }
+    } value-numbering-step
+] unit-test

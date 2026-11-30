@@ -82,8 +82,14 @@ M: arm.64 %load-immediate
         ] if
     ] if ;
 
+: use-reference-pool? ( -- ? )
+    reference-literal-table get [ literal-pool-within-range? ] [ f ] if ; inline
+
+: use-dlsym-pool? ( -- ? )
+    dlsym-literal-table get [ literal-pool-within-range? ] [ f ] if ; inline
+
 : %load-reference-pool ( DST obj -- )
-    reference-literal-table get [
+    use-reference-pool? [
         [ 0 LDR ] [ rc-relative-arm-b.cond/ldr rel-reference-literal ] bi*
     ] [
         swap (LDR=) rel-literal
@@ -904,7 +910,7 @@ M: arm.64 %store-memory or* [ (%memory) ] keep STR* ;
 M: arm.64 %store-memory-imm or* [ temp memory-offset ] keep STR* ;
 
 M:: arm.64 %alien-global ( DST symbol library -- )
-    dlsym-literal-table get [
+    use-dlsym-pool? [
         DST 0 LDR
         symbol library rc-relative-arm-b.cond/ldr rel-dlsym-literal
     ] [
@@ -1189,7 +1195,7 @@ M:: arm.64 %save-context ( TEMP1 TEMP2 -- )
     DS RS CTX context-datastack-offset [+] STP ;
 
 M:: arm.64 %c-invoke ( symbols dll gc-map -- )
-    dlsym-literal-table get [
+    use-dlsym-pool? [
         IP0 0 LDR
         symbols dll rc-relative-arm-b.cond/ldr rel-dlsym-literal
         TRAMPOLINE BLR
@@ -1202,7 +1208,7 @@ M:: arm.64 %c-invoke ( symbols dll gc-map -- )
 
 :: %c-invoke-tramp2 ( stack-size symbols dll gc-map -- )
     IP1 SP stack-size 16 - %add-offset
-    dlsym-literal-table get [
+    use-dlsym-pool? [
         IP0 0 LDR
         symbols dll rc-relative-arm-b.cond/ldr rel-dlsym-literal
         TRAMPOLINE2 BLR
