@@ -70,10 +70,8 @@ ARTICLE: "stack-checker.backend" "Stack effect inference implementation"
   peek-d
   pop-d
   pop-literal
-  pop-r
   push-d
   push-literal
-  push-r
 } ;
 
 ABOUT: "stack-checker.backend"

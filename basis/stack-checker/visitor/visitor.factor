@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: kernel arrays namespaces ;
+USING: namespaces ;
 IN: stack-checker.visitor
 
 SYMBOL: stack-visitor
@@ -26,7 +26,6 @@ HOOK: #return, stack-visitor ( stack -- )
 HOOK: #enter-recursive, stack-visitor ( label inputs outputs -- )
 HOOK: #return-recursive, stack-visitor ( label inputs outputs -- )
 HOOK: #recursive, stack-visitor ( label inputs visitor -- )
-HOOK: #copy, stack-visitor ( inputs outputs -- )
 HOOK: #alien-invoke, stack-visitor ( params in-d out-d -- )
 HOOK: #alien-indirect, stack-visitor ( params in-d out-d -- )
 HOOK: #alien-assembly, stack-visitor ( params in-d out-d -- )

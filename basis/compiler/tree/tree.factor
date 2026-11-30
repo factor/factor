@@ -161,7 +161,6 @@ M: vector #dispatch, <#dispatch> node, ;
 M: vector #phi, <#phi> node, ;
 M: vector #declare, <#declare> node, ;
 M: vector #recursive, <#recursive> node, ;
-M: vector #copy, <#copy> node, ;
 M: vector #alien-invoke, #alien-invoke boa node, ;
 M: vector #alien-indirect, #alien-indirect boa node, ;
 M: vector #alien-assembly, #alien-assembly boa node, ;

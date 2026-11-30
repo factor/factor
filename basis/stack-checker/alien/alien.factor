@@ -1,12 +1,13 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien alien.c-types alien.c-types.varargs alien.libraries
-alien.private arrays assocs combinators cpu.architecture effects generalizations kernel locals math math.order
-namespaces quotations sequences sequences.generalizations stack-checker.backend
-stack-checker.dependencies stack-checker.recursive-state stack-checker.state
-stack-checker.values stack-checker.visitor strings system vocabs vocabs.loader words ;
+USING: accessors alien alien.c-types alien.c-types.varargs
+alien.libraries alien.private arrays assocs combinators
+cpu.architecture effects generalizations kernel locals math
+math.order namespaces quotations sequences stack-checker.backend
+stack-checker.dependencies stack-checker.state
+stack-checker.values stack-checker.visitor strings system vocabs
+vocabs.loader words ;
 FROM: kernel.private => CALLBACK-STUB declare special-object ;
-QUALIFIED-WITH: alien.c-types c
 IN: stack-checker.alien
 
 TUPLE: alien-node-params
