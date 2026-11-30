@@ -84,6 +84,20 @@ M: non-nan-interval-constraint assume*
         [ drop ] if*
     ] bi ;
 
+TUPLE: non-nan-constraint value ;
+
+: is-non-nan ( value -- constraint )
+    resolve-copy non-nan-constraint boa ;
+
+M: non-nan-constraint assume*
+    t swap constraints get [ assoc-stack maybe-add ] 2keep last set-at ;
+
+: value-non-nan? ( value -- ? )
+    resolve-copy dup value-info non-nan-info? [ drop t ] [
+        non-nan-constraint boa constraints get
+        [ assoc-stack >boolean ] [ drop f ] if*
+    ] if ;
+
 TUPLE: literal-constraint value literal ;
 
 : is-equal-to ( value literal -- constraint )

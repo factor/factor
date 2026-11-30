@@ -22,6 +22,7 @@ M: full-interval to>> drop { 1/0. t } ;
 
 : <interval> ( from to -- interval )
     {
+        { [ 2dup [ first fp-nan? ] either? ] [ 2drop full-interval ] }
         { [ 2dup [ first ] bi@ > ] [ 2drop empty-interval ] }
         { [ 2dup [ first ] bi@ number= ] [
             2dup [ second ] both?
@@ -106,9 +107,11 @@ MEMO: array-capacity-interval ( -- interval )
 : points>interval ( seq -- interval nan? )
     [ first fp-nan? not ] partition
     [
-        [ [ ] [ endpoint-min ] map-reduce ]
-        [ [ ] [ endpoint-max ] map-reduce ] bi
-        <interval>
+        dup empty? [ drop full-interval ] [
+            [ [ ] [ endpoint-min ] map-reduce ]
+            [ [ ] [ endpoint-max ] map-reduce ] bi
+            <interval>
+        ] if
     ]
     [ empty? not ]
     bi* ;
@@ -139,10 +142,10 @@ MEMO: array-capacity-interval ( -- interval )
     } cond ; inline
 
 : interval+ ( i1 i2 -- i3 )
-    [ [ + ] interval-op nan-ok ] do-empty-interval ;
+    [ [ + ] interval-op nan-not-ok ] do-empty-interval ;
 
 : interval- ( i1 i2 -- i3 )
-    [ [ - ] interval-op nan-ok ] do-empty-interval ;
+    [ [ - ] interval-op nan-not-ok ] do-empty-interval ;
 
 : interval-intersect ( i1 i2 -- i3 )
     {
@@ -186,7 +189,7 @@ M: interval interval-contains?
     0 swap interval-contains? ;
 
 : interval* ( i1 i2 -- i3 )
-    [ [ [ * ] interval-op nan-ok ] do-empty-interval ]
+    [ [ [ * ] interval-op nan-not-ok ] do-empty-interval ]
     [ [ interval-zero? ] either? ]
     2bi [ 0 [a,a] interval-union ] when ;
 
@@ -198,7 +201,18 @@ M: interval interval-contains?
 
 : interval-bitnot ( i1 -- i2 ) interval-neg interval-1- ;
 
-: interval-sq ( i1 -- i2 ) dup interval* ;
+: (interval-sq) ( i1 -- i2 )
+    [ [ from>> ] [ to>> ] bi [ first2 [ sq ] dip 2array ] bi@ 2array ]
+    [ interval-zero? ] bi
+    [ { 0 t } suffix ] when
+    points>interval nan-not-ok ;
+
+: interval-sq ( i1 -- i2 )
+    {
+        { [ dup empty-interval? ] [ ] }
+        { [ dup full-interval? ] [ drop [0,inf] ] }
+        [ (interval-sq) ]
+    } cond ;
 
 GENERIC: interval-singleton? ( interval -- ? )
 M: special-interval interval-singleton? drop f ;
@@ -215,7 +229,7 @@ M: interval interval-length
     interval>points [ first ] bi@ swap - ;
 
 : interval-closure ( i1 -- i2 )
-    dup [ interval>points [ first ] bi@ [a,b] ] when ;
+    dup special-interval? [ interval>points [ first ] bi@ [a,b] ] unless ;
 
 : interval-integer-op ( i1 i2 quot -- i3 )
     [
@@ -501,9 +515,26 @@ M: interval interval-log2
         from>> first [a,inf] interval-intersect
     ] if ;
 
+: (floor>int) ( x -- n )
+    dup >integer [ < ] keep swap [ 1 - ] when ;
+
+: (ceiling>int) ( x -- n )
+    dup >integer [ > ] keep swap [ 1 + ] when ;
+
+: integral-lower ( endpoint -- n )
+    first2 over fp-infinity? [ drop ] [
+        [ (ceiling>int) ] [ (floor>int) 1 + ] if
+    ] if ;
+
+: integral-upper ( endpoint -- n )
+    first2 over fp-infinity? [ drop ] [
+        [ (floor>int) ] [ (ceiling>int) 1 - ] if
+    ] if ;
+
 : integral-closure ( i1 -- i2 )
     dup special-interval? [
-        [ from>> first2 [ 1 + ] unless ]
-        [ to>> first2 [ 1 - ] unless ]
-        bi [a,b]
+        [ from>> integral-lower ]
+        [ to>> integral-upper ] bi
+        2dup [ 1/0. = ] [ -1/0. = ] bi* or
+        [ 2drop empty-interval ] [ [a,b] ] if
     ] unless ;
