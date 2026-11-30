@@ -98,30 +98,38 @@ M: arm.64 %load-immediate
 M: arm.64 %load-reference
     [ %load-reference-pool ] [ \ f type-number MOV ] if* ;
 
+:: (%load-binary-inline) ( reg bytes -- )
+    <label> :> data
+    <label> :> done
+    reg 0 LDR data rc-relative-arm-b.cond/ldr label-fixup
+    done %jump-label
+    bytes length align-code data resolve-label bytes %
+    4 align-code done resolve-label ;
+
+:: (%load-binary-literal) ( reg bytes -- )
+    literal-pool-within-range? [
+        reg 0 LDR
+        bytes rc-relative-arm-b.cond/ldr rel-binary-literal
+    ] [
+        reg bytes (%load-binary-inline)
+    ] if ;
+
 M: arm.64 %load-float
     dup float>bits 0 = [
         drop >S WZR FMOV
     ] [
-        [ >S 0 LDR ] [
-            alien.c-types:float <ref>
-            rc-relative-arm-b.cond/ldr rel-binary-literal
-        ] bi*
+        [ >S ] [ alien.c-types:float <ref> ] bi* (%load-binary-literal)
     ] if ;
 
 M: arm.64 %load-double
     dup double>bits 0 = [
         drop >D XZR FMOV
     ] [
-        [ >D 0 LDR ] [
-            double <ref>
-            rc-relative-arm-b.cond/ldr rel-binary-literal
-        ] bi*
+        [ >D ] [ double <ref> ] bi* (%load-binary-literal)
     ] if ;
 
 M: arm.64 %load-vector
-    drop
-    [ >Q 0 LDR ]
-    [ rc-relative-arm-b.cond/ldr rel-binary-literal ] bi* ;
+    drop [ >Q ] dip (%load-binary-literal) ;
 
 :: extend-offset-with ( reg imm scratch -- operand )
     imm 9 >signed imm =
@@ -492,7 +500,7 @@ M:: arm.64 %shuffle-vector-halves-imm ( DST SRC1 SRC2 shuffle rep -- )
 
 : >shape ( rep -- shape ) >size 1 <vector-shape> ;
 
-: signed/unsigned ( rep u-op s-op -- )
+: signed/unsigned ( rep s-op u-op -- )
     [ [ >shape ] [ signed-int-vector-rep? ] bi ] 2dip if ; inline
 
 : signed/unsigned/float ( rep s-op u-op f-op -- )
@@ -558,31 +566,31 @@ M: arm.64 %compare-vector
 : %move-float-vector-mask ( DST SRC -- )
     [ fp-temp ] dip 4S CMLT
     fp-temp2 B{
-        0x00 0x00 0x00 0x08 0x00 0x00 0x00 0x04
-        0x00 0x00 0x00 0x02 0x00 0x00 0x00 0x01
+        0x01 0x00 0x00 0x00 0x02 0x00 0x00 0x00
+        0x04 0x00 0x00 0x00 0x08 0x00 0x00 0x00
     } f %load-vector
     fp-temp dup fp-temp2 4S ANDv
     fp-temp dup 4S ADDV
-    fp-temp >S FMOV ;
+    >W fp-temp >S FMOV ;
 
 : %move-int-vector-mask ( DST SRC -- )
     [ fp-temp ] dip 16B CMLT
     fp-temp2 B{
-        0x80 0x40 0x20 0x10 0x08 0x04 0x02 0x01
-        0x80 0x40 0x20 0x10 0x08 0x04 0x02 0x01
+        0x01 0x02 0x04 0x08 0x10 0x20 0x40 0x80
+        0x01 0x02 0x04 0x08 0x10 0x20 0x40 0x80
     } f %load-vector
     fp-temp dup fp-temp2 16B ANDv
     fp-temp2 fp-temp 16B UXTL
     fp-temp dup 16B SHLL2
     fp-temp dup fp-temp2 8H ADDP
     fp-temp dup 8H ADDV
-    fp-temp >S FMOV ;
+    >W fp-temp >S FMOV ;
 
 M: arm.64 %move-vector-mask
     float-vector-rep? [ %move-float-vector-mask ] [ %move-int-vector-mask ] if ;
 
 : vector-test-mask ( rep -- mask )
-    float-vector-rep? 0x0f000000 0xffff ? ;
+    float-vector-rep? 0x0f 0xffff ? ;
 
 : vector-test-condition ( vcc -- condition )
     {
@@ -595,8 +603,9 @@ M: arm.64 %move-vector-mask
 :: prepare-vector-test ( SRC TEMP rep vcc -- condition )
     TEMP SRC rep %move-vector-mask
     vcc { vcc-all vcc-notall } member-eq? [
-        temp2 rep vector-test-mask (%load-immediate)
-        TEMP temp2 CMP
+        rep vector-test-mask dup add/sub-immediate?
+        [ TEMP swap CMP ]
+        [ temp2 swap (%load-immediate) TEMP temp2 CMP ] if
     ] [ TEMP XZR CMP ] if
     vcc vector-test-condition ;
 
@@ -1113,20 +1122,6 @@ M: arm.64 param-regs
 
 M: arm.64 return-struct-in-registers? value-struct? ;
 
-GENERIC: flatten-reps ( c-type -- reps )
-
-M: object flatten-reps c-type-rep 1array ;
-
-M: array flatten-reps
-    unclip [ array-length ] [ lookup-c-type flatten-reps ] bi* <repetition> concat ;
-
-M: string-type flatten-reps drop int-rep 1array ;
-
-M: struct-c-type flatten-reps
-    fields>> [ type>> lookup-c-type flatten-reps ] map concat ;
-
-UNION: float/vector-rep float-rep double-rep small-float-rep vector-rep ;
-
 : homogeneous-float/vector-aggregate? ( c-type -- reps ? )
     lookup-c-type homogeneous-aggregate-members
     [ [ third ] map t ] [ { } f ] if* ;
@@ -1266,6 +1261,18 @@ M: arm.64 %alien-indirect
 
 : temp-reg ( rep -- reg ) reg-class-of temp-regs at first ;
 
+: narrow-stack-type ( rep size -- type )
+    {
+        { 1 [ drop uchar ] }
+        { 2 [ drop ushort ] }
+        { 4 [ drop uint ] }
+        [ drop ]
+    } case ;
+
+:: stack-param@ ( n rep size -- operand )
+    SP n rep size narrow-stack-type
+    rep reg-class-of int-regs = temp2 temp ? memory-offset ;
+
 : store-stack-narrow ( Xreg operand size -- )
     {
         { 1 [ [ >W ] dip STRB ] }
@@ -1277,7 +1284,7 @@ M: arm.64 %alien-indirect
 :: %store-stack-param ( vreg rep n size -- )
     rep temp-reg vreg rep %copy
     rep integer-rep?
-    [ rep temp-reg n rep stack@ size store-stack-narrow ]
+    [ rep temp-reg n rep size stack-param@ size store-stack-narrow ]
     [ n rep stack@ rep temp-reg rep %copy ] if ;
 
 M: arm.64 %alien-assembly
@@ -1288,12 +1295,15 @@ M: arm.64 %alien-assembly
         [ [ first3 %load-reg-param ] each ]
     } spread drop ;
 
-:: next-stack@ ( n rep -- operand )
+:: next-stack-param@ ( n rep size -- operand )
     ! CALLBACK-STUB switches to a Factor stack after saving seven register
     ! pairs on the native stack. Incoming stack arguments remain on that
     ! native stack; Windows additionally saves a pair of TEB stack bounds.
     temp2 CTX context-callstack-save-offset [+] LDR
-    temp2 n os windows? 128 112 ? + rep temp memory-offset ;
+    temp2 n os windows? 128 112 ? + rep size narrow-stack-type temp memory-offset ;
+
+: next-stack@ ( n rep -- operand )
+    dup rep-size next-stack-param@ ;
 
 : load-stack-narrow ( Xreg operand size -- )
     {
@@ -1305,7 +1315,7 @@ M: arm.64 %alien-assembly
 
 :: %load-stack-param ( vreg rep n size -- )
     rep integer-rep?
-    [ rep temp-reg n rep next-stack@ size load-stack-narrow ]
+    [ rep temp-reg n rep size next-stack-param@ size load-stack-narrow ]
     [ rep temp-reg n rep next-stack@ rep %copy ] if
     vreg rep temp-reg rep %copy ;
 

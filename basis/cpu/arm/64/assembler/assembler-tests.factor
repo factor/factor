@@ -441,3 +441,15 @@ USE: cpu.architecture
 0xe007407d [ V0 SP 2 [+] bfloat-rep LDR* ] test-insn
 0xe10f007d [ V1 SP 6 [+] half-rep STR* ] test-insn
 0xe10f007d [ V1 SP 6 [+] bfloat-rep STR* ] test-insn
+
+! Reject invalid widths, SP/WSP, and out-of-range immediates in FP/SIMD ops
+[ [ Q0 Q1 Q2 EQ FCSEL ] { } make ] must-fail
+[ [ D0 D1 D2 16 FCSEL ] { } make ] must-fail
+[ [ X0 Q0 FCVTZSsi ] { } make ] must-fail
+[ [ SP D0 FCVTZSsi ] { } make ] must-fail
+[ [ Q0 X0 SCVTFsi ] { } make ] must-fail
+[ [ D0 SP SCVTFsi ] { } make ] must-fail
+[ [ D0 W0 FMOV ] { } make ] must-fail
+[ [ D0 SP FMOV ] { } make ] must-fail
+[ [ V0 V1 V2 8 8B EXT ] { } make ] must-fail
+[ [ V0 V1 V2 16 16B EXT ] { } make ] must-fail

@@ -568,3 +568,27 @@ QUALIFIED-WITH: cpu.arm.64.assembler a
         compiled-float>integer drop fp-exception-flags
     ] without-fp-traps
 ] unit-test
+
+! Regression: narrow stack parameter offsets >= 4096 must use narrow access size
+[
+    [ X0 int-rep 4096 1 %store-stack-param ] B{ } make drop
+    [ X0 int-rep 8192 2 %store-stack-param ] B{ } make drop
+    [ X0 int-rep 16384 4 %store-stack-param ] B{ } make drop
+    [ X0 int-rep 4000 1 %load-stack-param ] B{ } make drop
+] must-not-fail
+
+! Regression: compiled float/int vector masks match little-endian lane order
+cpu arm.64? [
+    { 0x0f 0x05 } [
+        float-4{ -1.0 -1.0 -1.0 -1.0 }
+        [ { float-4 } declare underlying>> float-4-rep (simd-vgetmask) ] compile-call
+        float-4{ -1.0 1.0 -1.0 1.0 }
+        [ { float-4 } declare underlying>> float-4-rep (simd-vgetmask) ] compile-call
+    ] unit-test
+    { 0xffff 0x0005 } [
+        char-16{ -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 }
+        [ { char-16 } declare underlying>> char-16-rep (simd-vgetmask) ] compile-call
+        char-16{ -1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 }
+        [ { char-16 } declare underlying>> char-16-rep (simd-vgetmask) ] compile-call
+    ] unit-test
+] when
