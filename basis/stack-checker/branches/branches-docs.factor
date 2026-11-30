@@ -1,6 +1,6 @@
-USING: assocs help.markup help.syntax ;
+USING: assocs help.markup help.syntax math ;
 IN: stack-checker.branches
 
 HELP: collect-variables
-{ $values { "hash" assoc } }
-{ $description "Gathers branch inference state into a hash, including the effect of the branch quotation itself. Unbalanced-branch diagnostics use this local effect, excluding the selector and untouched caller values." } ;
+{ $values { "branch-in" integer } { "branch-out" integer } { "knowns" assoc } { "result" branch-result } }
+{ $description "Gathers branch inference state into a " { $link branch-result } " tuple, including the input and output counts of the branch quotation itself. Unbalanced-branch diagnostics use these counts to report the local effect, excluding the selector and untouched caller values." } ;

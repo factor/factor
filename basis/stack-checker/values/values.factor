@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2009 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors assocs kernel namespaces quotations
+USING: accessors assocs kernel locals namespaces quotations
 sequences stack-checker.errors stack-checker.recursive-state ;
 IN: stack-checker.values
 
@@ -20,8 +20,11 @@ SYMBOL: known-values
 : copy-value ( value -- value' )
     known make-known ;
 
-: copy-values ( values -- values' )
-    [ copy-value ] map ;
+:: copy-values ( values -- values' )
+    known-values get :> kv
+    values [
+        kv at [ <value> [ kv set-at ] keep ] [ <value> ] if*
+    ] map ;
 
 GENERIC: (literal-value?) ( value -- ? )
 
@@ -38,8 +41,6 @@ GENERIC: (literal) ( known -- literal )
 TUPLE: literal-tuple < identity-tuple value recursion ;
 
 : literal ( value -- literal ) known (literal) ;
-
-M: literal-tuple hashcode* nip value>> identity-hashcode ;
 
 : <literal> ( obj -- value )
     recursive-state get literal-tuple boa ;

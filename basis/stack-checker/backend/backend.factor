@@ -1,55 +1,127 @@
 ! Copyright (C) 2004, 2009 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays assocs combinators effects kernel math
+USING: accessors arrays assocs combinators effects kernel locals math
 math.order namespaces quotations sequences
 stack-checker.dependencies stack-checker.errors
 stack-checker.recursive-state stack-checker.state
-stack-checker.values stack-checker.visitor words ;
+stack-checker.values stack-checker.visitor vectors words ;
 IN: stack-checker.backend
 
 : push-d ( obj -- ) meta-d push ;
 
-: introduce-values ( values -- )
-    [ [ input-parameter swap set-known ] each ]
-    [ length input-count +@ ]
-    [ #introduce, ]
-    tri ;
+:: introduce-values ( values -- )
+    known-values get :> kv
+    values [ input-parameter swap kv set-at ] each
+    values length input-count +@
+    stack-visitor get [ values #introduce, ] when ;
 
 : update-inner-d ( new -- )
     inner-d-index get min inner-d-index set ;
 
-: pop-d  ( -- obj )
-    meta-d
-    [ <value> dup 1array introduce-values ]
-    [ pop meta-d length update-inner-d ] if-empty ;
+: pop-d ( -- obj )
+    meta-d [
+        <value>
+        input-parameter over set-known
+        1 input-count +@
+        stack-visitor get [ dup 1array #introduce, ] when
+    ] [
+        [ pop ] [ length update-inner-d ] bi
+    ] if-empty ;
 
-: peek-d ( -- obj ) pop-d dup push-d ;
+: peek-d ( -- obj )
+    meta-d dup empty? [
+        drop
+        <value>
+        input-parameter over set-known
+        1 input-count +@
+        stack-visitor get [ dup 1array #introduce, ] when
+        dup (meta-d) get push
+    ] [
+        [ last ] [ length 1 - update-inner-d ] bi
+    ] if ;
 
 : make-values ( n -- values )
     [ <value> ] replicate ;
 
-: ensure-d ( n -- values )
-    meta-d 2dup length > [
-        2dup
-        [ nip >array ] [ length - make-values ] [ nip delete-all ] 2tri
-        [ introduce-values ] [ meta-d push-all ] bi
-        meta-d push-all
-    ] when
-    swap from-tail [ tail ] [ update-inner-d ] bi ;
+:: ensure-d ( n -- values )
+    meta-d :> d
+    d length :> len
+    n len > [
+        len 0 = [
+            n make-values :> introduced
+            introduced introduce-values
+            introduced d push-all
+        ] [
+            d >array :> existing
+            n len - make-values :> introduced
+            introduced introduce-values
+            d delete-all
+            introduced d push-all
+            existing d push-all
+        ] if
+        0 update-inner-d
+        d clone
+    ] [
+        len n - :> start
+        start update-inner-d
+        d start tail
+    ] if ;
 
 : shorten-by ( n seq -- )
     [ length swap - ] keep shorten ; inline
 
 : shorten-d ( n -- )
-    meta-d shorten-by meta-d length update-inner-d ;
+    dup 0 = [ drop ] [
+        meta-d [ shorten-by ] [ length update-inner-d ] bi
+    ] if ;
 
-: consume-d ( n -- seq )
-    [ ensure-d ] [ shorten-d ] bi ;
+:: consume-d ( n -- seq )
+    n 0 = [ { } ] [
+        meta-d :> d
+        d length :> len
+        n len > [
+            n len - make-values :> introduced
+            introduced introduce-values
+            0 update-inner-d
+            len 0 = [
+                introduced >vector
+            ] [
+                introduced d V{ } append-as
+                d delete-all
+            ] if
+        ] [
+            len n - :> start
+            d start tail
+            start d shorten
+            start update-inner-d
+        ] if
+    ] if ;
+
+:: consume-d-drop ( n -- )
+    n 0 > [
+        meta-d :> d
+        d length :> len
+        n len > [
+            n len - input-count +@
+            d delete-all
+            0 update-inner-d
+        ] [
+            len n - :> start
+            start d shorten
+            start update-inner-d
+        ] if
+    ] when ;
 
 : output-d ( values -- ) meta-d push-all ;
 
 : produce-d ( n -- values )
-    make-values dup meta-d push-all ;
+    dup 0 = [ drop { } ] [ make-values dup meta-d push-all ] if ;
+
+:: produce-d-drop ( n -- )
+    n 0 > [
+        meta-d :> d
+        n [ <value> d push ] times
+    ] when ;
 
 : push-r ( obj -- ) meta-r push ;
 
@@ -67,7 +139,9 @@ IN: stack-checker.backend
 
 : pop-literal ( -- obj )
     literals get [
-        pop-d [ 1array #drop, ] [ literal value>> ] bi
+        pop-d
+        stack-visitor get [ dup 1array #drop, ] when
+        literal value>>
     ] [ pop ] if-empty ;
 
 : literals-available? ( n -- literals ? )
@@ -85,7 +159,8 @@ M: wrapper apply-object
 M: object apply-object push-literal ;
 
 : terminate ( -- )
-    terminated? on meta-d clone meta-r clone #terminate, ;
+    terminated? on
+    stack-visitor get [ meta-d clone meta-r clone #terminate, ] when ;
 
 : check->r ( -- )
     meta-r empty? [ too-many->r ] unless ;
@@ -128,10 +203,20 @@ M: object apply-object push-literal ;
     ] if ;
 
 : infer->r ( n -- )
-    consume-d dup copy-values [ nip output-r ] [ #>r, ] 2bi ;
+    consume-d
+    stack-visitor get [
+        dup copy-values [ nip output-r ] [ #>r, ] 2bi
+    ] [
+        output-r
+    ] if ;
 
 : infer-r> ( n -- )
-    consume-r dup copy-values [ nip output-d ] [ #r>, ] 2bi ;
+    consume-r
+    stack-visitor get [
+        dup copy-values [ nip output-d ] [ #r>, ] 2bi
+    ] [
+        output-d
+    ] if ;
 
 : consume/produce ( ..a effect quot: ( ..a inputs outputs -- ..b ) -- ..b )
     '[ [ in>> length consume-d ] [ out>> length produce-d ] bi @ ]
@@ -139,10 +224,18 @@ M: object apply-object push-literal ;
     bi ; inline
 
 : apply-word/effect ( word effect -- )
-    swap '[ _ #call, ] consume/produce ;
+    stack-visitor get [
+        swap '[ _ #call, ] consume/produce
+    ] [
+        nip
+        [ in>> length consume-d-drop ]
+        [ out>> length produce-d-drop ]
+        [ terminated?>> [ terminate ] when ]
+        tri
+    ] if ;
 
 : end-infer ( -- )
-    meta-d clone #return, ;
+    stack-visitor get [ meta-d clone #return, ] when ;
 
 : required-stack-effect ( word -- effect )
     [ stack-effect ] [ missing-effect ] ?unless ;

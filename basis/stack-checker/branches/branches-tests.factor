@@ -7,19 +7,16 @@ IN: stack-checker.branches.tests
 
 ! infer-branch
 {
-    H{
-        { recursive-state T{ recursive-state } }
-        { current-word f }
-        { (meta-r) V{ } }
+    T{ branch-result
+        { meta-d V{ } }
+        { inner-d-index 0 }
         { input-count 2 }
         { quotation [ 2drop ] }
-        { literals V{ } }
-        { terminated? f }
         { stack-visitor f }
-        { (meta-d) V{ } }
-        { inner-d-index 0 }
-        { branch-effect ( x x -- ) }
-        { branch-knowns f }
+        { terminated? f }
+        { branch-in 2 }
+        { branch-out 0 }
+        { knowns f }
     }
 } [
     init-inference
