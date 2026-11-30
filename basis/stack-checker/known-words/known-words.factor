@@ -84,7 +84,9 @@ TUPLE: shuffle-info in-count mapping duplicates? ;
                     ] [
                         "shuffle" props at [ infer-shuffle ] [
                             "no-compile" props at [ drop word do-not-compile ] [
-                                "declared-effect" props at [ word swap apply-word/effect ] [
+                                "declared-effect" props at [
+                                    drop word dup required-stack-effect apply-word/effect
+                                ] [
                                     {
                                         { [ "local?" props at ] [ word infer-local-reader ] }
                                         { [ "local-reader?" props at ] [ word infer-local-reader ] }

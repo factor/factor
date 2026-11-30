@@ -22,7 +22,9 @@ enter-out enter-recursive
 return calls
 fixed-point
 introductions
-loop? ;
+loop?
+checked-prefix?
+pessimistic? ;
 
 : inlined-block? ( word -- ? ) "inlined-block" word-prop ;
 
@@ -70,14 +72,14 @@ loop? ;
 : recursive-word-inputs ( label -- n )
     entry-stack-height input-count get + ;
 
-:: (inline-recursive-word) ( word -- enter-in label in out visitor inner-d terminated? )
+:: (inline-recursive-word) ( word pessimistic? -- enter-in label in out visitor inner-d terminated? )
     word prepare-stack :> ( enter-in enter-out )
     enter-in
     [
         init-inference
         nest-visitor
 
-        word <inline-recursive> :> label
+        word <inline-recursive> pessimistic? >>pessimistic? :> label
         enter-in enter-out label emit-enter-recursive
         word label infer-inline-word-def
         word label end-recursive-word
@@ -95,8 +97,20 @@ loop? ;
     enter-in n' head out n' head
     [ [ known ] dip set-known ] 2each ;
 
+:: prefix-assumption-violated? ( word label in inner-d -- ? )
+    label checked-prefix?>> [
+        label entry-stack-height :> entry-h
+        word required-stack-effect in>> length :> in-len
+        in entry-h >
+        inner-d entry-h in-len - < or
+    ] [ f ] if ;
+
 :: inline-recursive-word ( word -- )
-    word (inline-recursive-word) :> ( enter-in label in out visitor inner-d term? )
+    word f (inline-recursive-word) :> ( enter-in! label! in! out! visitor! inner-d! term?! )
+    word label in inner-d prefix-assumption-violated? [
+        word t (inline-recursive-word)
+        term?! inner-d! visitor! out! in! label! enter-in!
+    ] when
     enter-in out inner-d preserve-recursive-prefix
     ! The recursive node carries the entire stack through its SSA inputs,
     ! but only the prefix reached by its body belongs to its effect.
@@ -140,18 +154,26 @@ M: declared-effect (undeclared-known) known>> (undeclared-known) ;
     ] [ terminated?>> ] bi
     <terminated-effect> ;
 
-: call-recursive-inline-word ( word label -- )
-    over recursive? [
-        [ required-stack-effect dup in>> length ensure-d drop adjust-stack-effect ] dip
+:: call-recursive-inline-word ( word label -- )
+    word recursive? [
+        word required-stack-effect :> effect
+        effect in>> length ensure-d drop
         ! An outer recursive label or a new callback boundary can reach
         ! deeper accesses outside the body whose depth we are measuring.
-        dup [ effect-scope>> effect-scope get eq? ]
-        [ current-recursive get eq? ] bi and
-        [ inner-d-index get ] [ f ] if [
-            [ check-call ] [ '[ _ #call-recursive, ] consume/produce ] bi
-        ] dip [ inner-d-index set ] when*
+        label current-recursive get eq?
+        label effect-scope>> effect-scope get eq? and [
+            inner-d-index get
+        ] [
+            label pessimistic?>> not effect in-var>> not and [
+                label t >>checked-prefix? drop
+                inner-d-index get
+            ] [ f ] if
+        ] if :> saved-inner-d
+        effect adjust-stack-effect label
+        [ check-call ] [ '[ _ #call-recursive, ] consume/produce ] bi
+        saved-inner-d [ inner-d-index set ] when*
     ] [
-        drop undeclared-recursion-error
+        word undeclared-recursion-error
     ] if ;
 
 : inline-word ( word -- )

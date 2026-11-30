@@ -87,3 +87,28 @@ FORGET: callback-recursion
 [ [ [ 1 ] 3 replace-prefix drop call ] infer ]
 [ bad-macro-input? ] must-fail-with
 { 2 } [ [ 1 ] 3 replace-prefix drop call( -- n ) ] unit-test
+
+! A fixed-effect recursive word called through an inner recursive combinator
+! inside a declared-effect branch does not claim the caller's untouched prefix.
+: if-truthy ( acc x quot: ( acc x -- acc ) -- acc )
+    [ dup ] dip [ drop ] if ; inline
+
+: sum-nested ( acc x -- acc )
+    dup sequence? [
+        [ [ sum-nested ] each ] if-truthy
+    ] [
+        [ + ] if-truthy
+    ] if ; inline recursive
+
+{ 3 2 } [ [ ] 3dip sum-nested ] must-infer-as
+{ 10 99 } [ 99 0 { 1 { 2 3 } 4 } sum-nested swap ] unit-test
+
+! If a fixed-effect recursive word actually touches below its declared inputs in
+! another branch, the optimistic prefix assumption must be invalidated.
+: sneaky-callback-recursion ( n -- n )
+    dup zero? [ [ 1 + ] dip ]
+    [ 1 - [ sneaky-callback-recursion ] invoke-one ] if ; inline recursive
+
+[ [ [ ] 2dip sneaky-callback-recursion ] infer ]
+[ unbalanced-branches-error? ] must-fail-with
+FORGET: sneaky-callback-recursion
