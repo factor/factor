@@ -1,32 +1,17 @@
 ! Copyright (C) 2004, 2011 Slava Pestov, Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien alien.accessors alien.private arrays
-byte-arrays classes continuations.private effects generic
-hashtables hashtables.private io io.backend io.files
-io.files.private io.streams.c kernel kernel.private math
-math.private math.parser.private memory memory.private
-namespaces namespaces.private parser quotations
-quotations.private sbufs sbufs.private sequences
-sequences.private slots.private strings strings.private system
-threads.private classes.tuple classes.tuple.private vectors
-vectors.private words words.private definitions assocs summary
-compiler.units system.private combinators tools.memory.private
-combinators.short-circuit locals.backend locals.types
-combinators.private stack-checker.values generic.single
-generic.single.private alien.libraries tools.dispatch.private
-macros tools.profiler.sampling.private classes.algebra
-stack-checker.alien
-stack-checker.state
-stack-checker.errors
-stack-checker.visitor
-stack-checker.backend
-stack-checker.branches
-stack-checker.transforms
-stack-checker.dependencies
-stack-checker.recursive-state
-stack-checker.row-polymorphism ;
+USING: accessors alien alien.private arrays assocs classes
+classes.algebra classes.tuple classes.tuple.private combinators
+combinators.private combinators.short-circuit effects fry
+generic.single.private kernel kernel.private locals
+locals.backend math namespaces quotations quotations.private
+sequences sequences.private stack-checker.alien
+stack-checker.backend stack-checker.branches
+stack-checker.dependencies stack-checker.errors
+stack-checker.row-polymorphism stack-checker.state
+stack-checker.transforms stack-checker.values
+stack-checker.visitor words ;
 FROM: sets => all-unique? ;
-QUALIFIED-WITH: generic.single.private gsp
 IN: stack-checker.known-words
 
 : infer-special ( word -- )
@@ -286,9 +271,7 @@ M: object infer-call* \ call bad-macro-input ;
 \ call-effect-unsafe [ infer-call-effect-unsafe ] "special" set-word-prop
 
 : infer-load-locals ( -- )
-    pop-literal
-    consume-d dup copy-values dup output-r
-    [ [ f f ] dip ] [ swap zip ] 2bi #shuffle, ;
+    pop-literal infer->r ;
 
 \ load-locals [ infer-load-locals ] "special" set-word-prop
 
@@ -356,16 +339,12 @@ M: runtime-effect infer-call*
 } [ dup '[ _ do-not-compile ] "special" set-word-prop ] each
 
 {
-    declare call (call) dip 2dip 3dip curry compose
+    declare call (call) dip 2dip 3dip
     execute (execute) call-effect-unsafe execute-effect-unsafe
     if dispatch <tuple-boa> do-primitive
     load-local load-locals get-local drop-locals
     alien-invoke alien-indirect alien-indirect-varargs alien-callback alien-callback-varargs alien-assembly
 } [ t "no-compile" set-word-prop ] each
-
-! Exceptions to the above
-\ curry f "no-compile" set-word-prop
-\ compose f "no-compile" set-word-prop
 
 ! More words not to compile
 \ clear t "no-compile" set-word-prop

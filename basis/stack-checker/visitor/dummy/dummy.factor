@@ -20,7 +20,6 @@ M: f #dispatch, 2drop ;
 M: f #phi, 3drop ;
 M: f #declare, drop ;
 M: f #recursive, 3drop ;
-M: f #copy, 2drop ;
 M: f #drop, drop ;
 M: f #alien-invoke, 3drop ;
 M: f #alien-indirect, 3drop ;

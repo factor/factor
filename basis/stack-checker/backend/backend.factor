@@ -1,8 +1,7 @@
 ! Copyright (C) 2004, 2009 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors arrays assocs combinators effects kernel locals math
-math.order namespaces quotations sequences
-stack-checker.dependencies stack-checker.errors
+math.order namespaces quotations sequences stack-checker.errors
 stack-checker.recursive-state stack-checker.state
 stack-checker.values stack-checker.visitor vectors words ;
 IN: stack-checker.backend
@@ -122,11 +121,6 @@ IN: stack-checker.backend
         meta-d :> d
         n [ <value> d push ] times
     ] when ;
-
-: push-r ( obj -- ) meta-r push ;
-
-: pop-r ( -- obj )
-    meta-r [ too-many-r> ] [ pop ] if-empty ;
 
 : consume-r ( n -- seq )
     meta-r 2dup length > [ too-many-r> ] when

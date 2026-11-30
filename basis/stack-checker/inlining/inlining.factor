@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays effects fry hints kernel math
+USING: accessors arrays effects fry hints kernel locals math
 math.order namespaces sequences stack-checker.backend
 stack-checker.dependencies stack-checker.errors
 stack-checker.known-words stack-checker.recursive-state
@@ -32,30 +32,23 @@ loop? ;
         swap >>word
         effect-scope get >>effect-scope ;
 
-: quotation-param? ( obj -- ? )
-    dup pair? [ second effect? ] [ drop f ] if ;
-
 : make-copies ( values effect-in -- values' )
     [ length cut* ] keep
-    [ quotation-param? [ copy-value ] [ drop <value> ] if ] 2map
+    [ ?quotation-effect [ copy-value ] [ drop <value> ] if ] 2map
     [ length make-values ] dip append ;
 
-SYMBOL: enter-in
-SYMBOL: enter-out
+:: prepare-stack ( word -- enter-in enter-out )
+    word required-stack-effect in>> :> ins
+    ins length ensure-d drop
+    meta-d :> d
+    d clone d ins make-copies ;
 
-: prepare-stack ( word -- )
-    required-stack-effect in>>
-    [ length ensure-d drop ] [
-        meta-d clone enter-in set
-        meta-d swap make-copies enter-out set
-    ] bi ;
-
-: emit-enter-recursive ( label -- )
-    dup current-recursive set
-    enter-out get >>enter-out
-    enter-in get enter-out get #enter-recursive,
-    enter-out get >vector (meta-d) set
-    meta-d length inner-d-index set ;
+:: emit-enter-recursive ( enter-in enter-out label -- )
+    label current-recursive set
+    label enter-out >>enter-out drop
+    label enter-in enter-out #enter-recursive,
+    enter-out >vector (meta-d) set
+    enter-out length inner-d-index set ;
 
 : entry-stack-height ( label -- stack )
     enter-out>> length ;
@@ -77,45 +70,44 @@ SYMBOL: enter-out
 : recursive-word-inputs ( label -- n )
     entry-stack-height input-count get + ;
 
-: (inline-recursive-word) ( word -- label in out visitor inner-d terminated? )
-    dup prepare-stack
+:: (inline-recursive-word) ( word -- enter-in label in out visitor inner-d terminated? )
+    word prepare-stack :> ( enter-in enter-out )
+    enter-in
     [
         init-inference
         nest-visitor
 
-        dup <inline-recursive>
-        [ dup emit-enter-recursive infer-inline-word-def ]
-        [ end-recursive-word ]
-        [ nip ]
-        2tri
+        word <inline-recursive> :> label
+        enter-in enter-out label emit-enter-recursive
+        word label infer-inline-word-def
+        word label end-recursive-word
 
-        dup recursive-word-inputs
+        label
+        label recursive-word-inputs
         meta-d
         stack-visitor get
         inner-d-index get
         terminated? get
     ] with-scope ;
 
-:: preserve-recursive-prefix ( out n -- )
-    enter-in get out [ length ] bi@ min n min :> n'
-    enter-in get n' head out n' head
+:: preserve-recursive-prefix ( enter-in out n -- )
+    enter-in out [ length ] bi@ min n min :> n'
+    enter-in n' head out n' head
     [ [ known ] dip set-known ] 2each ;
 
-: inline-recursive-word ( word -- )
-    (inline-recursive-word)
-    [
-        3dup nip preserve-recursive-prefix
-        ! The recursive node carries the entire stack through its SSA inputs,
-        ! but only the prefix reached by its body belongs to its effect.
-        inner-d-index get min
-        [ [ consume-d ] [ output-d ] [ ] tri* #recursive, ] dip
-        inner-d-index set
-    ] dip
-    [ terminate ] when ;
+:: inline-recursive-word ( word -- )
+    word (inline-recursive-word) :> ( enter-in label in out visitor inner-d term? )
+    enter-in out inner-d preserve-recursive-prefix
+    ! The recursive node carries the entire stack through its SSA inputs,
+    ! but only the prefix reached by its body belongs to its effect.
+    inner-d inner-d-index get min :> final-inner-d
+    label in consume-d out output-d visitor #recursive,
+    final-inner-d inner-d-index set
+    term? [ terminate ] when ;
 
 : check-call-height ( label -- )
     dup entry-stack-height current-stack-height > [
-        word>> diverging-recursion-error inference-error
+        word>> diverging-recursion-error
     ] [ drop ] if ;
 
 : trim-stack ( label seq -- stack )
@@ -136,7 +128,7 @@ M: declared-effect (undeclared-known) known>> (undeclared-known) ;
 : check-call-site-stack ( label -- )
     [ ] [ call-site-stack ] [ trimmed-enter-out ] tri
     [ dup undeclared-known [ [ undeclared-known ] same? ] [ 2drop t ] if ] 2all?
-    [ drop ] [ word>> inconsistent-recursive-call-error inference-error ] if ;
+    [ drop ] [ word>> inconsistent-recursive-call-error ] if ;
 
 : check-call ( label -- )
     [ check-call-height ] [ check-call-site-stack ] bi ;

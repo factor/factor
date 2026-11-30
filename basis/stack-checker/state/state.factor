@@ -1,9 +1,7 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: assocs arrays namespaces sequences kernel locals definitions
-math effects accessors words classes.algebra
-compiler.units stack-checker.values stack-checker.visitor
-stack-checker.errors ;
+USING: arrays effects kernel locals math namespaces sequences
+stack-checker.errors stack-checker.values stack-checker.visitor ;
 IN: stack-checker.state
 
 SYMBOL: terminated?

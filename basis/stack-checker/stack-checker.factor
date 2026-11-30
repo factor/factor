@@ -1,10 +1,8 @@
 ! Copyright (C) 2004, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors classes effects generic io kernel namespaces
-quotations sequences stack-checker.backend stack-checker.errors
+USING: classes effects io kernel quotations stack-checker.backend
 stack-checker.inlining stack-checker.known-words
-stack-checker.state stack-checker.transforms
-stack-checker.visitor.dummy vocabs vocabs.loader words ;
+stack-checker.transforms stack-checker.visitor.dummy words ;
 IN: stack-checker
 
 : infer ( quot -- effect )

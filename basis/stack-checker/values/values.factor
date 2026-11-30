@@ -115,10 +115,8 @@ M: runtime-effect (literal) current-word get unknown-macro-input ;
 
 TUPLE: declared-effect known word effect variables branches actual ;
 
-C: (declared-effect) declared-effect
-
 : <declared-effect> ( known word effect variables branches -- declared-effect )
-    f (declared-effect) ; inline
+    f declared-effect boa ; inline
 
 M: declared-effect (input-value?) known>> (input-value?) ;
 
