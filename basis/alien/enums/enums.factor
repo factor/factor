@@ -10,6 +10,9 @@ TUPLE: enum-c-type base-type members ;
 C: <enum-c-type> enum-c-type
 CONSULT: c-type-protocol enum-c-type
     base-type>> ;
+
+M: enum-c-type add-depends-on-c-type
+    base-type>> add-depends-on-c-type ;
 PRIVATE>
 
 GENERIC: enum>number ( enum -- number ) foldable
