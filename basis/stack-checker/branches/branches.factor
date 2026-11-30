@@ -142,15 +142,10 @@ M: literal-tuple infer-branch
 M: declared-effect infer-branch
     known>> infer-branch ;
 
-M: callable infer-branch
-    [
-        copy-inference
-        nest-visitor
-        [ [ quotation set ] [ infer-quot-here ] bi ] infer-branch-effect
-        collect-variables
-    ] with-scope ;
-
 M: word infer-branch >quotation infer-branch ;
+
+M: object infer-branch
+    <literal> infer-branch ;
 
 : infer-branches ( branches -- input children data )
     [ pop-d ] dip

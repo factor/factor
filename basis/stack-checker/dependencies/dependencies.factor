@@ -24,10 +24,6 @@ SYMBOLS: +effect+ +conditional+ +definition+ ;
 : dependency>= ( how1 how2 -- ? )
     [ dependency-rank ] bi@ >= ;
 
-: strongest-dependency ( how1 how2 -- how )
-    [ +effect+ or ] bi@
-    2dup dependency>= [ drop ] [ nip ] if ;
-
 : stronger-dependency? ( new old/f -- ? )
     dup [
         2dup eq? [ 2drop f ] [ [ dependency-rank ] bi@ > ] if
@@ -70,7 +66,7 @@ M: void add-depends-on-c-type drop ;
 M: c-type-word add-depends-on-c-type +definition+ depends-on ;
 
 M: array add-depends-on-c-type
-    [ word? ] filter [ +definition+ depends-on ] each ;
+    [ dup integer? [ drop ] [ add-depends-on-c-type ] if ] each ;
 
 M: pointer add-depends-on-c-type
     to>> add-depends-on-c-type ;

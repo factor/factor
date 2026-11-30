@@ -143,7 +143,14 @@ M: object infer-call* \ call bad-macro-input ;
     literals get [
         word def>> infer-quot-here
     ] [
-        pop n [ infer->r infer-quot-here ] [ infer-r> ] bi
+        pop :> obj
+        n infer->r
+        obj callable? [
+            obj <literal> infer-literal-quot
+        ] [
+            obj \ call time-bomb
+        ] if
+        n infer-r>
     ] if-empty ;
 
 : infer-dip ( -- ) \ dip 1 infer-ndip ;
