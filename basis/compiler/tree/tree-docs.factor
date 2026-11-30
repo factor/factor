@@ -75,8 +75,9 @@ HELP: #push
 HELP: #recursive
 { $class-description "Instruction which encodes a loop. It has the following slots:"
   { $slots
+    { "in-d" { "Sequence of datastack input values." } }
+    { "label" { "The recursive label (whose " { $slot "loop?" } " slot determines whether recursion is implemented using a jump or a call)." } }
     { "child" { "A sequence of nodes representing the body of the loop." } }
-    { "loop?" { "If " { $link t } ", the recursion is implemented using a jump, otherwise as a call back to the word." } }
   }
 }
 { $see-also inline-recursive-word } ;

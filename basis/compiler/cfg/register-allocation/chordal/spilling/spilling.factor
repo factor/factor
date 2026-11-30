@@ -375,7 +375,7 @@ RENAMING: spill-rename
     blocks [| bb | bb bb exits at new-spill-block bb spill-plans get set-at ] each
     blocks [ spill-plans get at rewrite-spill-block ] each
     blocks [| bb |
-        bb successors>> clone [| successor |
+        bb successors>> members [| successor |
             bb spill-plans get at successor spill-plans get at couple-spill-edge
         ] each
     ] each

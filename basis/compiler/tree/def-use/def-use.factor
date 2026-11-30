@@ -40,8 +40,6 @@ ERROR: multiple-defs-error ;
 
 : used-by ( value -- nodes ) def-of uses>> ;
 
-: use-value ( node value -- ) used-by push ;
-
 : use-values ( node values -- )
     def-use get '[ _ (def-of) uses>> push ] with each ;
 

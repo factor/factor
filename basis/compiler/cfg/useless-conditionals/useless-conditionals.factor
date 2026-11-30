@@ -15,6 +15,9 @@ IN: compiler.cfg.useless-conditionals
                 [ ##compare-integer-imm-branch? ]
                 [ ##compare-float-ordered-branch? ]
                 [ ##compare-float-unordered-branch? ]
+                [ ##test-branch? ]
+                [ ##test-imm-branch? ]
+                [ ##test-vector-branch? ]
             } 1||
         ]
         [ successors>> first2 [ skip-empty-blocks ] bi@ eq? ]

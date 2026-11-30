@@ -61,7 +61,7 @@ M: #branch node-call-graph
     children>> [ (build-call-graph) ] with each ;
 
 M: #alien-callback node-call-graph
-    child>> (build-call-graph) ;
+    nip t swap child>> (build-call-graph) ;
 
 M: node node-call-graph 2drop ;
 
@@ -126,11 +126,8 @@ SYMBOL: changed?
 
 PRIVATE>
 
-SYMBOL: call-graph
-
 : analyze-recursive ( nodes -- nodes )
     dup build-call-graph drop
-    [ call-graph namespaces:set ]
     [ detect-loops ]
     [ mark-loops ]
-    tri ;
+    bi ;

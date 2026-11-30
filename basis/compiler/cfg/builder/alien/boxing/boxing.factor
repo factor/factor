@@ -50,9 +50,6 @@ M: struct-c-type flatten-c-type
 M: object flatten-struct-type-return
     flatten-struct-type ;
 
-: stack-size ( c-type -- n )
-    base-type flatten-c-type keys 0 [ rep-size + ] reduce ;
-
 : component-offsets ( reps -- offsets )
     0 [ rep-size + ] accumulate nip ;
 

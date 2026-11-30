@@ -10,9 +10,10 @@ IN: compiler.cfg.representations.coalescing
 SYMBOL: components
 
 : init-components ( cfg components -- )
-    '[
+    dup '[
         [
-            defs-vregs [ _ add-atom ] each
+            [ defs-vregs [ _ add-atom ] each ]
+            [ temp-vregs [ _ add-atom ] each ] bi
         ] each
     ] simple-analysis ;
 

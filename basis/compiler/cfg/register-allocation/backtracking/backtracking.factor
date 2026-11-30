@@ -214,12 +214,6 @@ ERROR: overlapping-backtracking-bundle intervals ;
 : conflict-cost ( conflicts -- weight )
     0 [ weight>> max ] reduce ;
 
-:: register-candidates ( bundle -- candidates )
-    bundle bundle-reg-class registers get at [| reg |
-        bundle reg bundle-conflicts :> conflicts
-        reg conflicts conflicts conflict-cost 3array
-    ] map ;
-
 :: assign-bundle ( bundle reg -- )
     bundle intervals>> [ reg >>reg drop ] each
     bundle spillset>> [| spillset |
@@ -282,11 +276,6 @@ ERROR: unsatisfiable-register-pressure interval ;
 
 :: first-bundle-conflict ( bundle conflicts -- position )
     conflicts [ bundle ranges>> swap ranges>> intersect-ranges ] map sift infimum ;
-
-:: bundle-site-weights ( bundle position -- before after )
-    bundle intervals>> [ uses>> ] map concat [ n>> ] sort-by
-    [ n>> position <= ] partition
-    [ last spill-site-weight ] [ first spill-site-weight ] bi* ;
 
 :: conflict-split-site ( bundle conflict -- site/f )
     bundle bundle-split-sites :> sites

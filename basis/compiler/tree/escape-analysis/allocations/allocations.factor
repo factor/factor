@@ -79,12 +79,6 @@ DEFER: add-escaping-values
 : unknown-allocations ( values -- )
     [ unknown-allocation ] each ;
 
-: (escaping-value?) ( value escaping-values -- ? )
-    +escaping+ swap equiv? ; inline
-
-: escaping-value? ( value -- ? )
-    escaping-values get (escaping-value?) ;
-
 DEFER: copy-value
 
 : copy-allocation ( allocation -- allocation' )

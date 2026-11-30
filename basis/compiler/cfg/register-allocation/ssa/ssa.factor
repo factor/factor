@@ -188,7 +188,7 @@ SYMBOL: edge-live-regs
 
 :: resolve-ssa-block ( bb -- )
     bb kill-block?>> [
-        bb successors>> clone [| to |
+        bb successors>> members [| to |
             bb to bb to ssa-edge-mappings perform-ssa-mappings
         ] each
     ] unless ;

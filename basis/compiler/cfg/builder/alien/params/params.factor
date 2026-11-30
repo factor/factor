@@ -58,9 +58,6 @@ M: object next-reg-param
 : reg-class-full? ( reg-class odd-register? -- ? )
     over length 1 = and [ dup delete-all ] when empty? ;
 
-: init-reg-class ( abi reg-class -- )
-    [ swap param-regs at <reversed> >vector ] keep set ;
-
 : init-regs ( regs -- )
     [ <reversed> >vector swap set ] assoc-each ;
 

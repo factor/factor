@@ -39,7 +39,6 @@ TUPLE: height-state ds-begin rs-begin ds-inc rs-inc ;
 SYMBOLS: locs>vregs local-peek-set replaces ;
 
 : loc>vreg ( loc -- vreg ) locs>vregs get [ drop next-vreg ] cache ;
-: vreg>loc ( vreg -- loc/f ) locs>vregs get value-at ;
 
 : replaces>copy-insns ( replaces -- insns )
     [ [ loc>vreg ] dip ] assoc-map parallel-copy ;

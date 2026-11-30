@@ -286,7 +286,7 @@ SYMBOL: callback-struct-return-area
     next-vreg dup ##callback-stack, :> entry-sp
     os windows? cpu riscv? or gp-left 0 > and
     [ entry-sp gp-left cells ^^sub-imm ]
-    [ entry-sp stack-offset ^^add-imm ] if ^^box-alien ds-push
+    [ entry-sp stack-offset ^^load-integer ^^add ] if ^^box-alien ds-push
     os linux? cpu arm.64? and [
         entry-sp ^^box-alien ds-push
         entry-sp 64 ^^sub-imm ^^box-alien ds-push

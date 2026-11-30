@@ -18,9 +18,6 @@ SYMBOLS: return-addresses gc-maps ;
         compiled-offset return-addresses get push
     ] [ drop ] if ;
 
-: integers>bits ( seq n -- bit-array )
-    <bit-array> [ '[ [ t ] dip _ set-nth ] each ] keep ;
-
 : largest-spill-slot ( seqs -- n )
     -1 [ [ max ] each ] reduce 1 + ;
 

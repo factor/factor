@@ -1,26 +1,27 @@
 ! Copyright (C) 2009 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors assocs combinators.short-circuit compiler.cfg
-compiler.cfg.predecessors compiler.cfg.utilities deques dlists
-kernel namespaces sequences sets ;
+compiler.cfg.dominance compiler.cfg.predecessors
+compiler.cfg.utilities deques dlists kernel namespaces sequences
+sets ;
 IN: compiler.cfg.loop-detection
 
-TUPLE: natural-loop header index ends blocks ;
+TUPLE: natural-loop header ends blocks ;
 
 SYMBOL: loops
 
 <PRIVATE
 
-: <natural-loop> ( header index -- loop )
+: <natural-loop> ( header -- loop )
     HS{ } clone HS{ } clone natural-loop boa ;
 
 : lookup-header ( header -- loop )
-    loops get dup '[ _ assoc-size <natural-loop> ] cache ;
+    loops get [ <natural-loop> ] cache ;
 
 SYMBOLS: visited active ;
 
 : record-back-edge ( from to -- )
-    lookup-header ends>> adjoin ;
+    2dup swap dominates? [ lookup-header ends>> adjoin ] [ 2drop ] if ;
 
 DEFER: find-loop-headers
 
@@ -62,7 +63,7 @@ SYMBOL: loop-nesting
     HS{ } clone visited namespaces:set
     HS{ } clone active namespaces:set
     H{ } clone loop-nesting namespaces:set
-    [ needs-predecessors ]
+    [ needs-dominance ]
     [ entry>> find-loop-headers process-loop-headers compute-loop-nesting ]
     [ ] tri ;
 

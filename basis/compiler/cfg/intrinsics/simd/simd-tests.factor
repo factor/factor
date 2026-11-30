@@ -56,7 +56,7 @@ IN: compiler.cfg.intrinsics.simd.tests
     0 0 0 0 height-state boa \ height-state pick set-at
     HS{ } clone \ local-peek-set pick set-at
     H{ } clone \ replaces pick set-at
-    H{ } <biassoc> \ locs>vregs pick set-at ;
+    H{ } clone \ locs>vregs pick set-at ;
 
 : make-classes ( quot -- seq )
     { } make [ class-of ] map ; inline

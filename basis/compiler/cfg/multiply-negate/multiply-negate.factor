@@ -5,29 +5,33 @@ compiler.cfg.instructions compiler.cfg.rpo kernel locals
 sequences ;
 IN: compiler.cfg.multiply-negate
 
-:: fuse-negated-product ( insn definitions use-counts -- insn' )
+:: fuse-negated-product ( insn block-defs use-counts -- insn' )
     insn ##neg? [
         insn src>> :> product
-        product definitions at :> multiply
+        product block-defs at :> multiply
         multiply ##mul? product use-counts at 1 = and [
             insn dst>> multiply src1>> multiply src2>> ##mneg new-insn
         ] [ insn ] if
     ] [ insn ] if ;
 
 ! Run after copy propagation while the CFG is still in SSA form. Counting
-! uses across every block prevents duplicating a multiply used elsewhere.
-! The following DCE pass removes the now-unused original multiplication.
+! uses across every block prevents duplicating a multiply used elsewhere,
+! and restricting fusion to the same basic block avoids sinking a pre-loop
+! multiply into a loop. The following DCE pass removes the unused multiply.
 :: fuse-multiply-negate ( cfg -- )
     cfg post-order :> blocks
     blocks [ instructions>> [ ##neg? ] any? ] any? [
-        H{ } clone :> definitions
         H{ } clone :> use-counts
-        blocks [ instructions>> [| insn |
-            insn defs-vregs [ insn swap definitions set-at ] each
-            insn uses-vregs [ use-counts inc-at ] each
+        blocks [ instructions>> [
+            uses-vregs [ use-counts inc-at ] each
         ] each ] each
-        cfg [
-            [ definitions use-counts fuse-negated-product ] map
+        cfg [| insns |
+            insns [ ##neg? ] any? [
+                H{ } clone :> block-defs
+                insns [| insn |
+                    insn ##mul? [ insn dst>> [ insn ] dip block-defs set-at ] when
+                    insn block-defs use-counts fuse-negated-product
+                ] map
+            ] [ insns ] if
         ] simple-optimization
-        cfg cfg-changed
     ] when ;

@@ -87,7 +87,9 @@ PRIVATE>
     ] bi ;
 
 : dominates? ( bb1 bb2 -- ? )
-    swap [ pre-of ] [ [ pre-of ] [ maxpre-of ] bi ] bi* between? ;
+    2dup [ preorder get key? ] both? [
+        swap [ pre-of ] [ [ pre-of ] [ maxpre-of ] bi ] bi* between?
+    ] [ 2drop f ] if ;
 
 :: breadth-first-order ( cfg -- bfo )
     <dlist> :> work-list

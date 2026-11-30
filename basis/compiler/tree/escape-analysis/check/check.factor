@@ -29,4 +29,7 @@ M: #recursive run-escape-analysis*
 M: #branch run-escape-analysis*
     children>> [ run-escape-analysis? ] any? ;
 
+M: #alien-callback run-escape-analysis*
+    child>> run-escape-analysis? ;
+
 M: node run-escape-analysis* drop f ;

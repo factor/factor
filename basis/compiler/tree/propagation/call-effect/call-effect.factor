@@ -110,7 +110,7 @@ M: callable check-call-effect check-known-call-effect ;
     [ [ '[ _ execute ] ] dip call-effect-slow ] 2bi ; inline
 
 : execute-effect-unsafe? ( word effect -- ? )
-    over { [ word? ] [ word-optimized? ] } 1&&
+    over word-optimized?
     [ [ stack-effect { effect } declare ] dip effect<= ]
     [ 2drop f ]
     if ; inline
@@ -210,9 +210,11 @@ ERROR: uninferable ;
 
 : execute-inlining ( #call -- quot/f )
     top-two >literal< [
-        2dup swap execute-effect-unsafe?
-        [ nip '[ 2drop _ execute ] ]
-        [ drop execute-effect>quot ] if
+        dup word? [
+            2dup swap execute-effect-unsafe?
+            [ nip '[ 2drop _ execute ] ]
+            [ drop execute-effect>quot ] if
+        ] [ drop execute-effect>quot ] if
     ] [ drop execute-effect>quot ] if ;
 
 \ execute-effect [ execute-inlining ] "custom-inlining" set-word-prop

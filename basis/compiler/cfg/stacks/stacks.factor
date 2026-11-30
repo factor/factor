@@ -1,13 +1,13 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors biassocs compiler.cfg.registers
+USING: accessors compiler.cfg.registers
 compiler.cfg.stacks.finalize compiler.cfg.stacks.global
 compiler.cfg.stacks.local compiler.cfg.utilities kernel math
 namespaces sequences ;
 IN: compiler.cfg.stacks
 
 : begin-stack-analysis ( -- )
-    <bihash> locs>vregs set
+    H{ } clone locs>vregs set
     0 0 0 0 height-state boa height-state set ;
 
 : end-stack-analysis ( cfg -- )

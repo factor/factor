@@ -38,6 +38,7 @@ SYMBOL: relocation-table
     swap set-alien-unsigned-4 ;
 
 : add-relocation-at ( class type offset -- )
+    dup dup 24 bits = [ "Relocation offset overflow" throw ] unless
     { 0 28 24 } bitfield relocation-table get push-uint ;
 
 : add-relocation ( class type -- )

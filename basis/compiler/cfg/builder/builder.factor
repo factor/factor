@@ -9,6 +9,7 @@ cpu.architecture kernel make math namespaces sequences words ;
 IN: compiler.cfg.builder
 
 SLOT: id
+SLOT: loop?
 SLOT: return
 SYMBOL: procedures
 SYMBOL: loops
