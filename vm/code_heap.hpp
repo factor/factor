@@ -64,10 +64,27 @@ inline void jit_force_executable() {
     jit_set_executable();
 }
 
+struct jit_executable_scope {
+  bool flipped;
+  jit_executable_scope() : flipped(jit_thread_writable) {
+    if (flipped)
+      jit_set_executable();
+  }
+  ~jit_executable_scope() {
+    if (flipped)
+      jit_set_writable();
+  }
+  jit_executable_scope(const jit_executable_scope&) = delete;
+  jit_executable_scope& operator=(const jit_executable_scope&) = delete;
+};
+
 #else
 
 struct jit_writable_scope {
   jit_writable_scope() {}
+};
+struct jit_executable_scope {
+  jit_executable_scope() {}
 };
 inline void jit_set_writable() {}
 inline void jit_force_executable() {}

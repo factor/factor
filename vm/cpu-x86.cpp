@@ -18,9 +18,19 @@ void factor_vm::dispatch_non_resumable_signal(cell* sp, cell* pc,
     // segment. That means that we need to carefully cut off one frame
     // first which hopefully should put the pointer within the
     // callstack's bounds.
-    code_block *block = code->code_block_for_address(*pc);
-    cell frame_size = block->stack_frame_size_for_address(*pc);
-    frame_top += frame_size;
+    if (code->allocator->contains_p((code_block*)*pc)) {
+      code_block* block = code->code_block_for_address(*pc);
+      cell frame_size = block->stack_frame_size_for_address(*pc);
+      frame_top += frame_size;
+    } else {
+      cell ret = *(cell*)frame_top;
+      if (code->allocator->contains_p((code_block*)ret)) {
+        code_block* block = code->code_block_for_address(ret);
+        frame_top += block->stack_frame_size_for_address(ret);
+      } else {
+        frame_top = seg_start;
+      }
+    }
   }
 
   // Cut the callstack down to the shallowest Factor stack
@@ -75,7 +85,7 @@ void factor_vm::dispatch_resumable_signal(cell* sp, cell* pc, cell handler) {
 
 void factor_vm::dispatch_signal_handler(cell* sp, cell* pc, cell handler) {
 
-  bool in_code_seg = code->seg->in_segment_p(*pc);
+  bool in_code_seg = code->allocator->contains_p((code_block*)*pc);
   cell cs_limit = ctx->callstack_seg->start + stack_reserved;
   signal_resumable = in_code_seg && *sp >= cs_limit;
 
@@ -83,14 +93,11 @@ void factor_vm::dispatch_signal_handler(cell* sp, cell* pc, cell handler) {
     dispatch_resumable_signal(sp, pc, handler);
   } else {
     dispatch_non_resumable_signal(sp, pc, handler, cs_limit);
+    // Poking with the stack pointer on non-resumable unwind abandons C++
+    // stack frames without running root destructors, so clear the root stacks.
+    data_roots.clear();
+    code_roots.clear();
   }
-
-  // Poking with the stack pointer, which the above code does, means
-  // that pointers to stack-allocated objects will become
-  // corrupted. Therefore the root vectors needs to be cleared because
-  // their pointers to stack variables are now garbage.
-  data_roots.clear();
-  code_roots.clear();
 }
 
 }

@@ -68,14 +68,16 @@ void factor_vm::primitive_word_code() {
   data_root<word> w(ctx->pop(), this);
   check_tagged(w);
 
-  ctx->push(from_unsigned_cell(w->entry_point));
-  ctx->push(from_unsigned_cell((cell)w->code() + w->code()->size()));
+  cell start = w->entry_point;
+  cell end = start ? (cell)w->code() + w->code()->size() : 0;
+  ctx->push(from_unsigned_cell(start));
+  ctx->push(from_unsigned_cell(end));
 }
 
 void factor_vm::primitive_word_optimized_p() {
   word* w = untag_check<word>(ctx->peek());
-  cell t = w->code()->type();
-  ctx->replace(tag_boolean(t == CODE_BLOCK_OPTIMIZED));
+  bool opt = w->entry_point && w->code()->type() == CODE_BLOCK_OPTIMIZED;
+  ctx->replace(tag_boolean(opt));
 }
 
 // Allocates memory

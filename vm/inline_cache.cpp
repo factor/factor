@@ -170,7 +170,7 @@ cell factor_vm::add_inline_cache_entry(cell cache_entries_, cell klass_,
 }
 
 void factor_vm::update_pic_transitions(cell pic_size) {
-  if (pic_size == max_pic_size)
+  if (pic_size >= max_pic_size)
     dispatch_stats.pic_to_mega_transitions++;
   else if (pic_size == 0)
     dispatch_stats.cold_call_to_ic_transitions++;
@@ -209,17 +209,16 @@ cell factor_vm::inline_cache_miss(cell return_address_) {
 
   cell pic_size = array_capacity(cache_entries.untagged()) / 2;
 
-  update_pic_transitions(pic_size);
-
-  cell xt = generic_word->entry_point;
+  cell xt = 0;
   if (pic_size < max_pic_size) {
     cell klass = object_class(object.value());
     cell method = lookup_method(object.value(), methods.value());
 
     cell added = add_inline_cache_entry(cache_entries.value(), klass, method);
     // f means the pair was already cached, so a rebuilt PIC would miss the
-    // same way again; leave xt at the generic's full dispatch entry point.
+    // same way again; fall back to the generic's full dispatch entry point.
     if (to_boolean(added)) {
+      update_pic_transitions(pic_size);
       data_root<array> new_cache_entries(added, this);
 
       inline_cache_jit jit(generic_word.value(), this);
@@ -228,11 +227,19 @@ cell factor_vm::inline_cache_miss(cell return_address_) {
       code_block* compiled =
           jit.to_code_block(CODE_BLOCK_PIC, JIT_FRAME_SIZE, true);
       xt = compiled->entry_point();
+    } else {
+      update_pic_transitions(max_pic_size);
     }
+  } else {
+    update_pic_transitions(pic_size);
   }
 
+  // Re-read from rooted generic_word after any allocating calls above.
+  if (xt == 0)
+    xt = generic_word->entry_point;
+
   // Install the new stub.
-  if (return_address.valid) {
+  if (return_address.valid && (cell)get_call_target(return_address.value) != xt) {
     // Since each PIC is only referenced from a single call site,
     // if the old call target was a PIC, we can deallocate it immediately,
     // instead of leaving dead PICs around until the next GC. The miss ran

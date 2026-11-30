@@ -38,7 +38,7 @@ void factor_vm::dispatch_resumable_signal(cell* sp, cell* pc, cell handler) {
 }
 
 void factor_vm::dispatch_signal_handler(cell* sp, cell* pc, cell handler) {
-  bool in_code_seg = code->seg->in_segment_p(*pc);
+  bool in_code_seg = code->allocator->contains_p((code_block*)*pc);
   cell cs_limit = ctx->callstack_seg->start + stack_reserved;
   signal_resumable = in_code_seg && *sp >= cs_limit;
 
@@ -46,10 +46,9 @@ void factor_vm::dispatch_signal_handler(cell* sp, cell* pc, cell handler) {
     dispatch_resumable_signal(sp, pc, handler);
   } else {
     dispatch_non_resumable_signal(sp, pc, handler, cs_limit);
+    data_roots.clear();
+    code_roots.clear();
   }
-
-  data_roots.clear();
-  code_roots.clear();
 }
 
 }

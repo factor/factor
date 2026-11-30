@@ -336,8 +336,10 @@ void factor_vm::primitive_quotation_code() {
   data_root<quotation> quot(ctx->pop(), this);
   check_tagged(quot);
 
-  ctx->push(from_unsigned_cell(quot->entry_point));
-  ctx->push(from_unsigned_cell((cell)quot->code() + quot->code()->size()));
+  cell start = quot->entry_point;
+  cell end = start ? (cell)quot->code() + quot->code()->size() : 0;
+  ctx->push(from_unsigned_cell(start));
+  ctx->push(from_unsigned_cell(end));
 }
 
 // Allocation-free, early-exiting replay of quotation template sizes to map a

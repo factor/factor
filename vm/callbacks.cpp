@@ -14,9 +14,9 @@ callback_heap::callback_heap(cell size, factor_vm* parent) {
   seg = new segment(size, true);
   if (!seg)
     fatal_error("Out of memory in callback_heap constructor", size);
+  jit_writable_scope jit_writable;
   allocator = new free_list_allocator<code_block>(size, seg->start);
   this->parent = parent;
-
 }
 
 callback_heap::~callback_heap() {
@@ -191,7 +191,11 @@ void factor_vm::primitive_callback() {
 
 void factor_vm::primitive_free_callback() {
   void* entry_point = alien_offset(ctx->pop());
+  if (!entry_point || (cell)entry_point < sizeof(code_block))
+    return;
   code_block* stub = (code_block*)entry_point - 1;
+  if (!callbacks->allocator->contains_p(stub) || stub->free_p())
+    return;
   // Writes a free-list header into the MAP_JIT callback heap.
   jit_writable_scope jit_writable;
   callbacks->allocator->free(stub);
