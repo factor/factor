@@ -103,6 +103,13 @@ void factor_vm::gc(gc_op op, cell requested_size) {
       if (gc_events)
         current_gc->event->op = current_gc->op;
 
+      if (ctx && !need_unlock &&
+          (current_gc->op == COLLECT_COMPACT_OP ||
+           current_gc->op == COLLECT_GROWING_DATA_HEAP_OP)) {
+        need_unlock = true;
+        ctx->callstack_seg->set_border_locked(false);
+      }
+
       switch (current_gc->op) {
         case COLLECT_NURSERY_OP:
           collect_nursery();

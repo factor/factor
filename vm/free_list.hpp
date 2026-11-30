@@ -224,12 +224,14 @@ free_heap_block* free_list_allocator<Block>::split_free_block(
 
 template <typename Block>
 free_heap_block* free_list_allocator<Block>::find_large_block(cell requested_size) {
-  if (fl_bitmap == 0)
+  if (fl_bitmap == 0 || requested_size > free_space)
     return NULL;
 
   cell search_size = requested_size > small_block_max_size
                          ? requested_size
                          : (small_block_max_size + data_alignment);
+  if (log2(search_size) >= tlsf_fl_min + tlsf_fl_count)
+    return NULL;
   cell fl, sl;
   tlsf_mapping(search_size, fl, sl);
 

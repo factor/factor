@@ -39,19 +39,28 @@ inline code_block* factor_vm::allot_code_block(cell size,
 
 // Allocates memory
 inline object* factor_vm::allot_large_object(cell type, cell size) {
-  // If tenured space does not have enough room, collect and compact (unless
-  // the request cannot possibly fit in the current tenured space at all).
-  cell required_free = size + data->high_water_mark();
+  cell aligned_size = align(size, data_alignment);
+  cell headroom = data->high_water_mark() + data_alignment;
+  if (aligned_size < size || aligned_size > ~(cell)0 - headroom)
+    fatal_error("Out of memory in allot_large_object", size);
+
+  // Ensure tenured keeps strictly more than high_water_mark() contiguous bytes
+  // after this allocation so !data->high_fragmentation_p() holds on next GC.
+  cell required_free = aligned_size + headroom;
   if (!data->tenured->can_allot_p(required_free)) {
     if (required_free <= data->tenured->size)
       primitive_compact_gc();
 
-    // If it still won't fit, grow the heap
+    // If it still won't fit, drain nursery (required by data_heap::grow) and grow.
     if (!data->tenured->can_allot_p(required_free)) {
-      gc(COLLECT_GROWING_DATA_HEAP_OP, size);
+      if (data->nursery->occupied_space() > 0)
+        primitive_minor_gc();
+      gc(COLLECT_GROWING_DATA_HEAP_OP, aligned_size);
     }
   }
-  object* obj = data->tenured->allot(size);
+  object* obj = data->tenured->allot(aligned_size);
+  if (!obj)
+    fatal_error("Out of memory in allot_large_object", size);
 
   // Allows initialization code to store old->new pointers
   // without hitting the write barrier in the common case of
@@ -60,7 +69,7 @@ inline object* factor_vm::allot_large_object(cell type, cell size) {
   if (type == STRING_TYPE)
     write_barrier(obj, sizeof(string));
   else if (type != BYTE_ARRAY_TYPE && type != BIGNUM_TYPE)
-    write_barrier(obj, size);
+    write_barrier(obj, aligned_size);
 
   obj->initialize(type);
   return obj;

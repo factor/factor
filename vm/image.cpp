@@ -362,6 +362,14 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
   slot_visitor<startup_fixup> visitor(this, fixup);
   visitor.visit_all_roots();
 
+  // Populate code block starts before scanning tenured objects so any
+  // CALLSTACK_TYPE objects can resolve their owning code blocks.
+  auto record_block_start = [&](code_block* compiled, cell size) {
+    (void)size;
+    code->add_block_start_no_invalidate((cell)compiled);
+  };
+  code->allocator->iterate(record_block_start, no_fixup());
+
   auto start_object_updater = [&](object *obj, cell size) {
     (void)size;
     data->tenured->starts.record_object_start_offset(obj);
@@ -389,7 +397,6 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
 
   auto updater = [&](code_block* compiled, cell size) {
     (void)size;
-    code->add_block_start_no_invalidate((cell)compiled);
     visitor.visit_code_block_objects(compiled);
     cell rel_base = compiled->entry_point() - fixup.code_offset;
     visitor.visit_instruction_operands(compiled, rel_base);
