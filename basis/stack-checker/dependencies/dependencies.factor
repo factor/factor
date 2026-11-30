@@ -54,99 +54,64 @@ M: anonymous-complement valid-classoid? class>> valid-classoid? ;
 M: anonymous-predicate valid-classoid? class>> valid-classoid? ;
 M: object valid-classoid? drop f ;
 
-TUPLE: depends-on-class class metaclass superclass members participants predicate ;
-
 <PRIVATE
-
-: clone-if ( obj -- obj' ) dup [ clone ] when ; inline
-
-: class-snapshot ( class -- metaclass superclass members participants predicate )
-    {
-        [ "metaclass" word-prop ]
-        [ "superclass" word-prop ]
-        [ "members" word-prop clone-if ]
-        [ "participants" word-prop clone-if ]
-        [ "predicate-definition" word-prop ]
-    } cleave ;
-
-: add-depends-on-class-definition ( class -- )
-    conditional-dependencies get [
-        [ dup class-snapshot depends-on-class boa ] dip adjoin
-    ] [ drop ] if* ;
 
 : composite-class? ( class -- ? )
     { [ union-class? ] [ intersection-class? ] [ predicate-class? ] } 1|| ; inline
 
-GENERIC: (walk-class-dependencies) ( seen quot: ( class -- ) classoid -- )
+GENERIC: (walk-class-dependencies) ( seen classoid -- )
 
-:: walk-composite-components ( seen quot: ( class -- ) class -- )
-    class {
-        { [ dup union-class? ] [ class-members [ seen quot rot (walk-class-dependencies) ] each ] }
-        { [ dup intersection-class? ] [ class-participants [ seen quot rot (walk-class-dependencies) ] each ] }
-        { [ dup predicate-class? ] [ superclass-of seen quot rot (walk-class-dependencies) ] }
-        [ drop ]
-    } cond ;
+:: walk-composite-components ( seen class -- )
+    class union-class? [
+        class class-members [ seen swap (walk-class-dependencies) ] each
+    ] [
+        class intersection-class? [
+            class class-participants [ seen swap (walk-class-dependencies) ] each
+        ] [
+            class predicate-class? [
+                seen class superclass-of (walk-class-dependencies)
+            ] when
+        ] if
+    ] if ;
 
-M:: class (walk-class-dependencies) ( seen quot classoid -- )
+M:: class (walk-class-dependencies) ( seen classoid -- )
     classoid seen in? [
         classoid seen adjoin
-        classoid quot call( class -- )
-        seen quot classoid walk-composite-components
+        classoid +conditional+ depends-on
+        seen classoid walk-composite-components
     ] unless ;
 
-M:: defining-class (walk-class-dependencies) ( seen quot classoid -- )
+M:: defining-class (walk-class-dependencies) ( seen classoid -- )
     classoid +definition+ depends-on ;
 
-M:: maybe (walk-class-dependencies) ( seen quot classoid -- )
-    seen quot classoid class>> (walk-class-dependencies) ;
+M:: maybe (walk-class-dependencies) ( seen classoid -- )
+    seen classoid class>> (walk-class-dependencies) ;
 
-M:: anonymous-union (walk-class-dependencies) ( seen quot classoid -- )
-    classoid members>> [ seen quot rot (walk-class-dependencies) ] each ;
+M:: anonymous-union (walk-class-dependencies) ( seen classoid -- )
+    classoid members>> [ seen swap (walk-class-dependencies) ] each ;
 
-M:: anonymous-intersection (walk-class-dependencies) ( seen quot classoid -- )
-    classoid participants>> [ seen quot rot (walk-class-dependencies) ] each ;
+M:: anonymous-intersection (walk-class-dependencies) ( seen classoid -- )
+    classoid participants>> [ seen swap (walk-class-dependencies) ] each ;
 
-M:: anonymous-complement (walk-class-dependencies) ( seen quot classoid -- )
-    seen quot classoid class>> (walk-class-dependencies) ;
+M:: anonymous-complement (walk-class-dependencies) ( seen classoid -- )
+    seen classoid class>> (walk-class-dependencies) ;
 
-M:: anonymous-predicate (walk-class-dependencies) ( seen quot classoid -- )
-    seen quot classoid class>> (walk-class-dependencies) ;
+M:: anonymous-predicate (walk-class-dependencies) ( seen classoid -- )
+    seen classoid class>> (walk-class-dependencies) ;
 
-M: object (walk-class-dependencies) 3drop ;
-
-: walk-class-dependencies ( classoid quot: ( class -- ) -- )
-    over { [ class? ] [ composite-class? not ] } 1&& [
-        call( class -- )
-    ] [
-        HS{ } clone -rot swap (walk-class-dependencies)
-    ] if ; inline
-
-: add-conditional-class-dependency ( classoid -- )
-    dependencies get [
-        [ +conditional+ depends-on ] walk-class-dependencies
-    ] [ drop ] if ;
+M: object (walk-class-dependencies) 2drop ;
 
 SYMBOL: visited-c-types
 
 PRIVATE>
 
-M: depends-on-class satisfied?
-    dup class>> class? [
-        {
-            [ [ class>> "metaclass" word-prop ] [ metaclass>> ] bi eq? ]
-            [ [ class>> "superclass" word-prop ] [ superclass>> ] bi eq? ]
-            [ [ class>> "members" word-prop ] [ members>> ] bi = ]
-            [ [ class>> "participants" word-prop ] [ participants>> ] bi = ]
-            [ [ class>> "predicate-definition" word-prop ] [ predicate>> ] bi = ]
-        } 1&&
-    ] [ drop f ] if ;
-
 : add-depends-on-class ( classoid -- )
     dependencies get [
-        [
-            [ +conditional+ depends-on ]
-            [ add-depends-on-class-definition ] bi
-        ] walk-class-dependencies
+        dup { [ class? ] [ composite-class? not ] } 1&& [
+            +conditional+ depends-on
+        ] [
+            [ HS{ } clone ] dip (walk-class-dependencies)
+        ] if
     ] [ drop ] if ;
 
 GENERIC: add-depends-on-c-type ( c-type -- )
@@ -218,7 +183,7 @@ SYMBOL: generic-dependencies
 TUPLE: depends-on-class-predicate class1 class2 result ;
 
 : add-depends-on-class-predicate ( class1 class2 result -- )
-    [ drop [ add-conditional-class-dependency ] bi@ ]
+    [ drop [ add-depends-on-class ] bi@ ]
     [ depends-on-class-predicate add-conditional-dependency-3 ] 3bi ;
 
 M: depends-on-class-predicate satisfied?
@@ -231,7 +196,7 @@ M: depends-on-class-predicate satisfied?
 TUPLE: depends-on-instance-predicate object class result ;
 
 : add-depends-on-instance-predicate ( object class result -- )
-    [ drop nip add-conditional-class-dependency ]
+    [ drop nip add-depends-on-class ]
     [ depends-on-instance-predicate add-conditional-dependency-3 ] 3bi ;
 
 M: depends-on-instance-predicate satisfied?
@@ -243,7 +208,7 @@ M: depends-on-instance-predicate satisfied?
 TUPLE: depends-on-next-method class generic next-method ;
 
 : add-depends-on-next-method ( class generic next-method -- )
-    [ drop [ add-conditional-class-dependency ] [ +conditional+ depends-on ] bi* ]
+    [ drop [ add-depends-on-class ] [ +conditional+ depends-on ] bi* ]
     [ depends-on-next-method add-conditional-dependency-3 ] 3bi ;
 
 M: depends-on-next-method satisfied?
@@ -256,7 +221,7 @@ M: depends-on-next-method satisfied?
 TUPLE: depends-on-method class generic method ;
 
 : add-depends-on-method ( class generic method -- )
-    [ drop [ add-conditional-class-dependency ] [ +conditional+ depends-on ] bi* ]
+    [ drop [ add-depends-on-class ] [ +conditional+ depends-on ] bi* ]
     [ depends-on-method add-conditional-dependency-3 ] 3bi ;
 
 M: depends-on-method satisfied?

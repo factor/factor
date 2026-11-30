@@ -6,26 +6,34 @@ kernel.private macros math quotations stack-checker.dependencies
 stack-checker.transforms strings tools.test ;
 IN: stack-checker.dependencies.tests
 
-! #declare on union & mixin classes must recompile when definitions change
-{ t f } [
-    "USING: classes.union kernel.private math ; IN: stack-checker.dependencies.tests
+! #declare on union & mixin classes (predicates, instance?, and math dispatch)
+{ t f t t } [
+    "USING: classes classes.union kernel.private math ; IN: stack-checker.dependencies.tests
     UNION: dep-u-dec fixnum ;
-    : use-dep-u-dec ( x -- ? ) { dep-u-dec } declare fixnum? ;" ( -- ) eval
+    : use-dep-u-dec ( x -- ? ) { dep-u-dec } declare fixnum? ;
+    : use-dep-u-dec-math ( x -- y ) { dep-u-dec } declare 1 + ;
+    : use-dep-u-dec-inst ( x -- ? ) { dep-u-dec } declare fixnum instance? ;" ( -- ) eval
     "USING: stack-checker.dependencies.tests ; 1 use-dep-u-dec" ( -- ? ) eval
-    "USING: classes.union ; IN: stack-checker.dependencies.tests
+    "USING: classes.union strings ; IN: stack-checker.dependencies.tests
     UNION: dep-u-dec string ;" ( -- ) eval
-    "USING: stack-checker.dependencies.tests ; \"hi\" use-dep-u-dec" ( -- ? ) eval
+    "USING: continuations kernel stack-checker.dependencies.tests ;
+    \"hi\" use-dep-u-dec
+    [ \"hi\" use-dep-u-dec-math drop f ] [ drop t ] recover
+    \"hi\" use-dep-u-dec-inst not" ( -- ? ? ? ) eval
 ] unit-test
 
-{ t f } [
+{ t f t } [
     "USING: classes.mixin kernel.private math ; IN: stack-checker.dependencies.tests
     MIXIN: dep-m-dec
     INSTANCE: fixnum dep-m-dec
-    : use-dep-m-dec ( x -- ? ) { dep-m-dec } declare fixnum? ;" ( -- ) eval
+    : use-dep-m-dec ( x -- ? ) { dep-m-dec } declare fixnum? ;
+    : use-dep-m-dec-math ( x -- y ) { dep-m-dec } declare 1 + ;" ( -- ) eval
     "USING: stack-checker.dependencies.tests ; 1 use-dep-m-dec" ( -- ? ) eval
     "USING: classes.mixin strings ; IN: stack-checker.dependencies.tests
     INSTANCE: string dep-m-dec" ( -- ) eval
-    "USING: stack-checker.dependencies.tests ; \"hi\" use-dep-m-dec" ( -- ? ) eval
+    "USING: continuations kernel stack-checker.dependencies.tests ;
+    \"hi\" use-dep-m-dec
+    [ \"hi\" use-dep-m-dec-math drop f ] [ drop t ] recover" ( -- ? ? ) eval
 ] unit-test
 
 ! Transitive class dependencies (nested union & predicate superclass)
