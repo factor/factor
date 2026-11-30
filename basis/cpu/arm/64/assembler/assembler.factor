@@ -3,9 +3,8 @@
 USING: accessors alien.c-types arrays byte-vectors combinators
 combinators.short-circuit compiler.codegen.labels
 compiler.codegen.relocation compiler.constants cpu.architecture
-cpu.arm.64.assembler.registers endian generalizations grouping
-kernel locals make math math.bits math.bitwise math.order
-namespaces sequences sequences.generalizations ;
+cpu.arm.64.assembler.registers endian kernel locals make math
+math.bitwise math.order namespaces sequences ;
 FROM: math.bitwise => bits ;
 FROM: alien.c-types => float ;
 IN: cpu.arm.64.assembler
@@ -18,9 +17,6 @@ ERROR: register-width-error reg ;
 : check-32-bit ( reg -- reg ) dup width>> 32 = [ register-width-error ] unless ;
 : check-64-bit ( reg -- reg ) dup width>> 64 = [ register-width-error ] unless ;
 
-: >32-bit ( reg -- new-reg ) clone 32 >>width ;
-: >64-bit ( reg -- new-reg ) clone 64 >>width ;
-
 ERROR: register-type-error reg ;
 : check-zero-register  ( reg -- reg ) dup stack-register? [ register-type-error ] when ;
 : check-stack-register ( reg -- reg ) dup  zero-register? [ register-type-error ] when ;
@@ -30,8 +26,6 @@ ERROR: register-type-error reg ;
 : check-fp-register      ( reg -- reg ) dup fp-register?      [ register-type-error ] unless ;
 
 : R    ( Rn -- n )              check-general-register                      n>> ;
-: W    ( Wn -- n ) check-32-bit check-general-register                      n>> ;
-: X    ( Xn -- n ) check-64-bit check-general-register                      n>> ;
 : R/ZR ( Rn -- n )              check-general-register check-zero-register  n>> ;
 : W/ZR ( Wn -- n ) check-32-bit check-general-register check-zero-register  n>> ;
 : X/ZR ( Xn -- n ) check-64-bit check-general-register check-zero-register  n>> ;
@@ -59,7 +53,7 @@ PRIVATE>
 : >X ( Wn -- Xn ) n>>  64 general-register boa ;
 
 : >B ( Vn -- Bn ) n>>   8 fp-register boa ;
-: >H ( Vn -- Sn ) n>>  16 fp-register boa ;
+: >H ( Vn -- Hn ) n>>  16 fp-register boa ;
 : >S ( Vn -- Sn ) n>>  32 fp-register boa ;
 : >D ( Vn -- Dn ) n>>  64 fp-register boa ;
 : >Q ( Vn -- Qn ) n>> 128 fp-register boa ;
@@ -92,13 +86,6 @@ M: fp-register encode-width
     } case ;
 
 ERROR: register-width-mismatch registers ;
-<<
-: check-registers ( n quot -- quot: ( ... -- ... w ) )
-    dupd '[
-        _ ndup _ narray dup _ map dup all-equal?
-        [ nip first ] [ drop register-width-mismatch ] if
-    ] ; inline
->>
 : 1encode-width ( Rn -- Rn w ) dup encode-width ; inline
 
 : 2encode-width ( Rn1 Rn2 -- Rn1 Rn2 w )
@@ -1288,14 +1275,16 @@ PRIVATE>
 : UMULH ( Xd Xn Xm -- ) 6 data-processing-3-sources* ;
 
 
-: FMOVgen ( Rd Rn -- )
-    2dup dup general-register?
-    [ [ swap ] when [ encode-width ] [ encode-width*** ] bi* [ min ] keep ]
-    [ 7 6 ? ] bi {
+:: FMOVgen ( Rd Rn -- )
+    Rn general-register? :> gpr>fp?
+    gpr>fp? [ Rn Rd ] [ Rd Rn ] if
+    [ encode-width ] [ encode-width*** ] bi* :> ( sf ftype )
+    sf ftype = [ Rd Rn 2array register-width-mismatch ] unless
+    Rd Rn sf ftype gpr>fp? 7 6 ? {
         { 0b11110 24 }
         { 0b1 21 }
-        { n>> 0 }
-        { n>> 5 }
+        { R/ZR/F 0 }
+        { R/ZR/F 5 }
         31
         22
         16
@@ -1315,26 +1304,26 @@ PRIVATE>
 
 
 : FCVTZSsi ( Rd Rn -- )
-    [ 1encode-width ] bi@ {
+    [ 1encode-width ] [ 1encode-width*** ] bi* {
         { 0b11110 24 }
         { 0b1 21 }
         { 0b11 19 }
         { 0b000 16 }
-        { R 0 }
+        { R/ZR 0 }
         31
         { F 5 }
         22
     } encode ;
 
 : SCVTFsi ( Rd Rn -- )
-    [ 1encode-width ] bi@ {
+    [ 1encode-width*** ] [ 1encode-width ] bi* {
         { 0b11110 24 }
         { 0b1 21 }
         { 0b00 19 }
         { 0b010 16 }
         { F 0 }
         22
-        { R 5 }
+        { R/ZR 5 }
         31
     } encode ;
 
@@ -1375,7 +1364,7 @@ PRIVATE>
 
 
 : FCSEL ( Rd Rn Rm cond -- )
-    [ 3encode-width ] dip {
+    [ 3encode-width*** ] [ 4 check-unsigned-immediate ] bi* {
         { 0b11110 24 }
         { 0b1 21 }
         { 0b11 10 }
@@ -1462,7 +1451,8 @@ PRIVATE>
     } encode ;
 PRIVATE>
 
-: EXT ( Rd Rn Rm uimm4 shape -- ) 0 simd-extract ;
+: EXT ( Rd Rn Rm uimm4 shape -- )
+    [ Q 1 = 4 3 ? check-unsigned-immediate ] keep 0 simd-extract ;
 
 
 <PRIVATE

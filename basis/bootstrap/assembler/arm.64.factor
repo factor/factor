@@ -497,7 +497,7 @@ CALLBACK-STUB special-objects get set-at
         top bottom temp tag-bits get <LSR> SUB
         SP top MOV
         top bottom CMP
-        10 insns BGE
+        9 insns BGE
         temp1 temp2 src 16 [post] LDP
         FP top temp1 ADD
         FP temp2 top 16 [post] STP
@@ -506,7 +506,6 @@ CALLBACK-STUB special-objects get set-at
         temp1 temp2 src 16 [post] LDP
         temp1 temp2 top 16 [post] STP
         -4 insns B
-        -10 insns B
         FP LR SP 16 [post] LDP
         RET
     ] }

@@ -89,6 +89,7 @@ M: ##dispatch generate-insn
         V{ } clone gc-maps set
         V{ } clone label-table set
         f literal-pool-start set
+        0 literal-pool-bytes set
         V{ } clone binary-literal-table set
         f binary-literal-index set
         t dlsym-literal-table set

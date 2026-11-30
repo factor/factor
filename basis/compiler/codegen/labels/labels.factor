@@ -63,6 +63,7 @@ TUPLE: label-fixup-state { label label } { class integer } { offset integer } ;
     ] keep >array ;
 
 SYMBOL: literal-pool-start
+SYMBOL: literal-pool-bytes
 SYMBOL: binary-literal-table
 SYMBOL: binary-literal-index
 SYMBOL: dlsym-literal-table
@@ -70,17 +71,24 @@ SYMBOL: dlsym-literal-index
 SYMBOL: reference-literal-table
 SYMBOL: reference-literal-index
 
-: note-literal-pool-use ( -- )
-    literal-pool-start get [ compiled-offset literal-pool-start set ] unless ;
+: note-literal-pool-use ( bytes -- )
+    literal-pool-start get [ compiled-offset literal-pool-start set ] unless
+    literal-pool-bytes [ 0 or + ] change ;
+
+: literal-pool-span ( -- n )
+    literal-pool-start get [
+        compiled-offset swap - literal-pool-bytes get 0 or +
+    ] [ 0 ] if* ;
 
 : literal-pool-near-limit? ( -- ? )
-    literal-pool-start get [ compiled-offset swap - 0xC0000 >= ] [ f ] if* ;
+    literal-pool-start get [ drop literal-pool-span 0xC0000 >= ] [ f ] if* ;
 
 : literal-pool-within-range? ( -- ? )
-    literal-pool-start get [ compiled-offset swap - 0xE0000 < ] [ t ] if* ;
+    literal-pool-start get [ drop literal-pool-span 0xE0000 < ] [ t ] if* ;
 
 : reset-literal-pools ( -- )
     f literal-pool-start set
+    0 literal-pool-bytes set
     binary-literal-table get [ delete-all ] when*
     f binary-literal-index set
     dlsym-literal-table get vector? [ t dlsym-literal-table set ] when
@@ -102,7 +110,7 @@ SYMBOL: reference-literal-index
         ] if
     ] if*
     [ ] [
-        note-literal-pool-use
+        obj length 2 * note-literal-pool-use
         <label> :> lbl
         obj lbl 2array tbl push
         binary-literal-index get [ lbl obj rot set-at ] when*
@@ -134,7 +142,7 @@ SYMBOL: reference-literal-index
         ] if
     ] if*
     [ ] [
-        note-literal-pool-use
+        cell 2 * note-literal-pool-use
         <label> :> lbl
         symbols dll lbl 3array tbl push
         dlsym-literal-index get [ lbl symbols dll 2array rot set-at ] when*
@@ -169,7 +177,7 @@ SYMBOL: reference-literal-index
         ] if
     ] if*
     [ ] [
-        note-literal-pool-use
+        cell 2 * note-literal-pool-use
         <label> :> lbl
         obj lbl 2array tbl push
         reference-literal-index get [ lbl obj rot set-at ] when*
