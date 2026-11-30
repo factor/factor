@@ -25,7 +25,6 @@ struct growable_array {
 
   void reallot_array(cell capacity);
   void add(cell elt);
-  void append(array* elts);
   void trim();
 };
 

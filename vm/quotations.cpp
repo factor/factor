@@ -132,8 +132,7 @@ void quotation_jit::emit_quotation(cell quot_) {
   if (trivial_quotation_p(quot_elements))
     literal(array_nth(quot_elements, 0));
   else {
-    if (compiling)
-      parent->jit_compile_quotation(quot.value(), relocate);
+    parent->jit_compile_quotation(quot.value(), relocate);
     literal(quot.value());
   }
 }
@@ -141,8 +140,6 @@ void quotation_jit::emit_quotation(cell quot_) {
 // Allocates memory (parameter(), literal(), emit_epilog, emit_with_literal)
 void quotation_jit::iterate_quotation() {
   bool stack_frame = stack_frame_p();
-
-  set_position(0);
 
   if (stack_frame) {
     emit(parent->special_objects[JIT_SAFEPOINT]);
@@ -153,7 +150,6 @@ void quotation_jit::iterate_quotation() {
   bool tail_call = false;
 
   for (cell i = 0; i < length; i++) {
-    set_position(i);
     data_root<object> obj(nth(i), parent);
 
     switch (obj.type()) {
@@ -242,7 +238,6 @@ void quotation_jit::iterate_quotation() {
   }
 
   if (!tail_call) {
-    set_position(length);
     emit_epilog(stack_frame);
     emit(parent->special_objects[JIT_RETURN]);
   }
@@ -290,7 +285,7 @@ code_block* factor_vm::jit_compile_quotation(cell owner_, cell quot_,
   data_root<object> owner(owner_, this);
   data_root<quotation> quot(quot_, this);
 
-  quotation_jit compiler(owner.value(), true, relocating, this);
+  quotation_jit compiler(owner.value(), relocating, this);
   compiler.init_quotation(quot.value());
   compiler.iterate_quotation();
 

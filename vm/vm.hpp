@@ -348,7 +348,6 @@ struct factor_vm {
   bignum* bignum_multiply_unsigned(bignum* x_, bignum* y_, int negative_p);
   bignum* bignum_multiply_unsigned_small_factor(bignum* x, bignum_digit_type y,
                                                 int negative_p);
-  void bignum_destructive_add(bignum* bn, bignum_digit_type n);
   void bignum_destructive_scale_up(bignum* bn, bignum_digit_type factor);
   void bignum_divide_unsigned_large_denominator(
       bignum* numerator_, bignum* denominator_, bignum** quotient,
@@ -397,7 +396,6 @@ struct factor_vm {
   bignum* bignum_posneg_bitwise_op(int op, bignum* arg1_, bignum* arg2_);
   bignum* bignum_negneg_bitwise_op(int op, bignum* arg1_, bignum* arg2_);
   void bignum_negate_magnitude(bignum* arg);
-  bignum* bignum_integer_length(bignum* x_);
   int bignum_logbitp(fixnum shift, bignum* arg);
   int bignum_unsigned_logbitp(fixnum shift, bignum* bn);
   bignum* bignum_gcd(bignum* a_, bignum* b_);
@@ -503,7 +501,6 @@ struct factor_vm {
   template <typename Array> Array* reallot_array(Array* array_, cell capacity);
 
   // debug
-  void print_chars(ostream& out, string* str);
   void print_word(ostream& out, word* word, cell nesting);
   void print_factor_string(ostream& out, string* str);
   void print_array(ostream& out, array* array, cell nesting);
@@ -516,7 +513,6 @@ struct factor_vm {
   void print_datastack(ostream& out);
   void print_retainstack(ostream& out);
   void print_callstack(ostream& out);
-  void print_callstack_object(ostream& out, callstack* obj);
   void dump_cell(ostream& out, cell x);
   void dump_memory(ostream& out, cell from, cell to);
   void dump_memory_layout(ostream& out, bool full = true);
@@ -706,7 +702,6 @@ struct factor_vm {
                                array* parameters,
                                cell index);
   void initialize_code_block(code_block* compiled, cell literals);
-  void initialize_code_block(code_block* compiled);
   void fixup_labels(array* labels, code_block* compiled);
   code_block* allot_code_block(cell size, code_block_type type);
   code_block* add_code_block(code_block_type type, cell code_, cell labels_,

@@ -78,25 +78,6 @@ void growable_array::add(cell elt_) {
 }
 
 // Allocates memory
-void growable_array::append(array* elts_) {
-  factor_vm* parent = elements.parent;
-  cell capacity = array_capacity(elts_);
-  if (capacity == 0)
-    return;
-  data_root<array> elts(elts_, parent);
-  if (count + capacity > array_capacity(elements.untagged())) {
-    reallot_array(2 * (count + capacity));
-  }
-
-  array* dst = elements.untagged();
-  cell* dst_start = &dst->data()[count];
-  memcpy(dst_start, elts->data(), capacity * sizeof(cell));
-  count += capacity;
-  if (!parent->data->nursery->contains_p(dst))
-    parent->write_barrier((object*)dst_start, capacity * sizeof(cell));
-}
-
-// Allocates memory
 void growable_array::trim() {
   reallot_array(count);
 }

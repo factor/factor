@@ -233,11 +233,6 @@ void factor_vm::print_callstack(ostream& out) {
     out << "*** Context not initialized" << endl;
 }
 
-void factor_vm::print_callstack_object(ostream& out, callstack* obj) {
-  stack_frame_printer printer(this, out);
-  iterate_callstack_object(obj, printer);
-}
-
 struct padded_address {
   cell value;
 

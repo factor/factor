@@ -12,8 +12,6 @@ struct mark_bits {
 
   void clear_mark_bits() { memset(marked, 0, bits_size * sizeof(cell)); }
 
-  void clear_forwarding() { memset(forwarding, 0, bits_size * sizeof(cell)); }
-
   mark_bits(cell size, cell start)
       : size(size),
         start(start),

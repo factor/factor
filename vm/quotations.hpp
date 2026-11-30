@@ -2,13 +2,12 @@ namespace factor {
 
 struct quotation_jit : public jit {
   data_root<array> elements;
-  bool compiling, relocate;
+  bool relocate;
 
   // Allocates memory
-  quotation_jit(cell owner, bool compiling, bool relocate, factor_vm* vm)
+  quotation_jit(cell owner, bool relocate, factor_vm* vm)
       : jit(owner, vm),
         elements(false_object, vm),
-        compiling(compiling),
         relocate(relocate) {}
 
   cell nth(cell index);

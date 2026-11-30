@@ -85,14 +85,6 @@ void code_heap::add_block_start(cell addr) {
   invalidate_callsite_cache();
 }
 
-void code_heap::remove_block_start(cell addr) {
-  FACTOR_ASSERT(addr >= allocator->start && addr < allocator->end);
-  cell line = (addr - allocator->start) / data_alignment;
-  block_starts[line / mark_bits_granularity] &=
-      ~((cell)1 << (line & mark_bits_mask));
-  invalidate_callsite_cache();
-}
-
 void code_heap::clear_block_starts_range(cell addr, cell range_size) {
   FACTOR_ASSERT(addr >= allocator->start && addr + range_size <= allocator->end);
   cell start_line = (addr - allocator->start) / data_alignment;

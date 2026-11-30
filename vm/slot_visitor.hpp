@@ -134,7 +134,6 @@ template <typename Fixup> struct slot_visitor {
   void visit_object_array(cell* start, cell* end);
   bool visit_object_array_precise_aging(cell* start, cell* end,
                                         cell aging_start, cell aging_size);
-  void visit_partial_objects(cell start, cell card_start, cell card_end);
   void visit_slots(object* ptr);
   void visit_stack_elements(segment* region, cell* top);
   void visit_all_roots();
@@ -148,8 +147,6 @@ template <typename Fixup> struct slot_visitor {
   void visit_mark_stack(std::vector<cell>* mark_stack);
 
 
-  template <typename SourceGeneration>
-  cell visit_card(SourceGeneration* gen, cell index, cell start);
   template <bool PreciseAging = false, typename SourceGeneration>
   void visit_cards(SourceGeneration* gen, card mask, card unmask,
                    cell aging_start = 0, cell aging_end = 0);
@@ -163,7 +160,6 @@ template <typename Fixup> struct slot_visitor {
 
   // Visits pointers embedded in instructions in code blocks.
   void visit_instruction_operands(code_block* block, cell rel_base);
-  void visit_embedded_code_pointers(code_block* compiled);
   bool visit_embedded_literals(code_block* compiled);
 
   // Visits data pointers in code blocks.
@@ -536,24 +532,6 @@ void slot_visitor<Fixup>::visit_uninitialized_code_blocks() {
 }
 
 template <typename Fixup>
-void slot_visitor<Fixup>::visit_embedded_code_pointers(code_block* compiled) {
-  if (parent->code->uninitialized_p(compiled))
-    return;
-  auto update_code_block_refs = [&](instruction_operand op){
-    relocation_type type = op.rel.type();
-    if (type == RT_ENTRY_POINT ||
-        type == RT_ENTRY_POINT_PIC ||
-        type == RT_ENTRY_POINT_PIC_TAIL) {
-      code_block* old_block = op.load_code_block();
-      code_block* new_block = fixup.fixup_code(old_block);
-      if (new_block != old_block)
-        op.store_value(new_block->entry_point());
-    }
-  };
-  compiled->each_instruction_operand(update_code_block_refs);
-}
-
-template <typename Fixup>
 void slot_visitor<Fixup>::visit_object(object *ptr) {
   visit_slots(ptr);
   if (ptr->type() == ALIEN_TYPE)
@@ -654,57 +632,6 @@ void slot_visitor<Fixup>::visit_instruction_operands(code_block* block,
     }
   };
   block->each_instruction_operand(visit_func);
-}
-
-template <typename Fixup>
-void slot_visitor<Fixup>::visit_partial_objects(cell start,
-                                                cell card_start,
-                                                cell card_end) {
-  object* obj = (object*)start;
-  if (obj->free_p())
-    return;
-
-  cell *scan_start = (cell*)start + 1;
-  cell *scan_end = scan_start + obj->slot_count();
-
-  scan_start = std::max(scan_start, (cell*)card_start);
-  scan_end = std::min(scan_end, (cell*)card_end);
-
-  visit_object_array(scan_start, scan_end);
-  // become can introduce an old alien whose base is in a younger generation.
-  if (obj->type() == ALIEN_TYPE)
-    ((alien*)start)->update_address();
-}
-
-template <typename Fixup>
-template <typename SourceGeneration>
-cell slot_visitor<Fixup>::visit_card(SourceGeneration* gen,
-                                     cell index, cell start) {
-  cell heap_base = parent->data->start;
-  cell start_addr = heap_base + index * card_size;
-  cell end_addr = start_addr + card_size;
-
-  // Forward to the next object whose address is in the card.
-  if (!start || (start + ((object*)start)->size()) < start_addr) {
-    // Optimization because finding the objects in a memory range is
-    // expensive. It helps a lot when tracing consecutive cards.
-    cell gen_start_card = (gen->start - heap_base) / card_size;
-    gen->ensure_starts_valid();
-    start = gen->starts
-        .find_object_containing_card(index - gen_start_card);
-  }
-
-  while (start && start < end_addr) {
-    visit_partial_objects(start, start_addr, end_addr);
-    if ((start + ((object*)start)->size()) >= end_addr) {
-      // The object can overlap the card boundary, then the
-      // remainder of it will be handled in the next card
-      // tracing if that card is marked.
-      break;
-    }
-    start = gen->next_object_after(start);
-  }
-  return start;
 }
 
 template <typename Fixup>

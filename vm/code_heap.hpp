@@ -157,7 +157,6 @@ struct code_heap {
         (cell)1 << (line & mark_bits_mask);
   }
   void add_block_start(cell addr);
-  void remove_block_start(cell addr);
   void clear_block_starts_range(cell addr, cell range_size);
   bool has_block_start(cell addr) const;
   void write_barrier(code_block* compiled);
@@ -169,7 +168,6 @@ struct code_heap {
   void set_safepoint_guard(bool locked);
   void verify_all_blocks_set();
   void initialize_all_blocks_set();
-  cell high_water_mark() { return allocator->size / 20; }
 
   void sweep();
 
