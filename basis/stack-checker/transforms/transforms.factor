@@ -150,7 +150,7 @@ IN: stack-checker.transforms
             [ [ "boa-check" word-prop [ ] or ] dip ] 2bi
             '[ @ _ <tuple-boa> ]
             ] }
-        [ \ boa time-bomb ]
+        [ \ boa time-bomb-quot ]
     } cond
 ] 1 define-transform
 

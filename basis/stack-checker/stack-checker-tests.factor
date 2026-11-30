@@ -547,3 +547,13 @@ USING: alien.c-types alien ;
 
 { 1 } [ inputs-test0 ] unit-test
 { 1 } [ 10 inputs-test1 ] unit-test
+
+! Regression: boa transform emits time-bomb-quot on invalid classes
+[ [ 123 boa ] infer ] must-not-fail
+[ [ fixnum boa ] infer ] must-not-fail
+
+! Regression: infer-ndip, infer-if, and infer-dispatch handle non-callable literals
+[ [ 1 2 dip ] infer ] must-not-fail
+[ [ 1 2 \ + dip ] infer ] must-not-fail
+[ [ t 1 2 if ] infer ] must-not-fail
+[ [ 0 { 1 2 } dispatch ] infer ] must-not-fail
