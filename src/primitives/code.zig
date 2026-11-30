@@ -73,6 +73,20 @@ pub export fn primitive_modify_code_heap(vm_asm: *VMAssemblyFields) callconv(.c)
                 }
                 const bytes: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(code_bytes));
                 vm.checkCodeLength(layouts.untagFixnumUnsigned(bytes.capacity));
+
+                const frame_size_cell = compiled.data()[5];
+                if (!layouts.hasTag(frame_size_cell, .fixnum)) {
+                    vm.criticalError("modify_code_heap: expected fixnum frame size", frame_size_cell);
+                    return;
+                }
+                const frame_size_signed = layouts.untagFixnum(frame_size_cell);
+                if (frame_size_signed < 0 or
+                    (@as(Cell, @intCast(frame_size_signed)) & (layouts.data_alignment - 1)) != 0 or
+                    @as(Cell, @intCast(frame_size_signed)) > code_blocks.stack_frame_size_max)
+                {
+                    vm.generalError(.out_of_fixnum_range, frame_size_cell, layouts.tagFixnum(@intCast(code_blocks.stack_frame_size_max + 1)));
+                    return;
+                }
             },
             else => vm.typeError(.quotation, definition),
         }
@@ -716,6 +730,10 @@ pub export fn primitive_innermost_stack_frame_executing(vm_asm: *VMAssemblyField
     vm.checkTag(cs_cell, .callstack);
 
     const callstack: *const layouts.Callstack = @ptrFromInt(layouts.UNTAG(cs_cell));
+    if (layouts.untagFixnum(callstack.length) <= 0) {
+        vm.generalError(.callstack_underflow, cs_cell, layouts.false_object);
+        return;
+    }
     const code = vm.code orelse @panic("no code heap");
 
     // Get the top frame
@@ -742,6 +760,10 @@ pub export fn primitive_innermost_stack_frame_scan(vm_asm: *VMAssemblyFields) ca
     vm.checkTag(cs_cell, .callstack);
 
     const callstack: *const layouts.Callstack = @ptrFromInt(layouts.UNTAG(cs_cell));
+    if (layouts.untagFixnum(callstack.length) <= 0) {
+        vm.generalError(.callstack_underflow, cs_cell, layouts.false_object);
+        return;
+    }
     const code = vm.code orelse @panic("no code heap");
 
     // Get the top frame
@@ -770,6 +792,12 @@ pub export fn primitive_set_innermost_stack_frame_quotation(vm_asm: *VMAssemblyF
     vm.checkTag(cs_cell, .callstack);
     vm.checkTag(quot_cell, .quotation);
 
+    const initial_callstack: *const layouts.Callstack = @ptrFromInt(layouts.UNTAG(cs_cell));
+    if (layouts.untagFixnum(initial_callstack.length) <= 0) {
+        vm.generalError(.callstack_underflow, cs_cell, layouts.false_object);
+        return;
+    }
+
     // Compile the new quotation before patching the frame PC into it (matches
     // C++ jit_compile_quotation); otherwise entry_point is the lazy-jit stub
     // and entry_point+offset is a garbage PC. Root both cells across the GC.
@@ -793,6 +821,11 @@ pub export fn primitive_set_innermost_stack_frame_quotation(vm_asm: *VMAssemblyF
 
     // Calculate the offset within the current code block
     const offset_val = block.offset(addr);
+    const quot_block = code.codeBlockForAddress(quot.entry_point) orelse return;
+    if (offset_val >= quot_block.size()) {
+        vm.criticalError("set_innermost_stack_frame_quotation: offset out of range", offset_val);
+        return;
+    }
 
     // Patch the return address to point to the new quotation at the same offset
     addr_ptr.* = quot.entry_point + offset_val;
@@ -869,10 +902,16 @@ pub export fn primitive_word_optimized_p(vm_asm: *VMAssemblyFields) callconv(.c)
 pub export fn primitive_lookup_method(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const ctx = vm_asm.ctx;
     // ( object methods -- method )
-    const methods = ctx.pop();
-    const object = ctx.pop();
-    const method = lookupMethod(object, methods);
-    ctx.push(method);
+    // Separate 64-bit loads avoid ARM64 ldp store-forwarding stalls against
+    // the JIT's separate 64-bit datastack pushes.
+    const ds_addr = ctx.datastack;
+    const vds: [*]volatile Cell = @ptrFromInt(ds_addr - @sizeOf(Cell));
+    const obj = vds[0];
+    const methods = vds[1];
+    const method = lookupMethod(obj, methods);
+    const new_ds = ds_addr - @sizeOf(Cell);
+    ctx.datastack = new_ds;
+    @as(*Cell, @ptrFromInt(new_ds)).* = method;
 }
 
 // For tuples, returns the layout; for other types, returns the tagged fixnum of the tag.
@@ -900,16 +939,15 @@ fn updateMethodCache(vm: *FactorVM, cache: Cell, klass: Cell, method: Cell) void
     const hashcode = methodCacheHashcode(klass, cache_arr);
     const data = cache_arr.data();
 
-    if (data[hashcode] == klass and data[hashcode + 1] == method) {
-        return;
-    }
-
-    data[hashcode] = klass;
-    data[hashcode + 1] = method;
-
     // method_cache_hashcode() always returns an even index, so this pair
-    // occupies a single card/deck-aligned 2-cell slot. Mark once.
+    // occupies a single card/deck-aligned 2-cell slot. Separate 64-bit stores
+    // avoid ARM64 stp store-forwarding stalls against the JIT's separate
+    // 64-bit ldr probes on the megamorphic cache.
     const slot0 = &data[hashcode];
+    const vslot: [*]volatile Cell = @ptrCast(slot0);
+    vslot[0] = klass;
+    vslot[1] = method;
+
     const slot1 = &data[hashcode + 1];
     std.debug.assert((@intFromPtr(slot0) >> vm_mod.card_bits) == (@intFromPtr(slot1) >> vm_mod.card_bits));
     vm.writeBarrierKnownHeap(slot0);
@@ -921,20 +959,26 @@ pub export fn primitive_mega_cache_miss(vm_asm: *VMAssemblyFields) callconv(.c) 
     // ( methods index cache -- method )
     vm.dispatch_stats.megamorphic_cache_misses += 1;
 
-    const cache = ctx.pop();
-    const index_cell = ctx.pop();
-    const methods = ctx.pop();
+    // Separate 64-bit loads avoid ARM64 ldp store-forwarding stalls against
+    // the JIT's separate 64-bit datastack pushes.
+    const ds_addr = ctx.datastack;
+    const vds: [*]volatile Cell = @ptrFromInt(ds_addr - 2 * @sizeOf(Cell));
+    const cache = vds[2];
+    const index_cell = vds[1];
+    const methods = vds[0];
 
     const index = layouts.untagFixnum(index_cell);
 
-    const stack_addr = ctx.datastack -% (@as(Cell, @intCast(index)) * @sizeOf(Cell));
+    const stack_addr = (ds_addr - 3 * @sizeOf(Cell)) -% (@as(Cell, @intCast(index)) * @sizeOf(Cell));
     const object = @as(*const Cell, @ptrFromInt(stack_addr)).*;
 
     const lookup = lookupMethodAndClass(object, methods);
 
     updateMethodCache(vm, cache, lookup.klass, lookup.method);
 
-    ctx.push(lookup.method);
+    const new_ds = ds_addr - 2 * @sizeOf(Cell);
+    ctx.datastack = new_ds;
+    @as(*Cell, @ptrFromInt(new_ds)).* = lookup.method;
 }
 
 inline fn searchLookupAlist(table: Cell, klass: Cell) Cell {
@@ -1077,13 +1121,11 @@ pub export fn primitive_callstack_for(vm_asm: *VMAssemblyFields) callconv(.c) vo
     // ( context -- callstack )
     const ctx_cell = vm.peek();
 
-    const other_ctx = vm.getContextFromAlien(ctx_cell);
-    if (other_ctx == null) {
-        vm.replace(layouts.false_object);
-        return;
-    }
+    const other_ctx = vm.getContextFromAlien(ctx_cell) orelse {
+        vm.typeError(.alien, ctx_cell);
+    };
 
-    const ctx = other_ctx.?;
+    const ctx = other_ctx;
 
     // This skips 2 frames from the top because the 'callstack' primitive frame
     // and its caller frame should not be included - otherwise set-callstack

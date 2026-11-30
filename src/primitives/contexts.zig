@@ -51,13 +51,11 @@ pub export fn primitive_context_object_for(vm_asm: *VMAssemblyFields) callconv(.
     const ctx_cell = vm.pop();
     const index = layouts.untagFixnum(vm.pop());
 
-    const ctx = vm.getContextFromAlien(ctx_cell);
-    if (ctx == null) {
-        vm.push(layouts.false_object);
-        return;
-    }
+    const ctx = vm.getContextFromAlien(ctx_cell) orelse {
+        vm.typeError(.alien, ctx_cell);
+    };
 
-    vm.push(ctx.?.context_objects[@intCast(index)]);
+    vm.push(ctx.context_objects[@intCast(index)]);
 }
 
 // Helper: convert stack to array - allocates in nursery
@@ -89,13 +87,9 @@ pub export fn primitive_datastack_for(vm_asm: *VMAssemblyFields) callconv(.c) vo
     // ( context -- array )
     const ctx_cell = vm.pop();
 
-    const other_ctx = vm.getContextFromAlien(ctx_cell);
-    if (other_ctx == null) {
-        vm.push(layouts.false_object);
-        return;
-    }
-
-    const ctx = other_ctx.?;
+    const ctx = vm.getContextFromAlien(ctx_cell) orelse {
+        vm.typeError(.alien, ctx_cell);
+    };
     if (ctx.datastack_seg == null) {
         vm.push(layouts.false_object);
         return;
@@ -112,13 +106,9 @@ pub export fn primitive_retainstack_for(vm_asm: *VMAssemblyFields) callconv(.c) 
     // ( context -- array )
     const ctx_cell = vm.peek();
 
-    const other_ctx = vm.getContextFromAlien(ctx_cell);
-    if (other_ctx == null) {
-        vm.replace(layouts.false_object);
-        return;
-    }
-
-    const ctx = other_ctx.?;
+    const ctx = vm.getContextFromAlien(ctx_cell) orelse {
+        vm.typeError(.alien, ctx_cell);
+    };
     if (ctx.retainstack_seg == null) {
         vm.replace(layouts.false_object);
         return;
@@ -206,16 +196,21 @@ pub export fn primitive_load_locals(vm_asm: *VMAssemblyFields) callconv(.c) void
 }
 
 // Helper: copy array contents to a stack segment, returns new stack top
-fn array_to_stack(arr: *const layouts.Array, bottom: Cell) Cell {
+fn array_to_stack(vm: *FactorVM, arr_cell: Cell, seg: *const @import("../segments.zig").Segment, overflow_err: @import("../signals.zig").VMError) Cell {
+    vm.checkTag(arr_cell, .array);
+    const arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(arr_cell));
     const capacity = layouts.untagFixnumUnsigned(arr.capacity);
+    if (capacity > seg.size / @sizeOf(Cell)) {
+        vm.generalError(overflow_err, arr_cell, layouts.false_object);
+    }
     const depth = capacity * @sizeOf(Cell);
     const data = arr.data();
 
-    const dest: [*]Cell = @ptrFromInt(bottom);
+    const dest: [*]Cell = @ptrFromInt(seg.start);
     @memcpy(dest[0..capacity], data[0..capacity]);
 
     // Return pointer to top of stack (last element)
-    return bottom + depth - @sizeOf(Cell);
+    return seg.start +% depth -% @sizeOf(Cell);
 }
 
 pub export fn primitive_set_datastack(vm_asm: *VMAssemblyFields) callconv(.c) void {
@@ -223,14 +218,9 @@ pub export fn primitive_set_datastack(vm_asm: *VMAssemblyFields) callconv(.c) vo
     // ( array -- )
     // Set the datastack to the contents of the array
     const arr_cell = vm.pop();
-    {
-        const ctx = vm.vm_asm.ctx;
-        if (layouts.hasTag(arr_cell, .array)) {
-            const arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(arr_cell));
-            if (ctx.datastack_seg) |seg| {
-                ctx.datastack = array_to_stack(arr, seg.start);
-            }
-        }
+    const ctx = vm.vm_asm.ctx;
+    if (ctx.datastack_seg) |seg| {
+        ctx.datastack = array_to_stack(vm, arr_cell, seg, .datastack_overflow);
     }
 }
 
@@ -239,13 +229,8 @@ pub export fn primitive_set_retainstack(vm_asm: *VMAssemblyFields) callconv(.c) 
     // ( array -- )
     // Set the retainstack to the contents of the array
     const arr_cell = vm.pop();
-    {
-        const ctx = vm.vm_asm.ctx;
-        if (layouts.hasTag(arr_cell, .array)) {
-            const arr: *const layouts.Array = @ptrFromInt(layouts.UNTAG(arr_cell));
-            if (ctx.retainstack_seg) |seg| {
-                ctx.retainstack = array_to_stack(arr, seg.start);
-            }
-        }
+    const ctx = vm.vm_asm.ctx;
+    if (ctx.retainstack_seg) |seg| {
+        ctx.retainstack = array_to_stack(vm, arr_cell, seg, .retainstack_overflow);
     }
 }

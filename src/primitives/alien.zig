@@ -556,6 +556,7 @@ pub export fn primitive_free_callback(vm_asm: *VMAssemblyFields) callconv(.c) vo
 
     if (vm.alienOffset(alien_cell)) |entry_point| {
         const entry_addr: usize = @intFromPtr(entry_point);
+        if (entry_addr < @sizeOf(code_blocks.CodeBlock)) return;
         const code_block_addr = entry_addr - @sizeOf(code_blocks.CodeBlock);
         const stub: *code_blocks.CodeBlock = @ptrFromInt(code_block_addr);
 

@@ -201,12 +201,18 @@ pub const CallbackHeap = struct {
     }
 
     pub fn free(self: *Self, stub: *code_blocks.CodeBlock) void {
+        const addr = @intFromPtr(stub);
+        if (addr < self.free_list.start or addr >= self.free_list.end) return;
+        if ((addr & (layouts.data_alignment - 1)) != 0) return;
+        if (stub.isFree()) return;
+
         var jit_scope = jit_protect.Scope.init();
         defer jit_scope.deinit();
 
         const size = stub.size();
+        if (size == 0 or addr + size > self.free_list.end) return;
         stub.markFree(size);
-        self.free_list.free(@intFromPtr(stub), size);
+        self.free_list.free(addr, size);
     }
 
     /// Reset the callback heap to a single empty free block. Used by

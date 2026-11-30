@@ -890,9 +890,19 @@ pub const FactorVM = struct {
         const data_heap_mod = @import("data_heap.zig");
         const data_ptr = self.data orelse @panic("data heap not initialized");
 
+        const aligned_size = std.math.add(Cell, size, layouts.data_alignment - 1) catch {
+            self.memoryError();
+        };
+        const obj_size = aligned_size & ~@as(Cell, layouts.data_alignment - 1);
+
         var heap: *data_heap_mod.DataHeap = @ptrCast(@alignCast(data_ptr));
 
-        var required_free = size + heap.highWaterMark();
+        var required_free = std.math.add(Cell, obj_size, heap.highWaterMark()) catch {
+            self.memoryError();
+        };
+        required_free = std.math.add(Cell, required_free, layouts.data_alignment) catch {
+            self.memoryError();
+        };
         if (!heap.tenured.free_list.canAllot(required_free)) {
             if (self.gc) |gc_instance| {
                 gc_instance.gc(.collect_compact) catch @panic("GC compact failed during large object allocation");
@@ -900,18 +910,27 @@ pub const FactorVM = struct {
         }
 
         heap = @ptrCast(@alignCast(self.data orelse @panic("data heap lost after compaction")));
-        required_free = size + heap.highWaterMark();
+        required_free = std.math.add(Cell, obj_size, heap.highWaterMark()) catch {
+            self.memoryError();
+        };
+        required_free = std.math.add(Cell, required_free, layouts.data_alignment) catch {
+            self.memoryError();
+        };
         if (!heap.tenured.free_list.canAllot(required_free)) {
+            self.minorGc();
             if (self.gc) |gc_instance| {
-                gc_instance.gcWithSize(.collect_growing_data_heap, size) catch @panic("GC grow failed during large object allocation");
+                gc_instance.gcWithSize(.collect_growing_data_heap, obj_size) catch @panic("GC grow failed during large object allocation");
             }
         }
 
         heap = @ptrCast(@alignCast(self.data orelse @panic("data heap lost after growing")));
-        const addr = heap.allocateTenured(size) orelse @panic("Out of memory in allot_large_object (tenured)");
+        const addr = heap.allocateTenured(obj_size) orelse {
+            self.memoryError();
+        };
 
         if (!layouts.typeHasNoPointers(type_tag)) {
-            self.writeBarrierRange(addr, size);
+            const barrier_size = if (type_tag == .string) @sizeOf(layouts.String) else obj_size;
+            self.writeBarrierRange(addr, barrier_size);
         }
 
         const obj_ptr: *layouts.Object = @ptrFromInt(addr);
