@@ -82,7 +82,7 @@ M: ##add lookup-base-pointer*
     nip [ src1>> ] [ src2>> ] bi [ lookup-base-pointer ] bi@ xor ;
 
 M: ##sub lookup-base-pointer*
-    nip src1>> lookup-base-pointer ;
+    nip [ src1>> ] [ src2>> ] bi [ lookup-base-pointer ] bi@ [ drop f ] when ;
 
 M: vreg-insn lookup-base-pointer* 2drop f ;
 

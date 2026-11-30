@@ -30,7 +30,7 @@ SYMBOL: temp-spills
 
 : temp-spill ( rep -- spill-slot )
     rep-size temp-spills get
-    [ cfg get stack-frame>> next-spill-slot ] cache ;
+    [ cfg get stack-frame>> [ align-spill-area ] [ next-spill-slot ] 2bi ] cache ;
 
 SYMBOL: temp-locations
 

@@ -7,7 +7,7 @@ namespaces random sequences tools.test ;
 IN: compiler.cfg.ssa.destruction.coalescing.tests
 
 ! eliminatable-copy?
-{ { f t t f } } [
+{ { f t f f } } [
     H{
         { 45 double-2-rep }
         { 46 double-rep }

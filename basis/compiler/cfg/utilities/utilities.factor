@@ -46,12 +46,16 @@ IN: compiler.cfg.utilities
     ! replace it with 'bb'.
     from successors>> [ dup to eq? [ drop bb ] when ] map! drop ;
 
-:: insert-basic-block ( from to insns -- )
+:: (insert-basic-block) ( from to insns -- bb )
     insns f insns>block :> bb
     V{ from } bb predecessors<<
     V{ to } bb successors<<
     from to bb update-predecessors
-    from to bb update-successors ;
+    from to bb update-successors
+    bb ;
+
+: insert-basic-block ( from to insns -- )
+    (insert-basic-block) drop ;
 
 : has-phis? ( bb -- ? )
     instructions>> ?first ##phi? ;

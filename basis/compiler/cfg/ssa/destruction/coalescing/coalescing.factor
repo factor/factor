@@ -66,6 +66,7 @@ M: ##phi coalesce-now
     [ rep-of ] bi@ {
         [ [ reg-class-of ] same? ]
         [ [ rep-size ] same? ]
+        [ [ tagged-rep? ] same? ]
     } 2&& ;
 
 GENERIC: coalesce-later ( insn -- )

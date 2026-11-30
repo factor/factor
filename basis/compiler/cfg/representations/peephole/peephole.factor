@@ -194,7 +194,10 @@ M: inert-bitwise-tag-untag-insn optimize-insn
 M: ##mul-imm optimize-insn
     {
         { [ dup { [ dst-tagged? ] [ src1-tagged? ] } 1&& ] [ unchanged ] }
-        { [ dup { [ dst-tagged? ] [ src2-tagged-arithmetic? ] } 1&& ] [ >tagged-imm ] }
+        {
+            [ dup { [ dst-tagged? ] [ src2-tagged-arithmetic? ] } 1&& ]
+            [ [ emit-use-conversion ] [ [ tag-fixnum ] change-src2 finish ] [ no-def-conversion ] tri ]
+        }
         [ call-next-method ]
     } cond ;
 
@@ -283,4 +286,6 @@ M: ##not optimize-insn
     } cond ;
 
 M: ##bit-count optimize-insn
-    [ no-use-conversion ] [ finish ] [ emit-def-conversion ] tri ;
+    dup src>> rep-of tagged-rep?
+    [ [ no-use-conversion ] [ finish ] [ emit-def-conversion ] tri ]
+    [ call-next-method ] if ;

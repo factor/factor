@@ -380,5 +380,5 @@ M: riscv.64 fused-unboxing? t ;
 M: riscv.64 immediate-arithmetic? simm12? ;
 M: riscv.64 immediate-bitwise? simm12? ;
 M: riscv.64 immediate-comparand?
-    dup fixnum? [ simm12? ] [ not ] if ;
+    dup fixnum? [ tag-fixnum simm12? ] [ not ] if ;
 M: riscv.64 immediate-store? drop f ;

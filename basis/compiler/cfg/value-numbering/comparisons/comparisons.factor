@@ -293,8 +293,8 @@ M: ##compare-integer-imm rewrite
 
 M: ##test rewrite
     {
-        { [ dup src1>> vreg-immediate-comparand? ] [ t >test-imm ] }
-        { [ dup src2>> vreg-immediate-comparand? ] [ f >test-imm ] }
+        { [ dup src1>> vreg-immediate-bitwise? ] [ t >test-imm ] }
+        { [ dup src2>> vreg-immediate-bitwise? ] [ f >test-imm ] }
         { [ dup diagonal? ] [
             {
                 { [ dup src1>> vreg>insn ##and? ] [ simplify-test ] }
@@ -307,8 +307,8 @@ M: ##test rewrite
 
 M: ##test-branch rewrite
     {
-        { [ dup src1>> vreg-immediate-comparand? ] [ t >test-imm-branch ] }
-        { [ dup src2>> vreg-immediate-comparand? ] [ f >test-imm-branch ] }
+        { [ dup src1>> vreg-immediate-bitwise? ] [ t >test-imm-branch ] }
+        { [ dup src2>> vreg-immediate-bitwise? ] [ f >test-imm-branch ] }
         { [ dup diagonal? ] [
             {
                 { [ dup src1>> vreg>insn ##and? ] [ simplify-test ] }
