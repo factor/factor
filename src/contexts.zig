@@ -21,7 +21,7 @@ pub const FRAME_RETURN_ADDRESS: Cell = if (builtin.cpu.arch == .riscv32) 4 else 
 pub const CALLSTACK_BOTTOM_OFFSET: Cell = if (builtin.cpu.arch == .riscv32) 8 else if (builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64) 4 else 5;
 
 pub const Context = extern struct {
-    callstack_top: Cell,
+    callstack_top: Cell align(layouts.data_alignment),
     callstack_bottom: Cell,
 
     datastack: Cell,

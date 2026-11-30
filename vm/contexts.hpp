@@ -17,7 +17,7 @@ enum context_object {
 // to work with. macOS 64 bit needs more than 8192. See issue #1419.
 static const cell stack_reserved = 16384;
 
-struct context {
+struct alignas(data_alignment) context {
 
   // First 5 fields accessed directly by compiler. See basis/vm/vm.factor
 

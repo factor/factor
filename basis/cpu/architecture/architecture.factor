@@ -511,6 +511,12 @@ HOOK: %set-vm-field cpu ( src offset -- )
 
 : %context ( dst -- ) 0 %vm-field ;
 
+: %context-field ( dst slot -- )
+    [ dup %context dup ] dip 0 %slot-imm ;
+
+: %set-context-field ( src slot temp -- )
+    dup %context swap 0 %set-slot-imm ;
+
 HOOK: %allot cpu ( dst size class temp -- )
 HOOK: %write-barrier cpu ( src slot scale tag temp1 temp2 -- )
 HOOK: %write-barrier-imm cpu ( src slot tag temp1 temp2 -- )

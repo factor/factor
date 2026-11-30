@@ -686,6 +686,15 @@ VREG-INSN: ##set-vm-field
 use: src/tagged-rep
 literal: offset ;
 
+FLUSHABLE-INSN: ##context-field
+def: dst/tagged-rep
+literal: slot ;
+
+VREG-INSN: ##set-context-field
+use: src/tagged-rep
+literal: slot
+temp: temp/int-rep ;
+
 ! FFI
 FOLDABLE-INSN: ##unbox
 def: dst
@@ -886,8 +895,8 @@ UNION: conditional-branch-insn
     ##fixnum-mul ;
 
 ! For alias analysis
-UNION: read-insn ##slot ##slot-imm ##vm-field ##alien-global ;
-UNION: write-insn ##set-slot ##set-slot-imm ##set-vm-field ;
+UNION: read-insn ##slot ##slot-imm ##vm-field ##context-field ##alien-global ;
+UNION: write-insn ##set-slot ##set-slot-imm ##set-vm-field ##set-context-field ;
 
 UNION: alien-call-insn
     ##alien-assembly

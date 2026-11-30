@@ -504,3 +504,32 @@ IN: compiler.cfg.alias-analysis.tests
         T{ ##vm-field f 1 0 }
     } test-alias-analysis
 ] unit-test
+
+! ##context-field is distinct from heap-ac and invalidated by GC/alien calls
+{
+    V{
+        T{ ##context-field f 0 8 }
+        T{ ##set-slot-imm f 2 3 8 0 }
+        T{ ##copy f 1 0 any-rep }
+    }
+} [
+    V{
+        T{ ##context-field f 0 8 }
+        T{ ##set-slot-imm f 2 3 8 0 }
+        T{ ##context-field f 1 8 }
+    } test-alias-analysis
+] unit-test
+
+{
+    V{
+        T{ ##context-field f 0 8 }
+        T{ ##call-gc }
+        T{ ##context-field f 1 8 }
+    }
+} [
+    V{
+        T{ ##context-field f 0 8 }
+        T{ ##call-gc }
+        T{ ##context-field f 1 8 }
+    } test-alias-analysis
+] unit-test
