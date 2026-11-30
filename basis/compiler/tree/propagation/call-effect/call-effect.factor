@@ -110,7 +110,7 @@ M: callable check-call-effect check-known-call-effect ;
     [ [ '[ _ execute ] ] dip call-effect-slow ] 2bi ; inline
 
 : execute-effect-unsafe? ( word effect -- ? )
-    over word-optimized?
+    over { [ word? ] [ word-optimized? ] } 1&&
     [ [ stack-effect { effect } declare ] dip effect<= ]
     [ 2drop f ]
     if ; inline

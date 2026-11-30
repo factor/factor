@@ -48,9 +48,6 @@ generic-call-site-crossref [ H{ } clone ] initialize
 : set-generic-call-sites ( word alist -- )
     concat f like "generic-call-sites" set-word-prop ;
 
-: store-dependencies-of-type ( word assoc symbol prop-name -- )
-    [ rot '[ _ = ] filter-values keys ] dip set-word-prop ;
-
 : store-dependencies ( word assoc -- )
     keys "dependencies" set-word-prop ;
 
@@ -85,9 +82,10 @@ generic-call-site-crossref [ H{ } clone ] initialize
 : compiled-unxref ( word -- )
     {
         [ dup load-dependencies compiled-crossref (compiled-unxref) ]
-        [ dup generic-call-sites generic-call-site-crossref (compiled-unxref) ]
+        [ dup generic-call-sites keys generic-call-site-crossref (compiled-unxref) ]
         [ "dependencies" remove-word-prop ]
         [ "generic-call-sites" remove-word-prop ]
+        [ "dependency-checks" remove-word-prop ]
     } cleave ;
 
 : delete-compiled-xref ( word -- )

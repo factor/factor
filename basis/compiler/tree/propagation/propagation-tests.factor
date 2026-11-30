@@ -1,10 +1,10 @@
 USING: accessors alien alien.accessors alien.c-types alien.data arrays
-assocs byte-arrays classes classes.algebra classes.struct
+assocs byte-arrays classes classes.algebra classes.struct classes.tuple
 classes.tuple.private combinators.short-circuit compiler.test
 compiler.tree compiler.tree.builder compiler.tree.debugger
-compiler.tree.optimizer compiler.tree.propagation.info effects fry
-generic.single hashtables kernel kernel.private layouts literals
-locals math math.floats.private math.functions math.integers.private
+compiler.tree.optimizer compiler.tree.propagation.info compiler.units effects fry
+generic.math generic.single hashtables kernel kernel.private layouts literals
+locals math math.bitwise math.floats.private math.functions math.integers.private
 math.intervals math.libm math.order math.private quotations sequences
 sequences.private sets slots.private sorting specialized-arrays
 strings strings.private system tools.test vectors vocabs words ;
@@ -630,7 +630,7 @@ TUPLE: immutable-prop-test-tuple { x sequence read-only } ;
 { V{ number } } [ [ [ 2 + ] [ "Oops" throw ] if ] final-classes ] unit-test
 
 { V{ POSTPONE: f } } [
-    [ dup 1.0 <= [ drop f ] [ 0 number= ] if ] final-classes
+    [ { integer } declare dup 1 <= [ drop f ] [ 0 number= ] if ] final-classes
 ] unit-test
 
 ! Don't fold this
@@ -1200,3 +1200,48 @@ STRUCT: bar { s bar* } ;
     interval>> from>> { 0 t } =
 ] unit-test
 { V{ 0 } } [ [ dup { [ ] [ drop 0 ] } dispatch ] final-literals ] unit-test
+
+! Regression: power-of-2 /i must not treat incomparable interval>= as non-negative
+{ 0 } [ -1 [ { fixnum } declare 2 /i ] compile-call ] unit-test
+
+! Regression: generic bitand custom-inlining must check integer class
+[ [ 1.5 7 bitand ] compile-call ] [ no-math-method? ] must-fail-with
+[ [ 1.5 -8 bitand ] compile-call ] [ no-math-method? ] must-fail-with
+
+! Regression: bit? must exclude fixnum-bits and non-integer bit indices
+{ t } [ 1 fixnum-bits shift [ { integer } declare fixnum-bits bit? ] compile-call ] unit-test
+[ 1 [ { fixnum } declare 1.5 bit? ] compile-call ] [ no-method? ] must-fail-with
+
+! Regression: float comparison false branch must preserve NaN
+{ 3 } [
+    0/0. [ { float } declare dup 0.0 < [ drop 1 ] [ dup 0.0 >= [ drop 2 ] [ drop 3 ] if ] if ]
+    compile-call
+] unit-test
+
+! Regression: truncating conversions must truncate fractional intervals and not collapse open intervals
+{ f } [
+    0.7 [ { float } declare dup 0.5 > [ dup 1.5 < [ >fixnum 0 > ] [ drop f ] if ] [ drop f ] if ]
+    compile-call
+] unit-test
+{ 2 } [
+    1.2 [ { float } declare dup 0.5 > [ dup 1.5 < [ >fixnum 1 + ] [ drop 0 ] if ] [ drop 0 ] if ]
+    compile-call
+] unit-test
+
+! Regression: resize-array custom-inlining must check sequence class
+[ [ 3 "abc" resize-array ] compile-call ] must-fail
+
+! Regression: execute-inlining must not crash compiling non-word literal
+[ [ 123 execute( -- ) ] build-tree optimize-tree drop ] must-not-fail
+
+! Regression: cyclic immutable tuple classes must not infinitely recurse in escape analysis
+TUPLE: cyclic-escape-b ;
+TUPLE: cyclic-escape-a { b cyclic-escape-b read-only } ;
+[
+    [ \ cyclic-escape-b tuple { { "a" cyclic-escape-a read-only } } define-tuple-class ]
+    with-compilation-unit
+    [ { cyclic-escape-a } declare b>> ] build-tree optimize-tree drop
+] must-not-fail
+
+! Regression: modular-arithmetic generic bitnot on float must still throw no-method
+[ [ 1.5 bitnot >fixnum ] compile-call ] [ no-method? ] must-fail-with

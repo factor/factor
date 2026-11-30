@@ -150,10 +150,10 @@ SINGLETON: optimizing-compiler
 M: optimizing-compiler update-call-sites ( class generic -- words )
     ! Words containing call sites with inferred type 'class'
     ! which inlined a method on 'generic'
-    generic-call-sites-of keys swap '[
-        _ [ [ classoid? ] both? ] 2check
+    generic-call-sites-of swap '[
+        nip _ [ [ classoid? ] both? ] 2check
         [ classes-intersect? ] [ 2drop f ] if
-    ] filter ;
+    ] assoc-filter keys ;
 
 M: optimizing-compiler recompile ( words -- definitions )
     H{ } clone predicate-expansion-cache [
