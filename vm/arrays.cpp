@@ -72,7 +72,7 @@ void growable_array::add(cell elt_) {
   factor_vm* parent = elements.parent;
   data_root<object> elt(elt_, parent);
   if (count == array_capacity(elements.untagged())) {
-    reallot_array(2 * count);
+    reallot_array(std::max((cell)1, 2 * count));
   }
   parent->set_array_nth(elements.untagged(), count++, elt.value());
 }

@@ -209,8 +209,10 @@ struct factor_vm {
     return (void*)(~(uintptr_t)0);
   }
   inline void ensure_dll_open(dll* d) {
-    if (d->handle == dll_unopened_sentinel())
+    if (d->handle == dll_unopened_sentinel()) {
       ffi_dlopen(d);
+      dlsym_cache.clear();
+    }
   }
 
   // Pinned callback stubs

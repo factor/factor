@@ -41,5 +41,23 @@ FACTOR_FORCE_INLINE static void store(volatile T* ptr, T val) {
   __atomic_store_n(ptr, val, __ATOMIC_SEQ_CST);
 #endif
 }
+
+template <typename T>
+FACTOR_FORCE_INLINE static T exchange(volatile T* ptr, T val) {
+  static_assert(sizeof(T) == 1 || sizeof(T) == 4 || sizeof(T) == 8,
+                "Unsupported VM atomic width");
+#if defined(_MSC_VER)
+  if constexpr (sizeof(T) == 1)
+    return (T)_InterlockedExchange8((volatile char*)ptr, (char)val);
+  else if constexpr (sizeof(T) == 4)
+    return (T)_InterlockedExchange((volatile long*)ptr, (long)val);
+  else
+    return (T)_InterlockedExchange64((volatile __int64*)ptr, (__int64)val);
+#else
+  static_assert(__atomic_always_lock_free(sizeof(T), nullptr),
+                "VM signal handlers require lock-free atomics");
+  return __atomic_exchange_n(ptr, val, __ATOMIC_SEQ_CST);
+#endif
+}
 }
 }

@@ -54,6 +54,8 @@ cell factor_vm::capture_callstack(context* stack_ctx) {
 // Allocates memory (capture_callstack)
 void factor_vm::primitive_callstack_for() {
   context* other_ctx = (context*)pinned_alien_offset(ctx->peek());
+  if (!other_ctx)
+    type_error(ALIEN_TYPE, ctx->peek());
   ctx->replace(capture_callstack(other_ctx));
 }
 
@@ -89,6 +91,8 @@ void factor_vm::primitive_callstack_to_array() {
 // Used by the single stepper.
 void factor_vm::primitive_innermost_stack_frame_executing() {
   callstack* stack = untag_check<callstack>(ctx->peek());
+  if (untag_fixnum(stack->length) <= 0)
+    general_error(ERROR_CALLSTACK_UNDERFLOW, false_object, false_object);
   cell frame = stack->top();
   cell addr = *(cell*)(frame + FRAME_RETURN_ADDRESS);
   ctx->replace(code->code_block_for_address(addr)->owner_quot());
@@ -96,6 +100,8 @@ void factor_vm::primitive_innermost_stack_frame_executing() {
 
 void factor_vm::primitive_innermost_stack_frame_scan() {
   callstack* stack = untag_check<callstack>(ctx->peek());
+  if (untag_fixnum(stack->length) <= 0)
+    general_error(ERROR_CALLSTACK_UNDERFLOW, false_object, false_object);
   cell frame = stack->top();
   cell addr = *(cell*)(frame + FRAME_RETURN_ADDRESS);
   ctx->replace(code->code_block_for_address(addr)->scan(this, addr));
@@ -108,6 +114,8 @@ void factor_vm::primitive_set_innermost_stack_frame_quotation() {
 
   check_tagged(stack);
   check_tagged(quot);
+  if (untag_fixnum(stack->length) <= 0)
+    general_error(ERROR_CALLSTACK_UNDERFLOW, false_object, false_object);
 
   jit_compile_quotation(quot.value(), true);
 
@@ -115,6 +123,8 @@ void factor_vm::primitive_set_innermost_stack_frame_quotation() {
   cell addr = *(cell*)inner;
   code_block* block = code->code_block_for_address(addr);
   cell offset = block->offset(addr);
+  if (offset >= quot->code()->size())
+    general_error(ERROR_CALLSTACK_UNDERFLOW, false_object, false_object);
   *(cell*)inner = quot->entry_point + offset;
 }
 

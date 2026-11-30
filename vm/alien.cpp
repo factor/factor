@@ -88,7 +88,7 @@ void factor_vm::primitive_alien_address() {
 // pop ( alien n ) from datastack, return alien's address plus n
 void* factor_vm::alien_pointer() {
   fixnum offset = to_fixnum(ctx->pop());
-  return alien_offset(ctx->pop()) + offset;
+  return (void*)((cell)alien_offset(ctx->pop()) + (cell)offset);
 }
 
 template <typename T> static T read_unaligned(const void* pointer) {

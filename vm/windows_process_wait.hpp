@@ -37,6 +37,8 @@ static factor_process_wait* register_process_wait(HANDLE process, HANDLE port,
 }
 
 static BOOL unregister_process_wait(factor_process_wait* wait) {
+  if (!wait)
+    return FALSE;
   // Wait for a callback already in flight before freeing its context.
   if (!UnregisterWaitEx(wait->wait, INVALID_HANDLE_VALUE))
     return FALSE;

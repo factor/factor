@@ -116,6 +116,9 @@ void factor_vm::primitive_become() {
     cell old_ptr = array_nth(old_objects, i);
     cell new_ptr = array_nth(new_objects, i);
     if (old_ptr != new_ptr) {
+      if (immediate_p(old_ptr) || immediate_p(new_ptr) ||
+          TAG(old_ptr) != TAG(new_ptr))
+        critical_error("bad parameters to become", 0);
       object* old_obj = untag<object>(old_ptr);
       cell addr = (cell)old_obj;
       if (addr < min_old) min_old = addr;

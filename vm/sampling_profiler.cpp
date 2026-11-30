@@ -37,18 +37,11 @@ void factor_vm::growarr_add(array *growarr_, cell elt_) {
 }
 
 profiling_sample profiling_sample::record_counts() volatile {
-  profiling_sample returned(atomic::load(&sample_count),
-                            atomic::load(&gc_sample_count),
-                            atomic::load(&jit_sample_count),
-                            atomic::load(&foreign_sample_count),
-                            atomic::load(&foreign_thread_sample_count));
-  atomic::fetch_subtract(&sample_count, returned.sample_count);
-  atomic::fetch_subtract(&gc_sample_count, returned.gc_sample_count);
-  atomic::fetch_subtract(&jit_sample_count, returned.jit_sample_count);
-  atomic::fetch_subtract(&foreign_sample_count, returned.foreign_sample_count);
-  atomic::fetch_subtract(&foreign_thread_sample_count,
-                         returned.foreign_thread_sample_count);
-  return returned;
+  return profiling_sample(atomic::exchange(&sample_count, fixnum(0)),
+                          atomic::exchange(&gc_sample_count, fixnum(0)),
+                          atomic::exchange(&jit_sample_count, fixnum(0)),
+                          atomic::exchange(&foreign_sample_count, fixnum(0)),
+                          atomic::exchange(&foreign_thread_sample_count, fixnum(0)));
 }
 
 void profiling_sample::clear_counts() volatile {
@@ -109,14 +102,17 @@ void factor_vm::start_sampling_profiler(fixnum rate) {
   // Release the memory consumed by collecting samples.
   samples.clear();
   samples.shrink_to_fit();
-  samples.reserve(10 * rate);
+  cell reserve_count = (rate > 0 && (cell)rate <= (cell)100000)
+                           ? (cell)rate * 10
+                           : (cell)1000000;
+  samples.reserve(reserve_count);
   atomic::store(&sampling_profiler_p, true);
   start_sampling_profiler_timer();
 }
 
 void factor_vm::end_sampling_profiler() {
-  atomic::store(&sampling_profiler_p, false);
   end_sampling_profiler_timer();
+  atomic::store(&sampling_profiler_p, false);
   record_sample(false);
 }
 
