@@ -138,6 +138,7 @@ template <typename Fixup> struct slot_visitor {
   void visit_stack_elements(segment* region, cell* top);
   void visit_all_roots();
   void visit_callstack_object(callstack* stack);
+  void visit_call_frame_roots(cell frame_top, gc_info* info, cell callsite);
   void visit_callstack(context* ctx);
   void visit_context(context *ctx);
   void visit_object_code_block(object* obj);
@@ -299,51 +300,57 @@ template <typename Fixup> struct call_frame_slot_visitor {
     FACTOR_PRINT("call frame code block " << compiled << " with offset "
                  << return_address);
 #endif
-    cell* stack_pointer = (cell*)frame_top;
-    uint8_t* bitmap = info->gc_info_bitmap();
+    visitor->visit_call_frame_roots(frame_top, info, callsite);
+  }
+};
 
-    // Subtract old value of base pointer from every derived pointer.
+template <typename Fixup>
+void slot_visitor<Fixup>::visit_call_frame_roots(cell frame_top, gc_info* info,
+                                                 cell callsite) {
+  cell* stack_pointer = (cell*)frame_top;
+  uint8_t* bitmap = info->gc_info_bitmap();
+
+  // Subtract old value of base pointer from every derived pointer.
+  for (cell spill_slot = 0; spill_slot < info->derived_root_count;
+       spill_slot++) {
+    uint32_t base_pointer = info->lookup_base_pointer(callsite, spill_slot);
+    if (base_pointer != (uint32_t)-1) {
+#ifdef DEBUG_GC_MAPS
+      FACTOR_PRINT("visiting derived root " << spill_slot
+                   << " with base pointer " << base_pointer);
+#endif
+      stack_pointer[spill_slot] -= stack_pointer[base_pointer];
+    }
+  }
+
+  auto restore_derived_roots = [&]() {
     for (cell spill_slot = 0; spill_slot < info->derived_root_count;
          spill_slot++) {
       uint32_t base_pointer = info->lookup_base_pointer(callsite, spill_slot);
-      if (base_pointer != (uint32_t)-1) {
+      if (base_pointer != (uint32_t)-1)
+        stack_pointer[spill_slot] += stack_pointer[base_pointer];
+    }
+  };
+
+  // Update all GC roots, including base pointers.
+  cell callsite_gc_roots = info->callsite_gc_roots(callsite);
+  try {
+    for (cell spill_slot = 0; spill_slot < info->gc_root_count; spill_slot++) {
+      if (bitmap_p(bitmap, callsite_gc_roots + spill_slot)) {
 #ifdef DEBUG_GC_MAPS
-        FACTOR_PRINT("visiting derived root " << spill_slot
-                     << " with base pointer " << base_pointer);
+        FACTOR_PRINT("visiting GC root " << spill_slot);
 #endif
-        stack_pointer[spill_slot] -= stack_pointer[base_pointer];
+        visit_handle(stack_pointer + spill_slot);
       }
     }
-
-    auto restore_derived_roots = [&]() {
-      for (cell spill_slot = 0; spill_slot < info->derived_root_count;
-           spill_slot++) {
-        uint32_t base_pointer = info->lookup_base_pointer(callsite, spill_slot);
-        if (base_pointer != (uint32_t)-1)
-          stack_pointer[spill_slot] += stack_pointer[base_pointer];
-      }
-    };
-
-    // Update all GC roots, including base pointers.
-    cell callsite_gc_roots = info->callsite_gc_roots(callsite);
-    try {
-      for (cell spill_slot = 0; spill_slot < info->gc_root_count; spill_slot++) {
-        if (bitmap_p(bitmap, callsite_gc_roots + spill_slot)) {
-          #ifdef DEBUG_GC_MAPS
-          FACTOR_PRINT("visiting GC root " << spill_slot);
-          #endif
-          visitor->visit_handle(stack_pointer + spill_slot);
-        }
-      }
-    } catch (...) {
-      // A copying collection can run out of space after forwarding only some
-      // bases. Restore pointers using their current bases before GC retries.
-      restore_derived_roots();
-      throw;
-    }
+  } catch (...) {
+    // A copying collection can run out of space after forwarding only some
+    // bases. Restore pointers using their current bases before GC retries.
     restore_derived_roots();
+    throw;
   }
-};
+  restore_derived_roots();
+}
 
 template <typename Fixup>
 void slot_visitor<Fixup>::visit_callstack_object(callstack* stack) {
@@ -384,35 +391,8 @@ void slot_visitor<Fixup>::visit_callstack(context* ctx) {
         entry.callsite = (callsite == (cell)-1) ? (uint32_t)-1 : (uint32_t)callsite;
         entry.epoch = epoch;
       }
-      if (callsite != (cell)-1) {
-        cell* stack_pointer = (cell*)top;
-        uint8_t* bitmap = info->gc_info_bitmap();
-        for (cell spill_slot = 0; spill_slot < info->derived_root_count;
-             spill_slot++) {
-          uint32_t base_pointer = info->lookup_base_pointer(callsite, spill_slot);
-          if (base_pointer != (uint32_t)-1)
-            stack_pointer[spill_slot] -= stack_pointer[base_pointer];
-        }
-        auto restore_derived_roots = [&]() {
-          for (cell spill_slot = 0; spill_slot < info->derived_root_count;
-               spill_slot++) {
-            uint32_t base_pointer = info->lookup_base_pointer(callsite, spill_slot);
-            if (base_pointer != (uint32_t)-1)
-              stack_pointer[spill_slot] += stack_pointer[base_pointer];
-          }
-        };
-        cell callsite_gc_roots = info->callsite_gc_roots(callsite);
-        try {
-          for (cell spill_slot = 0; spill_slot < info->gc_root_count; spill_slot++) {
-            if (bitmap_p(bitmap, callsite_gc_roots + spill_slot))
-              visit_handle(stack_pointer + spill_slot);
-          }
-        } catch (...) {
-          restore_derived_roots();
-          throw;
-        }
-        restore_derived_roots();
-      }
+      if (callsite != (cell)-1)
+        visit_call_frame_roots(top, info, callsite);
       top = *(cell*)top;
     }
     FACTOR_ASSERT(top == bottom);
@@ -551,25 +531,32 @@ void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
       code_block* compiled = (code_block*)(ptr - 1);
       visit_code_block_objects(compiled);
       if (!parent->code->uninitialized_p(compiled)) {
+        bool modified = false;
         auto visit_embedded = [&](instruction_operand op) {
           relocation_type type = op.rel.type();
           if (type == RT_LITERAL) {
             cell value = op.load_value(op.pointer);
             if (!immediate_p(value)) {
               cell forwarded = visit_pointer(value);
-              if (forwarded != value)
+              if (forwarded != value) {
                 op.store_value(forwarded);
+                modified = true;
+              }
             }
           } else if (type == RT_ENTRY_POINT ||
                      type == RT_ENTRY_POINT_PIC ||
                      type == RT_ENTRY_POINT_PIC_TAIL) {
             code_block* old_block = op.load_code_block();
             code_block* new_block = fixup.fixup_code(old_block);
-            if (new_block != old_block)
+            if (new_block != old_block) {
               op.store_value(new_block->entry_point());
+              modified = true;
+            }
           }
         };
         compiled->each_instruction_operand(visit_embedded);
+        if (modified)
+          compiled->flush_icache();
       }
     } else {
       object* obj = (object*)ptr;

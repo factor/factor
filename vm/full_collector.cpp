@@ -88,21 +88,23 @@ void factor_vm::collect_mark_impl() {
     event->ended_phase(PHASE_MARKING);
 }
 
-void factor_vm::collect_sweep_impl() {
+void factor_vm::collect_data_sweep_impl() {
   gc_event* event = current_gc->event;
   if (event)
     event->reset_timer();
   data->tenured->sweep();
   if (event)
     event->ended_phase(PHASE_DATA_SWEEP);
+}
 
+void factor_vm::collect_code_sweep_impl() {
+  gc_event* event = current_gc->event;
   // After a sweep, invalidate any code heap roots which are not
   // marked, so that if a block makes a tail call to a generic word,
   // and the PIC compiler triggers a GC, and the caller block gets GCd
   // as a result, the PIC code won't try to overwrite the call site
   mark_bits* state = &code->allocator->state;
-  FACTOR_FOR_EACH(code_roots) {
-    code_root* root = *iter;
+  for (code_root* root : code_roots) {
     cell block = root->value & ~(data_alignment - 1);
     if (root->valid && !state->marked_p(block))
       root->valid = false;
@@ -117,16 +119,17 @@ void factor_vm::collect_sweep_impl() {
 
 void factor_vm::collect_full() {
   collect_mark_impl();
-  collect_sweep_impl();
+  collect_data_sweep_impl();
 
   if (data->low_memory_p()) {
-    // Full GC did not free up enough memory. Grow the heap.
+    // Full GC did not free up enough memory. Sweep code heap, then grow.
+    collect_code_sweep_impl();
     set_current_gc_op(COLLECT_GROWING_DATA_HEAP_OP);
     collect_growing_data_heap(0);
     return;
   } else if (data->high_fragmentation_p()) {
-    // Enough free memory, but it is not contiguous. Perform a
-    // compaction.
+    // Enough free memory, but it is not contiguous. Compaction rebuilds
+    // the code free list and block_starts bitmap, so skip code->sweep().
     set_current_gc_op(COLLECT_COMPACT_OP);
     collect_compact_impl();
     factor::flush_icache(code->allocator->start,
@@ -134,7 +137,7 @@ void factor_vm::collect_full() {
     return;
   }
 
-  code->flush_icache();
+  collect_code_sweep_impl();
 }
 
 }

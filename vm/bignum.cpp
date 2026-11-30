@@ -787,11 +787,9 @@ fixnum factor_vm::bignum_to_fixnum_strict(bignum* bn) {
     significand -= ((double)digit);            \
   }
 
-#define inf std::numeric_limits<double>::infinity()
-
 // Allocates memory
 bignum* factor_vm::double_to_bignum(double x) {
-  if (x == inf || x == -inf || x != x)
+  if (!std::isfinite(x))
     return (BIGNUM_ZERO());
   int exponent;
   double significand = (frexp(x, (&exponent)));

@@ -475,7 +475,8 @@ struct factor_vm {
   void collect_to_tenured();
   void update_code_roots_for_compaction();
   void collect_mark_impl();
-  void collect_sweep_impl();
+  void collect_data_sweep_impl();
+  void collect_code_sweep_impl();
   void collect_full();
   void collect_compact_impl();
   void collect_compact();

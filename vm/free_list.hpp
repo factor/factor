@@ -190,7 +190,7 @@ free_list_allocator<Block>::free_list_allocator(cell size, cell start)
       end(start + size),
       size(size),
       fl_bitmap(0),
-      state(mark_bits(size, start)) {
+      state(size, start) {
   memset(sl_bitmap, 0, sizeof(sl_bitmap));
   memset(large_blocks, 0, sizeof(large_blocks));
   initial_free_list(0);
