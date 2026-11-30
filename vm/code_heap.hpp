@@ -150,6 +150,8 @@ struct code_heap {
 
   explicit code_heap(cell size, cell preferred_start = 0);
   ~code_heap();
+  code_heap(const code_heap&) = delete;
+  code_heap& operator=(const code_heap&) = delete;
   inline void add_block_start_no_invalidate(cell addr) {
     FACTOR_ASSERT(addr >= allocator->start && addr < allocator->end);
     cell line = (addr - allocator->start) / data_alignment;

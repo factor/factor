@@ -28,6 +28,8 @@ struct data_heap {
             cell preferred_start = 0,
             bool lazy_tenured_starts = false);
   ~data_heap();
+  data_heap(const data_heap&) = delete;
+  data_heap& operator=(const data_heap&) = delete;
   data_heap* grow(bump_allocator* vm_nursery, cell requested_size);
   template <typename Generation> void clear_cards(Generation* gen);
   template <typename Generation> void clear_decks(Generation* gen);

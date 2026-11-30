@@ -29,6 +29,9 @@ struct mark_bits {
     forwarding = NULL;
   }
 
+  mark_bits(const mark_bits&) = delete;
+  mark_bits& operator=(const mark_bits&) = delete;
+
   cell block_line(cell address) {
     FACTOR_ASSERT(address >= start && address <= start + size);
     return (address - start) / data_alignment;
@@ -116,10 +119,10 @@ struct mark_bits {
     cell bit_index = position.second;
 
     for (cell index = position.first; index < bits_size; index++) {
-      cell mask = ((fixnum)marked[index] >> bit_index);
-      if (~mask) {
+      cell inverted = (~marked[index]) >> bit_index;
+      if (inverted) {
         // Found an unmarked block on this page. Stop, it's hammer time
-        cell clear_bit = rightmost_clear_bit(mask);
+        cell clear_bit = rightmost_set_bit(inverted);
         return line_block(index * mark_bits_granularity + bit_index +
                           clear_bit);
       }

@@ -8,6 +8,8 @@ struct object_start_map {
 
   object_start_map(cell size, cell start, bool clear = true);
   ~object_start_map();
+  object_start_map(const object_start_map&) = delete;
+  object_start_map& operator=(const object_start_map&) = delete;
 
   cell find_object_containing_card(cell card_index);
   void record_object_start_offset(object* obj);

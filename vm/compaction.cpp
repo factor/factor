@@ -69,8 +69,7 @@ void factor_vm::update_code_roots_for_compaction() {
 
   mark_bits* state = &code->allocator->state;
 
-  FACTOR_FOR_EACH(code_roots) {
-    code_root* root = *iter;
+  for (code_root* root : code_roots) {
     cell block = root->value & (~data_alignment + 1);
 
     // Offset of return address within 16-byte allocation line

@@ -4,11 +4,15 @@ namespace factor {
 
 gc_event::gc_event(gc_op op, factor_vm* parent)
     : op(op),
+      data_heap_after{},
+      code_heap_after{},
       cards_scanned(0),
       decks_scanned(0),
       code_blocks_scanned(0),
       start_time(0),
-      times{0} {
+      total_time(0),
+      times{0},
+      temp_time(0) {
   data_heap_before = parent->data_room();
   code_heap_before = parent->code->allocator->as_allocator_room();
   start_time = nano_count();

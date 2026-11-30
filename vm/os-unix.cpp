@@ -353,6 +353,12 @@ static void init_signal_pipe(factor_vm* vm) {
   vm->special_objects[OBJ_SIGNAL_PIPE] = tag_fixnum(vm->signal_pipe_input);
 }
 
+static void install_signal(void (*handler)(int, siginfo_t*, void*), int sig) {
+  struct sigaction sa;
+  init_sigaction_with_handler(&sa, handler);
+  sigaction_safe(sig, &sa, NULL);
+}
+
 void factor_vm::unix_init_signals() {
   init_signal_pipe(this);
 
@@ -368,61 +374,36 @@ void factor_vm::unix_init_signals() {
   if (sigaltstack(&signal_callstack, (stack_t*)NULL) < 0)
     fatal_error("sigaltstack() failed", 0);
 
-  {
-    struct sigaction memory_sigaction;
-    init_sigaction_with_handler(&memory_sigaction, memory_signal_handler);
-    sigaction_safe(SIGBUS, &memory_sigaction, NULL);
-    sigaction_safe(SIGSEGV, &memory_sigaction, NULL);
-    sigaction_safe(SIGTRAP, &memory_sigaction, NULL);
-  }
+  install_signal(memory_signal_handler, SIGBUS);
+  install_signal(memory_signal_handler, SIGSEGV);
+  install_signal(memory_signal_handler, SIGTRAP);
 
-  {
-    struct sigaction fpe_sigaction;
-    init_sigaction_with_handler(&fpe_sigaction, fpe_signal_handler);
-    sigaction_safe(SIGFPE, &fpe_sigaction, NULL);
-  }
+  install_signal(fpe_signal_handler, SIGFPE);
 
-  {
-    struct sigaction synchronous_sigaction;
-    init_sigaction_with_handler(&synchronous_sigaction,
-                                synchronous_signal_handler);
-    sigaction_safe(SIGILL, &synchronous_sigaction, NULL);
-    sigaction_safe(SIGABRT, &synchronous_sigaction, NULL);
-  }
+  install_signal(synchronous_signal_handler, SIGILL);
+  install_signal(synchronous_signal_handler, SIGABRT);
 
-  {
-    struct sigaction enqueue_sigaction;
-    init_sigaction_with_handler(&enqueue_sigaction, enqueue_signal_handler);
-    sigaction_safe(SIGWINCH, &enqueue_sigaction, NULL);
-    sigaction_safe(SIGUSR1, &enqueue_sigaction, NULL);
-    sigaction_safe(SIGCONT, &enqueue_sigaction, NULL);
-    sigaction_safe(SIGURG, &enqueue_sigaction, NULL);
-    sigaction_safe(SIGIO, &enqueue_sigaction, NULL);
-    sigaction_safe(SIGPROF, &enqueue_sigaction, NULL);
-    sigaction_safe(SIGVTALRM, &enqueue_sigaction, NULL);
+  install_signal(enqueue_signal_handler, SIGWINCH);
+  install_signal(enqueue_signal_handler, SIGUSR1);
+  install_signal(enqueue_signal_handler, SIGCONT);
+  install_signal(enqueue_signal_handler, SIGURG);
+  install_signal(enqueue_signal_handler, SIGIO);
+  install_signal(enqueue_signal_handler, SIGPROF);
+  install_signal(enqueue_signal_handler, SIGVTALRM);
 #ifdef SIGINFO
-    sigaction_safe(SIGINFO, &enqueue_sigaction, NULL);
+  install_signal(enqueue_signal_handler, SIGINFO);
 #endif
-  }
 
   handle_ctrl_c();
 
-  {
-    struct sigaction sample_sigaction;
-    init_sigaction_with_handler(&sample_sigaction, sample_signal_handler);
-    sigaction_safe(SIGALRM, &sample_sigaction, NULL);
-  }
+  install_signal(sample_signal_handler, SIGALRM);
 
   // We don't use SIG_IGN here because then the ignore action is inherited
   // by subprocesses, which we don't want. There is a unit test in
   // io.launcher.unix for this.
-  {
-    struct sigaction ignore_sigaction;
-    init_sigaction_with_handler(&ignore_sigaction, ignore_signal_handler);
-    sigaction_safe(SIGPIPE, &ignore_sigaction, NULL);
-    // We send SIGUSR2 to the stdin_loop thread to interrupt it on FEP
-    sigaction_safe(SIGUSR2, &ignore_sigaction, NULL);
-  }
+  install_signal(ignore_signal_handler, SIGPIPE);
+  // We send SIGUSR2 to the stdin_loop thread to interrupt it on FEP
+  install_signal(ignore_signal_handler, SIGUSR2);
 }
 
 // On Unix, shared fds such as stdin cannot be set to non-blocking mode
