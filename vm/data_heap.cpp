@@ -9,6 +9,11 @@ data_heap::data_heap(bump_allocator* vm_nursery,
                      cell preferred_start,
                      bool lazy_tenured_starts) {
 
+  if (young_size_ > ~(cell)0 - deck_size ||
+      aging_size_ > ~(cell)0 - deck_size ||
+      tenured_size_ > ~(cell)0 - deck_size)
+    fatal_error("Out of memory in data_heap", tenured_size_);
+
   young_size_ = align(young_size_, deck_size);
   aging_size_ = align(aging_size_, deck_size);
   tenured_size_ = align(tenured_size_, deck_size);
@@ -16,6 +21,12 @@ data_heap::data_heap(bump_allocator* vm_nursery,
   young_size = young_size_;
   aging_size = aging_size_;
   tenured_size = tenured_size_;
+
+  if (aging_size > ~(cell)0 / 2 ||
+      young_size > ~(cell)0 - 2 * aging_size ||
+      tenured_size > ~(cell)0 - (young_size + 2 * aging_size) ||
+      deck_size > ~(cell)0 - (young_size + 2 * aging_size + tenured_size))
+    fatal_error("Out of memory in data_heap", tenured_size);
 
   cell total_size = young_size + 2 * aging_size + tenured_size + deck_size;
   seg = new segment(total_size, false, 0, preferred_start);
@@ -60,7 +71,19 @@ data_heap::~data_heap() {
 
 data_heap* data_heap::grow(bump_allocator* vm_nursery, cell requested_bytes) {
   FACTOR_ASSERT(vm_nursery->occupied_space() == 0);
-  cell new_tenured_size = 2 * tenured_size + requested_bytes;
+  if (tenured_size > ~(cell)0 / 2)
+    fatal_error("Out of memory growing data_heap", requested_bytes);
+  cell base_size = 2 * tenured_size;
+  cell extra = requested_bytes;
+  if (extra > 0) {
+    cell headroom = young_size + aging_size + data_alignment;
+    if (extra > ~(cell)0 - headroom)
+      fatal_error("Out of memory growing data_heap", requested_bytes);
+    extra += headroom;
+  }
+  if (extra > ~(cell)0 - base_size)
+    fatal_error("Out of memory growing data_heap", requested_bytes);
+  cell new_tenured_size = base_size + extra;
   return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size);
 }
 

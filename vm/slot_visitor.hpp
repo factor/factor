@@ -252,7 +252,7 @@ template <typename Fixup> void slot_visitor<Fixup>::visit_all_roots() {
   }
 
   FACTOR_FOR_EACH(parent->code->uninitialized_blocks) {
-    iter->second = visit_pointer(iter->second);
+    visit_handle(&iter->second);
   }
 
   FACTOR_FOR_EACH(parent->samples) {
@@ -726,7 +726,7 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
   cell cached_start = 0;
   cell cached_end = 0;
   cell cached_slots_end = 0;
-  bool cached_is_alien = false;
+  bool cached_is_callstack = false;
 
   const uint64_t mask_word = (uint64_t)mask * 0x0101010101010101ULL;
 
@@ -782,7 +782,11 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
           // Spanning-object fast path: single cached object covers entire card.
           if (cached_start != 0 && cached_start < start_addr &&
               cached_end >= end_addr) {
-            if (cached_slots_end > start_addr) {
+            if (cached_is_callstack) {
+              // Whole callstack was already visited when first encountered;
+              // conservatively retain aging mark across all spanned cards.
+              has_aging_ref = true;
+            } else if (cached_slots_end > start_addr) {
               cell* scan_start = (cell*)start_addr;
               cell* scan_end =
                   (cell*)std::min(cached_slots_end, end_addr);
@@ -793,8 +797,6 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
                 visit_object_array(scan_start, scan_end);
               }
             }
-            if (cached_is_alien)
-              ((alien*)cached_start)->update_address();
             if (PreciseAging)
               cards[idx] = has_aging_ref ? card_points_to_aging : 0;
             continue;
@@ -823,33 +825,41 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
             cell obj_size = obj->size();
             cell obj_end = start + obj_size;
             cell slots_end = start + sizeof(cell);
-            bool is_alien = false;
+            bool is_callstack = false;
             if (!obj->free_p()) {
-              cell sc = obj->slot_count();
-              slots_end = start + (1 + sc) * sizeof(cell);
-              if (sc > 0 && slots_end > start_addr) {
-                cell* scan_start =
-                    std::max((cell*)start + 1, (cell*)start_addr);
-                cell* scan_end =
-                    std::min((cell*)slots_end, (cell*)end_addr);
-                if (PreciseAging) {
-                  if (visit_object_array_precise_aging(
-                          scan_start, scan_end, aging_start, aging_size))
-                    has_aging_ref = true;
-                } else {
-                  visit_object_array(scan_start, scan_end);
+              cell obj_type = obj->type();
+              if (obj_type == CALLSTACK_TYPE) {
+                is_callstack = true;
+                // Avoid re-scanning if this callstack started on an earlier dirty card.
+                if (start != cached_start || !cached_is_callstack)
+                  visit_callstack_object((callstack*)start);
+                has_aging_ref = true;
+              } else {
+                cell sc = obj->slot_count();
+                slots_end = start + (1 + sc) * sizeof(cell);
+                if (sc > 0 && slots_end > start_addr) {
+                  cell* scan_start =
+                      std::max((cell*)start + 1, (cell*)start_addr);
+                  cell* scan_end =
+                      std::min((cell*)slots_end, (cell*)end_addr);
+                  if (PreciseAging) {
+                    if (visit_object_array_precise_aging(
+                            scan_start, scan_end, aging_start, aging_size))
+                      has_aging_ref = true;
+                  } else {
+                    visit_object_array(scan_start, scan_end);
+                  }
                 }
-              }
-              if (obj->type() == ALIEN_TYPE) {
-                is_alien = true;
-                ((alien*)start)->update_address();
+                if (obj_type == ALIEN_TYPE) {
+                  ((alien*)start)->update_address();
+                }
               }
             }
 
             cached_start = start;
             cached_end = obj_end;
             cached_slots_end = slots_end;
-            cached_is_alien = is_alien;
+            cached_is_callstack = is_callstack;
 
             if (obj_end >= end_addr)
               break;

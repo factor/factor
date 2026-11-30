@@ -181,8 +181,12 @@ code_block* jit::to_code_block(code_block_type type, cell frame_size,
   size_t pad = alignment_for((cell)code->size() + 4, data_alignment);
   code->resize(code->size() + pad + sizeof(uint32_t), 0);
 
-  cell params_cell = trim_growable(parameters_elements, parameters_count);
-  cell lits_cell = trim_growable(literals_elements, literals_count);
+  trim_growable(parameters_elements, parameters_count);
+  trim_growable(literals_elements, literals_count);
+  cell params_cell =
+      parameters_count ? parameters_elements.value() : false_object;
+  cell lits_cell =
+      literals_count ? literals_elements.value() : false_object;
 
   return parent->add_code_block_from_buffer(
       type, code->data(), (cell)code->size(), owner.value(),
