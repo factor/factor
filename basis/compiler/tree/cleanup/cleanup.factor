@@ -2,8 +2,9 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors classes classes.algebra combinators compiler.tree
 compiler.tree.combinators compiler.tree.propagation.branches
-compiler.tree.propagation.info compiler.utilities fry kernel layouts
-math math.intervals math.partial-dispatch math.private namespaces
+compiler.tree.propagation.info compiler.tree.propagation.inlining
+compiler.utilities fry generic.math kernel layouts locals math
+math.intervals math.partial-dispatch math.private namespaces
 sequences stack-checker.branches stack-checker.dependencies words ;
 IN: compiler.tree.cleanup
 
@@ -49,22 +50,48 @@ GENERIC: cleanup-tree* ( node -- node/nodes )
     [ [ class>> ] 2dip add-depends-on-class-predicate ]
     if ;
 
+:: record-instance?-folding ( #call -- )
+    #call in-d>> first2 :> ( obj-val class-val )
+    #call class-val node-value-info :> class-info
+    class-info literal?>> [
+        class-info literal>> :> cls
+        cls classoid? [
+            #call obj-val node-value-info :> obj-info
+            #call #call out-d>> first node-value-info literal>> :> result
+            obj-info literal?>> [
+                obj-info literal>> cls result add-depends-on-instance-predicate
+            ] [
+                obj-info class>> cls result add-depends-on-class-predicate
+            ] if
+        ] when
+    ] when ;
+
 : record-folding ( #call -- )
-    dup word>> predicate?
-    [ record-predicate-folding ]
-    [ word>> +definition+ depends-on ]
-    if ;
+    {
+        { [ dup word>> predicate? ] [ record-predicate-folding ] }
+        { [ dup word>> \ instance? eq? ] [ record-instance?-folding ] }
+        [ word>> +definition+ depends-on ]
+    } cond ;
 
 : cleanup-folding ( #call -- nodes )
     [ (cleanup-folding) ] [ record-folding ] bi ;
 
 ! Method inlining
+:: add-math-method-dependency ( #call -- )
+    #call in-d>> [| val |
+        #call val node-value-info class>> :> cls
+        cls normalize-math-class :> norm
+        cls norm eq? [ cls norm t add-depends-on-class-predicate ] unless
+    ] each ;
+
 : add-method-dependency ( #call -- )
     dup method>> word? [
         [ [ class>> ] [ word>> ] bi add-depends-on-generic ]
         [ [ class>> ] [ word>> ] [ method>> ] tri add-depends-on-method ]
         bi
-    ] [ drop ] if ;
+    ] [
+        dup word>> math-generic? [ add-math-method-dependency ] [ drop ] if
+    ] if ;
 
 : record-inlining ( #call -- )
     dup method>>

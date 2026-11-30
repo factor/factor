@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2010 Slava Pestov, Joe Groff.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays assocs combinators effects kernel locals math
+USING: accessors arrays assocs combinators effects fry kernel locals math
 math.order namespaces quotations sequences stack-checker.backend
 stack-checker.errors stack-checker.recursive-state
 stack-checker.row-polymorphism stack-checker.state
@@ -9,6 +9,17 @@ FROM: sequences.private => dispatch ;
 IN: stack-checker.branches
 
 SYMBOLS: +bottom+ +top+ ;
+
+: pad-with-bottom ( seq -- newseq )
+    ! Terminated branches are padded with bottom values which
+    ! unify with literals.
+    dup empty? [
+        dup longest length
+        '[ _ +bottom+ pad-head ] map
+    ] unless ;
+
+: remove-bottom ( seq -- seq' )
+    +bottom+ swap remove ;
 
 TUPLE: branch-result
     meta-d
