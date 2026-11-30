@@ -184,6 +184,7 @@ IN: tools.deploy.shaker
                 "no-compile"
                 "owner-generic"
                 "outputs"
+                "value-outputs"
                 "participants"
                 "predicate"
                 "predicate-definition"

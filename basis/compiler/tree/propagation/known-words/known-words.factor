@@ -196,6 +196,12 @@ AL{
 \ bitor [ [ interval-bitor ] [ integer-valued ] binary-op ] each-derived-op
 \ bitxor [ [ interval-bitxor ] [ integer-valued ] binary-op ] each-derived-op
 
+: non-nan-info? ( info -- ? )
+    {
+        [ class>> float classes-intersect? not ]
+        [ { [ literal?>> ] [ literal>> dup real? [ fp-nan? not ] [ drop f ] if ] } 1&& ]
+    } 1|| ;
+
 :: (comparison-constraints) ( in1 in2 op -- constraint )
     in1 value-info interval>> :> i1
     in2 value-info interval>> :> i2
@@ -203,11 +209,25 @@ AL{
     in2 i2 i1 op swap-comparison assumption is-in-interval
     2array ;
 
+:: (false-float-comparison-constraints) ( in1 in2 op -- constraint )
+    in1 value-info :> info1
+    in2 value-info :> info2
+    op negate-comparison :> neg-op
+    info2 non-nan-info? [
+        in1 info1 interval>> info2 interval>> neg-op assumption is-in-non-nan-interval
+    ] [ f ] if
+    info1 non-nan-info? [
+        in2 info2 interval>> info1 interval>> neg-op swap-comparison assumption is-in-non-nan-interval
+    ] [ f ] if
+    2array ;
+
 :: comparison-constraints ( in1 in2 out op -- constraint )
     in1 in2 op (comparison-constraints) out t-->
     in1 in2 [ value-info class>> float classes-intersect? not ] both? [
-        in1 in2 op negate-comparison (comparison-constraints) out f--> 2array
-    ] [ 1array ] if ;
+        in1 in2 op negate-comparison (comparison-constraints) out f-->
+    ] [
+        in1 in2 op (false-float-comparison-constraints) out f-->
+    ] if 2array ;
 
 : define-comparison-constraints ( word op -- )
     '[ _ comparison-constraints ] "constraints" set-word-prop ;
@@ -223,15 +243,27 @@ comparison-ops
         { f [ f <literal-info> ] }
     } case ;
 
+: fold-comparison-values ( in1 in2 word -- info )
+    3dup [ [ value-info ] bi@ ] dip fold-comparison
+    dup literal?>> [ 3nip ] [
+        drop
+        [ 2dup [ value-info class>> real class<= ] both? ] dip swap [
+            [ [ value-non-nan-interval ] bi@ ] dip interval-comparison
+            f eq? [ f <literal-info> ] [ object-info ] if
+        ] [ 3drop object-info ] if
+    ] if ;
+
 comparison-ops [
-    dup '[
-        [ _ fold-comparison ] "outputs" set-word-prop
-    ] each-derived-op
+    [ dup '[ [ _ fold-comparison ] "outputs" set-word-prop ] each-derived-op ]
+    [ dup '[ [ _ fold-comparison-values ] "value-outputs" set-word-prop ] each-derived-op ]
+    bi
 ] each
 
 generic-comparison-ops [
     dup specific-comparison
-    '[ _ fold-comparison ] "outputs" set-word-prop
+    [ '[ _ fold-comparison ] "outputs" set-word-prop ]
+    [ '[ _ fold-comparison-values ] "value-outputs" set-word-prop ]
+    2bi
 ] each
 
 : maybe-or-never ( ? -- info )
@@ -241,10 +273,20 @@ generic-comparison-ops [
     2dup [ class>> real class<= ] both?
     [ [ interval>> ] bi@ intervals-intersect? ] [ 2drop t ] if ;
 
+: value-intervals-intersect? ( in1 in2 -- ? )
+    2dup [ value-info class>> real class<= ] both?
+    [ [ value-non-nan-interval ] bi@ intervals-intersect? ] [ 2drop t ] if ;
+
 { number= bignum= float= } [
     [
         info-intervals-intersect? maybe-or-never
     ] "outputs" set-word-prop
+] each
+
+{ number= bignum= float= } [
+    [
+        value-intervals-intersect? maybe-or-never
+    ] "value-outputs" set-word-prop
 ] each
 
 :: exclude-integer-endpoint ( val lit -- constraint/f )

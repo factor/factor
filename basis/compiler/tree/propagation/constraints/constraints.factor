@@ -2,7 +2,7 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors arrays assocs classes.algebra
 compiler.tree.propagation.copy compiler.tree.propagation.info
-kernel namespaces sequences ;
+kernel math.intervals namespaces sequences ;
 IN: compiler.tree.propagation.constraints
 
 SYMBOL: constraints
@@ -61,6 +61,29 @@ TUPLE: interval-constraint value interval ;
 M: interval-constraint assume*
     [ interval>> <interval-info> ] [ value>> ] bi refine-value-info ;
 
+: maybe-add ( elt seq -- seq' )
+    2dup member? [ nip ] [ swap suffix ] if ;
+
+TUPLE: non-nan-bound value ;
+
+TUPLE: non-nan-interval-constraint value interval ;
+
+: is-in-non-nan-interval ( value interval -- constraint )
+    [ resolve-copy ] dip non-nan-interval-constraint boa ;
+
+M: non-nan-interval-constraint assume*
+    dup interval>> full-interval? [ drop ] [
+        [ interval>> ] [ value>> non-nan-bound boa ] bi
+        constraints get [ assoc-stack maybe-add ] 2keep last set-at
+    ] if ;
+
+: value-non-nan-interval ( value -- interval )
+    resolve-copy [ value-info interval>> ] [
+        non-nan-bound boa constraints get
+        [ assoc-stack swap [ interval-intersect ] reduce ]
+        [ drop ] if*
+    ] bi ;
+
 TUPLE: literal-constraint value literal ;
 
 : is-equal-to ( value literal -- constraint )
@@ -72,9 +95,6 @@ M: literal-constraint assume*
 TUPLE: implication p q ;
 
 C: --> implication
-
-: maybe-add ( elt seq -- seq' )
-    2dup member? [ nip ] [ swap suffix ] if ;
 
 : assume-implication ( q p -- )
     [ constraints get [ assoc-stack maybe-add ] 2keep last set-at ]
