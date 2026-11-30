@@ -211,11 +211,14 @@ pub const DataHeap = struct {
         errdefer allocator.destroy(self);
 
         const heap_align = @as(Cell, vm.deck_size);
-        const tenured_sz = (tenured_size + heap_align - 1) & ~(heap_align - 1);
-        const aging_sz = (aging_size + heap_align - 1) & ~(heap_align - 1);
-        const young_sz = (young_size + heap_align - 1) & ~(heap_align - 1);
+        const tenured_sz = (std.math.add(Cell, tenured_size, heap_align - 1) catch return error.OutOfMemory) & ~(heap_align - 1);
+        const aging_sz = (std.math.add(Cell, aging_size, heap_align - 1) catch return error.OutOfMemory) & ~(heap_align - 1);
+        const young_sz = (std.math.add(Cell, young_size, heap_align - 1) catch return error.OutOfMemory) & ~(heap_align - 1);
 
-        const total_size = young_sz + aging_sz * 2 + tenured_sz + vm.deck_size;
+        const aging_total = std.math.mul(Cell, aging_sz, 2) catch return error.OutOfMemory;
+        const t1 = std.math.add(Cell, young_sz, aging_total) catch return error.OutOfMemory;
+        const t2 = std.math.add(Cell, t1, tenured_sz) catch return error.OutOfMemory;
+        const total_size = std.math.add(Cell, t2, vm.deck_size) catch return error.OutOfMemory;
 
         // Allocate the segment (hinting preferred_start for zero-relocation startup)
         self.segment = try segments.Segment.initWithHint(total_size, false, preferred_start);

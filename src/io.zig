@@ -116,6 +116,7 @@ pub fn safeFclose(file: *std.c.FILE) !void {
 // Safe fgetc - retries on EINTR
 pub fn safeFgetc(file: *std.c.FILE) !i32 {
     while (true) {
+        std.c._errno().* = 0;
         const c = fgetc(file);
         if (c == EOF) {
             if (feof(file) != 0) {
@@ -158,8 +159,13 @@ pub fn safeFread(ptr: *anyopaque, size: usize, nitems: usize, stream: *std.c.FIL
             // Retry on EINTR
             continue;
         }
-        if (ferror(stream) != 0 and std.c._errno().* == EINTR) clearerr(stream);
         items_read += ret;
+        if (ferror(stream) != 0) {
+            if (std.c._errno().* != EINTR) {
+                return error.ReadError;
+            }
+            clearerr(stream);
+        }
     }
 
     return items_read;
@@ -168,6 +174,7 @@ pub fn safeFread(ptr: *anyopaque, size: usize, nitems: usize, stream: *std.c.FIL
 // Safe fputc - retries on EINTR
 pub fn safeFputc(c: i32, file: *std.c.FILE) !void {
     while (true) {
+        std.c._errno().* = 0;
         const result = fputc(c, file);
         if (result != EOF) {
             return;
@@ -201,8 +208,13 @@ pub fn safeFwrite(ptr: *const anyopaque, size: usize, nitems: usize, stream: *st
             // Retry on EINTR
             continue;
         }
-        if (ferror(stream) != 0 and std.c._errno().* == EINTR) clearerr(stream);
         items_written += ret;
+        if (ferror(stream) != 0) {
+            if (std.c._errno().* != EINTR) {
+                return error.WriteError;
+            }
+            clearerr(stream);
+        }
     }
 
     return items_written;
@@ -252,6 +264,7 @@ pub fn safeFseek(stream: *std.c.FILE, offset: i64, whence: i32) !void {
 // Safe fflush - retries on EINTR
 pub fn safeFflush(stream: *std.c.FILE) !void {
     while (true) {
+        std.c._errno().* = 0;
         const result = fflush(stream);
         if (result == 0) {
             return;
@@ -261,6 +274,7 @@ pub fn safeFflush(stream: *std.c.FILE) !void {
         if (err != @backingInt(std.posix.E.INTR)) {
             return error.FlushError;
         }
+        clearerr(stream);
         // Retry on EINTR
     }
 }

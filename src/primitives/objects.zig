@@ -292,13 +292,17 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
     for (0..capacity) |i| {
         const old_ptr = old_data[i];
         const new_ptr = new_data[i];
-        if (!layouts.isImmediate(old_ptr) and old_ptr != new_ptr) {
-            // Map the untagged addresses
-            const old_untagged = layouts.UNTAG(old_ptr);
-            if (old_untagged < min_old) min_old = old_untagged;
-            if (old_untagged > max_old) max_old = old_untagged;
-            become_map.putAssumeCapacity(old_untagged, new_ptr);
+        if (old_ptr == new_ptr) continue;
+        if (layouts.isImmediate(old_ptr) or layouts.isImmediate(new_ptr) or
+            layouts.TAG(old_ptr) != layouts.TAG(new_ptr))
+        {
+            vm.criticalError("become: invalid immediate or mismatched tag", old_ptr);
         }
+        // Map the untagged addresses
+        const old_untagged = layouts.UNTAG(old_ptr);
+        if (old_untagged < min_old) min_old = old_untagged;
+        if (old_untagged > max_old) max_old = old_untagged;
+        become_map.putAssumeCapacity(old_untagged, new_ptr);
     }
 
     if (become_map.count() == 0) return;

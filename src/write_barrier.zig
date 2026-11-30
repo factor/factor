@@ -195,31 +195,13 @@ pub const CodeHeapRememberedSets = struct {
         self.refreshHasAny();
     }
 
-    // Remove a code block from remembered sets (when it's freed).
-    // Only updates the bitsets (O(1)); dirty_blocks lists are left with
-    // stale entries that are filtered by isFree() during iteration.
-    // This avoids the O(n) linear scan per removal that was a 3%+ hotspot.
+    // Keep points_to_nursery / points_to_aging bits set when a code block is
+    // freed so reusing the same address during PIC churn does not append
+    // duplicate indices to dirty_blocks before the next GC clears the sets.
+    // card_scan.zig already skips freed blocks via block.isFree().
     pub fn removeCodeBlock(self: *Self, compiled: *CodeBlock) void {
-        if (self.points_to_nursery == null or self.points_to_aging == null) return;
-        const idx = self.blockIndex(compiled);
-        var changed = false;
-        if (self.points_to_nursery) |*set| {
-            if (set.isSet(idx)) {
-                set.unset(idx);
-                std.debug.assert(self.nursery_count != 0);
-                self.nursery_count -= 1;
-                changed = true;
-            }
-        }
-        if (self.points_to_aging) |*set| {
-            if (set.isSet(idx)) {
-                set.unset(idx);
-                std.debug.assert(self.aging_count != 0);
-                self.aging_count -= 1;
-                changed = true;
-            }
-        }
-        if (changed) self.refreshHasAny();
+        _ = self;
+        _ = compiled;
     }
 
     pub fn hasAny(self: *const Self) bool {
@@ -271,16 +253,14 @@ test "code heap remembered sets" {
 
     sets.removeCodeBlock(dummy_block);
 
-    try std.testing.expect(!sets.points_to_nursery.?.isSet(idx));
-    try std.testing.expect(!sets.points_to_aging.?.isSet(idx));
-    // removeCodeBlock only clears the bitset (O(1)); dirty_blocks lists
-    // retain stale entries that are filtered by isFree() during iteration.
-    try std.testing.expect(!sets.hasAny());
-    try std.testing.expect(!sets.nursery_has_any);
-    try std.testing.expect(!sets.aging_has_any);
-
-    // Re-adding after removal should work correctly.
-    try sets.writeBarrier(dummy_block);
+    // Bits stay set until GC clears remembered sets so rapid PIC churn
+    // reusing the same address does not append duplicate dirty-block indices.
     try std.testing.expect(sets.points_to_nursery.?.isSet(idx));
     try std.testing.expect(sets.points_to_aging.?.isSet(idx));
+    try std.testing.expect(sets.hasAny());
+
+    // Re-adding after removal must not duplicate entries in dirty_blocks.
+    try sets.writeBarrier(dummy_block);
+    try std.testing.expectEqual(@as(usize, 1), sets.nurseryDirtyBlocks().len);
+    try std.testing.expectEqual(@as(usize, 1), sets.agingDirtyBlocks().len);
 }
