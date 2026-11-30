@@ -180,8 +180,6 @@ SYMBOL: loop-optimization-statistics
     H{ } clone loop-optimization-statistics namespaces:set
     cfg needs-loops
     loops get assoc-empty? [
-        cfg compute-pointer-tainted drop
-    ] [
         cfg compute-pointer-tainted :> tainted
         cfg needs-dominance
         cfg compute-defs
@@ -191,7 +189,7 @@ SYMBOL: loop-optimization-statistics
                 cfg needs-loops cfg needs-dominance cfg compute-defs
             ] when
         ] each
-    ] if ;
+    ] unless ;
 
 : optimize-loops ( cfg -- )
     loop-optimization? get [ perform-loop-optimization ] [ drop ] if ;

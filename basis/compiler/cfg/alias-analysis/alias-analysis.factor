@@ -230,8 +230,12 @@ M: ##compare analyze-aliases
         analyze-aliases
     ] when ;
 
+: clear-vm-fields ( -- )
+    ##vm-field live-slots get at [ clear-assoc ] when* ;
+
 : clear-live-slots ( -- )
-    heap-ac get ac>vregs [ live-slots get at clear-assoc ] each ;
+    heap-ac get ac>vregs [ live-slots get at clear-assoc ] each
+    clear-vm-fields ;
 
 : clear-recent-stores ( -- )
     recent-stores get values [ clear-assoc ] each ;
@@ -239,7 +243,8 @@ M: ##compare analyze-aliases
 M: gc-map-insn analyze-aliases
     ! Can't use call-next-method here because of a limitation, gah
     def-acs
-    clear-recent-stores ;
+    clear-recent-stores
+    clear-vm-fields ;
 
 M: alien-call-insn analyze-aliases
     def-acs

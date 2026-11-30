@@ -19,14 +19,17 @@ IN: compiler.cfg.branch-splitting
             [ number>> >>number ]
         } cleave ;
 
+: unique-predecessors ( bb -- preds )
+    predecessors>> members ;
+
 : new-blocks ( bb -- copies )
-    dup predecessors>> [
+    dup unique-predecessors [
         [ clone-basic-block ] [ 1vector ] bi*
         >>predecessors
     ] with map ;
 
 : update-predecessor-successors ( copies old-bb -- )
-    [ predecessors>> swap ] keep
+    [ unique-predecessors swap ] keep
     '[ [ _ ] dip update-successors ] 2each ;
 
 :: update-successor-predecessor ( copies old-bb succ -- )
@@ -47,10 +50,6 @@ IN: compiler.cfg.branch-splitting
     [ update-successor-predecessors ]
     2bi ;
 
-UNION: irrelevant ##peek ##replace ##inc ;
-
-: split-instructions? ( insns -- ? ) [ irrelevant? not ] count 5 <= ;
-
 : short-tail-block? ( bb -- ? )
     { [ successors>> empty? ] [ instructions>> length 2 = ] } 1&& ;
 
@@ -67,7 +66,7 @@ UNION: irrelevant ##peek ##replace ##inc ;
 
 : split-branch? ( bb -- ? )
     dup loop-entry? [ drop f ] [
-        dup predecessors>> length 1 <= [ drop f ] [
+        dup unique-predecessors length 1 <= [ drop f ] [
             {
                 [ short-block? ]
                 [ short-tail-block? ]
@@ -78,6 +77,7 @@ UNION: irrelevant ##peek ##replace ##inc ;
 
 SYMBOL: worklist
 SYMBOL: visited
+SYMBOL: branch-split?
 
 : add-to-worklist ( bb -- )
     dup visited get ?adjoin
@@ -86,6 +86,7 @@ SYMBOL: visited
 : init-worklist ( cfg -- )
     <dlist> worklist namespaces:set
     HS{ } clone visited namespaces:set
+    branch-split? off
     entry>> add-to-worklist ;
 
 : split-branches ( cfg -- )
@@ -96,9 +97,9 @@ SYMBOL: visited
             ! For back-edge?
             post-order drop
             worklist get [
-                dup split-branch? [ dup split-branch ] when
+                dup split-branch? [ dup split-branch branch-split? on ] when
                 successors>> [ add-to-worklist ] each
             ] slurp-deque
         ]
-        [ cfg-changed ]
+        [ branch-split? get [ [ cfg-changed ] [ predecessors-changed ] bi ] [ drop ] if ]
     } cleave ;

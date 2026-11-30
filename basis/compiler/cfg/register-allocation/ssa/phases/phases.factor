@@ -1,11 +1,11 @@
 ! Copyright (C) 2026 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors assocs compiler.cfg compiler.cfg.def-use compiler.cfg.instructions
-compiler.cfg.linear-scan.assignment compiler.cfg.linear-scan.live-intervals
-compiler.cfg.linear-scan.ranges compiler.cfg.linearization
-compiler.cfg.register-allocation.ssa compiler.cfg.registers
-compiler.cfg.renaming.functor compiler.cfg.utilities heaps kernel locals make math
-namespaces sequences sets ;
+compiler.cfg.linear-scan.allocation.state compiler.cfg.linear-scan.assignment
+compiler.cfg.linear-scan.live-intervals compiler.cfg.linear-scan.ranges
+compiler.cfg.linearization compiler.cfg.register-allocation.ssa
+compiler.cfg.registers compiler.cfg.renaming.functor compiler.cfg.utilities
+heaps kernel locals make math namespaces sequences sets ;
 IN: compiler.cfg.register-allocation.ssa.phases
 
 ! This is a paired interface. Its endpoints must not be fed to the old
@@ -172,7 +172,7 @@ RENAMING: phase-assign [ vreg>reg ] [ phase-input>register ] [ vreg>reg ]
     f assign-phase-ssa-block-recording ;
 
 :: assign-phase-ssa-registers-recording ( cfg intervals fixed-locations records -- )
-    cfg intervals check-phase-ssa-transports
+    check-allocation? get [ cfg intervals check-phase-ssa-transports ] when
     intervals init-assignment
     fixed-locations seed-ssa-fixed-locations
     H{ } clone phi-locations namespaces:set

@@ -475,3 +475,32 @@ IN: compiler.cfg.alias-analysis.tests
         T{ ##set-slot-imm f 2 0 1 0 }
     } test-alias-analysis
 ] unit-test
+
+! ##vm-field must not be cached across alien-call-insn or gc-map-insn
+{
+    V{
+        T{ ##vm-field f 0 0 }
+        T{ ##alien-invoke f { } { } { } { } 0 0 "free" }
+        T{ ##vm-field f 1 0 }
+    }
+} [
+    V{
+        T{ ##vm-field f 0 0 }
+        T{ ##alien-invoke f { } { } { } { } 0 0 "free" }
+        T{ ##vm-field f 1 0 }
+    } test-alias-analysis
+] unit-test
+
+{
+    V{
+        T{ ##vm-field f 0 0 }
+        T{ ##call-gc }
+        T{ ##vm-field f 1 0 }
+    }
+} [
+    V{
+        T{ ##vm-field f 0 0 }
+        T{ ##call-gc }
+        T{ ##vm-field f 1 0 }
+    } test-alias-analysis
+] unit-test

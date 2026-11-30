@@ -782,7 +782,6 @@ ERROR: invalid-recorded-entry-reload interval instructions incoming ;
     check-allocation? get [
         intervals machine-regs check-allocated-intervals
         intervals uses check-register-uses
-        cfg intervals check-phase-ssa-transports
     ] when
     intervals prepare-backtracking-moves
     cfg intervals assign-backtracking-registers

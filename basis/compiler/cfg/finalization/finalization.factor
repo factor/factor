@@ -6,8 +6,8 @@ compiler.cfg.gc-checks compiler.cfg.instructions
 compiler.cfg.register-allocation compiler.cfg.representations
 compiler.cfg.rpo compiler.cfg.save-contexts
 compiler.cfg.stacks.clearing compiler.cfg.utilities
-compiler.cfg.write-barrier cpu.architecture kernel locals math
-ranges sequences system vectors ;
+compiler.cfg.write-barrier cpu.architecture kernel layouts
+locals math ranges sequences system vectors ;
 IN: compiler.cfg.finalization
 
 <PRIVATE
@@ -22,9 +22,10 @@ IN: compiler.cfg.finalization
     insn uses-vregs [ counts count-spill-slot ] each
     insn temp-vregs [ counts count-spill-slot ] each
     insn gc-map-insn? [
-        insn gc-map>>
-        [ gc-roots>> [ counts count-spill-slot ] each ]
-        [ derived-roots>> [ [ counts count-spill-slot ] bi@ ] assoc-each ] bi
+        insn gc-map>> [
+            [ gc-roots>> [ counts count-spill-slot ] each ]
+            [ derived-roots>> [ [ counts count-spill-slot ] bi@ ] assoc-each ] bi
+        ] when*
     ] when ;
 
 : cfg-spill-counts ( cfg -- counts )
@@ -144,14 +145,16 @@ IN: compiler.cfg.finalization
     ] while
     out bb instructions<< ;
 
-UNION: clobber-spill-insn ##alien-invoke ##alien-indirect ##box ##unbox ;
+UNION: clobber-spill-insn ##alien-invoke ##alien-indirect ##alien-assembly ##box ##unbox ;
 
 : block-has-clobber-spill? ( bb -- ? )
     instructions>> [ clobber-spill-insn? ] any? ;
 
 : cfg-has-clobber-spill? ( cfg -- ? )
-    dup stack-frame>> [ spill-area-size>> 0 > ] [ f ] if*
-    [ post-order [ block-has-clobber-spill? ] any? ] [ drop f ] if ;
+    cpu ppc? [ drop f ] [
+        dup stack-frame>> [ spill-area-size>> 0 > ] [ f ] if*
+        [ post-order [ block-has-clobber-spill? ] any? ] [ drop f ] if
+    ] if ;
 
 PRIVATE>
 
@@ -164,7 +167,14 @@ PRIVATE>
                 [ _ eliminate-block-clobber-spills ] [ drop ] if
             ] each-basic-block
         ]
-        [ values [ 0 > ] any? [ drop ] [ stack-frame>> [ 0 >>spill-area-size drop ] when* ] if ]
+        [
+            values [ 0 > ] any? [ drop ] [
+                stack-frame>> [
+                    0 >>spill-area-size
+                    cell >>spill-area-align drop
+                ] when*
+            ] if
+        ]
         2bi
     ] [ drop ] if ;
 

@@ -6,7 +6,7 @@ compiler.cfg.linearization compiler.codegen.gc-maps
 compiler.codegen.labels compiler.codegen.relocation
 compiler.constants cpu.architecture generic.parser kernel
 layouts make math namespaces parser quotations sequences
-sequences.generalizations slots words ;
+sequences.generalizations slots system words ;
 IN: compiler.codegen
 
 GENERIC: generate-insn ( insn -- )
@@ -55,7 +55,24 @@ M: ##dispatch generate-insn
     basic-block get successors>>
     [ lookup-label %dispatch-label ] each ;
 
+: flush-literal-pools-if-needed ( -- )
+    cpu arm.64? [
+        literal-pool-near-limit? [
+            <label>
+            [ %jump-label ]
+            [
+                drop
+                emit-binary-literals
+                emit-dlsym-literals
+                emit-reference-literals
+                reset-literal-pools
+            ]
+            [ resolve-label ] tri
+        ] when
+    ] when ;
+
 : generate-block ( bb -- )
+    flush-literal-pools-if-needed
     [ basic-block set ]
     [ lookup-label resolve-label ]
     [
@@ -71,9 +88,13 @@ M: ##dispatch generate-insn
         V{ } clone return-addresses set
         V{ } clone gc-maps set
         V{ } clone label-table set
+        f literal-pool-start set
         V{ } clone binary-literal-table set
+        f binary-literal-index set
         t dlsym-literal-table set
+        f dlsym-literal-index set
         t reference-literal-table set
+        f reference-literal-index set
         [
             @
             emit-binary-literals

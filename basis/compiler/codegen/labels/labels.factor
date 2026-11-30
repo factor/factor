@@ -1,8 +1,9 @@
 ! Copyright (C) 2007, 2011 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays assocs compiler.codegen.relocation
-compiler.constants kernel layouts locals make math namespaces
-sequences vectors ;
+USING: accessors arrays assocs combinators
+compiler.codegen.relocation compiler.constants hashtables
+hashtables.identity kernel layouts locals make math math.order
+namespaces sequences vectors ;
 IN: compiler.codegen.labels
 
 ! Labels
@@ -25,34 +26,86 @@ TUPLE: label-fixup-state { label label } { class integer } { offset integer } ;
 : compute-target ( label-fixup -- offset )
     label>> offset>> [ "Unresolved label" throw ] unless* ;
 
-: compute-relative-label ( label-fixup -- label )
-    [ class>> ] [ offset>> ] [ compute-target ] tri 3array ;
-
 : compute-absolute-label ( label-fixup -- )
     [ compute-target neg add-literal ]
     [ [ class>> rt-here ] [ offset>> ] bi add-relocation-at ] bi ;
 
+: check-relative-label ( class offset target -- )
+    swap - 4 + swap {
+        { rc-relative-arm-b.cond/ldr [
+            dup -0x100000 0xFFFFC between?
+            swap 3 bitand zero? and
+            [ "ARM64 literal/branch offset out of range" throw ] unless
+        ] }
+        { rc-relative-arm-b [
+            dup -0x8000000 0x7FFFFFC between?
+            swap 3 bitand zero? and
+            [ "ARM64 branch offset out of range" throw ] unless
+        ] }
+        [ 2drop ]
+    } case ;
+
 : compute-labels ( label-fixups -- labels' )
     dup length 3 * <vector> [
-        swap [
-            dup class>> rc-absolute? [
-                nip compute-absolute-label
+        swap [| vec fixup |
+            fixup class>> rc-absolute? [
+                fixup compute-absolute-label
             ] [
-                [ class>> over push ]
-                [ offset>> over push ]
-                [ compute-target over push ] tri drop
+                fixup class>> :> class
+                fixup offset>> :> offset
+                fixup compute-target :> target
+                class offset target check-relative-label
+                class vec push
+                offset vec push
+                target vec push
             ] if
         ] with each
     ] keep >array ;
 
+SYMBOL: literal-pool-start
 SYMBOL: binary-literal-table
+SYMBOL: binary-literal-index
+SYMBOL: dlsym-literal-table
+SYMBOL: dlsym-literal-index
+SYMBOL: reference-literal-table
+SYMBOL: reference-literal-index
+
+: note-literal-pool-use ( -- )
+    literal-pool-start get [ compiled-offset literal-pool-start set ] unless ;
+
+: literal-pool-near-limit? ( -- ? )
+    literal-pool-start get [ compiled-offset swap - 0xC0000 >= ] [ f ] if* ;
+
+: literal-pool-within-range? ( -- ? )
+    literal-pool-start get [ compiled-offset swap - 0xE0000 < ] [ t ] if* ;
+
+: reset-literal-pools ( -- )
+    f literal-pool-start set
+    binary-literal-table get [ delete-all ] when*
+    f binary-literal-index set
+    dlsym-literal-table get vector? [ t dlsym-literal-table set ] when
+    f dlsym-literal-index set
+    reference-literal-table get vector? [ t reference-literal-table set ] when
+    f reference-literal-index set ;
 
 :: add-binary-literal ( obj -- label )
     binary-literal-table get :> tbl
-    tbl [ first obj = ] find nip
-    [ second ] [
+    binary-literal-index get :> idx
+    idx [ obj swap at ] [
+        tbl length 8 >= [
+            tbl length 2 * <hashtable> :> new-idx
+            tbl [ first2 swap new-idx set-at ] each
+            new-idx binary-literal-index set
+            obj new-idx at
+        ] [
+            tbl [ first obj = ] find nip [ second ] [ f ] if*
+        ] if
+    ] if*
+    [ ] [
+        note-literal-pool-use
         <label> :> lbl
         obj lbl 2array tbl push
+        binary-literal-index get [ lbl obj rot set-at ] when*
         lbl
     ] if* ;
 
@@ -65,15 +118,26 @@ SYMBOL: binary-literal-table
 : emit-binary-literals ( -- )
     binary-literal-table get [ emit-data ] assoc-each ;
 
-SYMBOL: dlsym-literal-table
-
 :: add-dlsym-literal ( symbols dll -- label )
     dlsym-literal-table get dup vector?
     [ drop V{ } clone dup dlsym-literal-table set ] unless :> tbl
-    tbl [ [ first symbols = ] [ second dll = ] bi and ] find nip
-    [ third ] [
+    dlsym-literal-index get :> idx
+    idx [ symbols dll 2array swap at ] [
+        tbl length 8 >= [
+            tbl length 2 * <hashtable> :> new-idx
+            tbl [ first3 [ 2array ] dip swap new-idx set-at ] each
+            new-idx dlsym-literal-index set
+            symbols dll 2array new-idx at
+        ] [
+            tbl [ [ first symbols = ] [ second dll = ] bi and ] find nip
+            [ third ] [ f ] if*
+        ] if
+    ] if*
+    [ ] [
+        note-literal-pool-use
         <label> :> lbl
         symbols dll lbl 3array tbl push
+        dlsym-literal-index get [ lbl symbols dll 2array rot set-at ] when*
         lbl
     ] if* ;
 
@@ -90,15 +154,25 @@ SYMBOL: dlsym-literal-table
         [ first3 emit-dlsym-literal ] each
     ] [ drop ] if ;
 
-SYMBOL: reference-literal-table
-
 :: add-reference-literal ( obj -- label )
     reference-literal-table get dup vector?
     [ drop V{ } clone dup reference-literal-table set ] unless :> tbl
-    tbl [ first obj eq? ] find nip
-    [ second ] [
+    reference-literal-index get :> idx
+    idx [ obj swap at ] [
+        tbl length 8 >= [
+            tbl length 2 * <identity-hashtable> :> new-idx
+            tbl [ first2 swap new-idx set-at ] each
+            new-idx reference-literal-index set
+            obj new-idx at
+        ] [
+            tbl [ first obj eq? ] find nip [ second ] [ f ] if*
+        ] if
+    ] if*
+    [ ] [
+        note-literal-pool-use
         <label> :> lbl
         obj lbl 2array tbl push
+        reference-literal-index get [ lbl obj rot set-at ] when*
         lbl
     ] if* ;
 

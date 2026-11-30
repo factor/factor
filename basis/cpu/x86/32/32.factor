@@ -107,10 +107,10 @@ M: x86.32 %store-stack-param
 
 :: load-float-return ( dst x87-insn rep -- )
     dst register? [
-        ESP 4 SUB
+        ESP rep rep-size SUB
         ESP [] x87-insn execute
         dst ESP [] rep %copy
-        ESP 4 ADD
+        ESP rep rep-size ADD
     ] [
         dst ?spill-slot x87-insn execute
     ] if ; inline
@@ -124,10 +124,10 @@ M: x86.32 %load-reg-param
 
 :: store-float-return ( src x87-insn rep -- )
     src register? [
-        ESP 4 SUB
+        ESP rep rep-size SUB
         ESP [] src rep %copy
         ESP [] x87-insn execute
-        ESP 4 ADD
+        ESP rep rep-size ADD
     ] [
         src ?spill-slot x87-insn execute
     ] if ; inline
