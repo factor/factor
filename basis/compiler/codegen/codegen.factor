@@ -289,6 +289,8 @@ CODEGEN: ##compare-float-unordered %compare-float-unordered
 CODEGEN: ##save-context %save-context
 CODEGEN: ##vm-field %vm-field
 CODEGEN: ##set-vm-field %set-vm-field
+CODEGEN: ##context-field %context-field
+CODEGEN: ##set-context-field %set-context-field
 CODEGEN: ##alien-global %alien-global
 CODEGEN: ##call-gc %call-gc
 CODEGEN: ##spill %spill

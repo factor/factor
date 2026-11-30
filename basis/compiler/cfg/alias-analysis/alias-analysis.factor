@@ -143,6 +143,8 @@ M: ##set-slot-imm insn-slot# slot>> ;
 M: ##alien-global insn-slot# [ library>> ] [ symbol>> ] bi 2array ;
 M: ##vm-field insn-slot# offset>> ;
 M: ##set-vm-field insn-slot# offset>> ;
+M: ##context-field insn-slot# slot>> ;
+M: ##set-context-field insn-slot# slot>> ;
 
 M: ##slot insn-object obj>> resolve ;
 M: ##slot-imm insn-object obj>> resolve ;
@@ -151,6 +153,8 @@ M: ##set-slot-imm insn-object obj>> resolve ;
 M: ##alien-global insn-object drop ##alien-global ;
 M: ##vm-field insn-object drop ##vm-field ;
 M: ##set-vm-field insn-object drop ##vm-field ;
+M: ##context-field insn-object drop ##context-field ;
+M: ##set-context-field insn-object drop ##context-field ;
 
 GENERIC: analyze-aliases ( insn -- insn' )
 
@@ -231,7 +235,8 @@ M: ##compare analyze-aliases
     ] when ;
 
 : clear-vm-fields ( -- )
-    ##vm-field live-slots get at [ clear-assoc ] when* ;
+    ##vm-field live-slots get at [ clear-assoc ] when*
+    ##context-field live-slots get at [ clear-assoc ] when* ;
 
 : clear-live-slots ( -- )
     heap-ac get ac>vregs [ live-slots get at clear-assoc ] each
@@ -268,6 +273,7 @@ M: insn eliminate-dead-stores drop t ;
 
     next-ac heap-ac namespaces:set
     ##vm-field set-new-ac
+    ##context-field set-new-ac
     ##alien-global set-new-ac ;
 
 : alias-analysis-step ( insns -- insns' )

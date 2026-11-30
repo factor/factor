@@ -56,7 +56,7 @@ IN: compiler.cfg.memory-optimization.tests
 ! Unknown effects, raw writes, GC, allocation and write barriers all clear
 ! facts. Boxing must override the otherwise transparent foldable-insn class.
 { t } [
-    { ##set-slot ##set-slot-imm ##set-vm-field ##store-memory
+    { ##set-slot ##set-slot-imm ##set-vm-field ##set-context-field ##store-memory
       ##store-memory-imm ##call ##call-gc ##alien-invoke ##alien-indirect
       ##alien-assembly ##allot ##box ##box-long-long ##box-alien
       ##box-displaced-alien ##unbox ##unbox-long-long

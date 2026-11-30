@@ -2,8 +2,8 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors classes.algebra classes.struct
 compiler.cfg.builder.blocks compiler.cfg.comparisons
-compiler.cfg.hats compiler.cfg.instructions compiler.cfg.stacks
-compiler.constants compiler.tree.propagation.info
+compiler.cfg.hats compiler.cfg.instructions compiler.cfg.registers
+compiler.cfg.stacks compiler.constants compiler.tree.propagation.info
 cpu.architecture kernel layouts math namespaces sequences vm ;
 IN: compiler.cfg.intrinsics.misc
 
@@ -32,20 +32,20 @@ IN: compiler.cfg.intrinsics.misc
         [ ds-pop ] dip vm-special-object-offset ##set-vm-field,
     ] [ emit-primitive ] ?if ;
 
-: context-object-offset ( n -- n )
-    cells "context-objects" context offset-of + ;
+: context-object-slot ( n -- slot )
+    "context-objects" context offset-of cell /i + ;
 
 : emit-context-object ( block node -- block' )
     [ node-input-infos first literal-integer-info ] [
-        "ctx" vm offset-of ^^vm-field
-        ds-drop swap context-object-offset cell /i 0 ^^slot-imm ds-push
+        ds-drop
+        context-object-slot ^^context-field
+        ds-push
     ] [ emit-primitive ] ?if ;
 
 : emit-set-context-object ( block node -- block' )
     [ node-input-infos second literal-integer-info ] [
-        ds-drop ds-pop
-        "ctx" vm offset-of ^^vm-field
-        rot context-object-offset cell /i 0 ##set-slot-imm,
+        ds-drop
+        [ ds-pop ] dip context-object-slot next-vreg ##set-context-field,
     ] [ emit-primitive ] ?if ;
 
 ! Keep numeric index 19 (OBJ_CURRENT_CALLBACK in vm/objects.hpp) so this
