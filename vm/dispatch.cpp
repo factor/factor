@@ -90,8 +90,11 @@ cell factor_vm::lookup_method(cell obj, cell methods) {
 
 void factor_vm::primitive_lookup_method() {
   cell* ds = (cell*)ctx->datastack;
-  cell methods = ds[0];
-  cell obj = ds[-1];
+  // Separate 64-bit loads avoid ARM64 ldp store-forwarding stalls against
+  // the JIT's separate 64-bit datastack pushes.
+  volatile cell* vds = ds;
+  cell methods = vds[0];
+  cell obj = vds[-1];
   ctx->datastack = (cell)(ds - 1);
   ds[-1] = lookup_method(obj, methods);
 }
@@ -113,9 +116,12 @@ void factor_vm::update_method_cache(cell cache, cell klass, cell method) {
   cell hashcode = method_cache_hashcode(klass, cache_elements);
   // hashcode is always even and array data starts at a 2*cell-aligned address,
   // so slot[0] and slot[1] always reside on the same 256-byte card.
+  // Separate 64-bit stores avoid ARM64 stp store-forwarding stalls against
+  // the JIT's separate 64-bit ldr probes on the megamorphic cache.
   cell* slot = &cache_elements->data()[hashcode];
-  slot[0] = klass;
-  slot[1] = method;
+  volatile cell* vslot = slot;
+  vslot[0] = klass;
+  vslot[1] = method;
   write_barrier(slot);
 }
 
@@ -124,9 +130,12 @@ void factor_vm::primitive_mega_cache_miss() {
 
   context* current_ctx = ctx;
   cell* ds = (cell*)current_ctx->datastack;
-  cell cache = ds[0];
-  fixnum index = untag_fixnum(ds[-1]);
-  cell methods = ds[-2];
+  // Separate 64-bit loads avoid ARM64 ldp store-forwarding stalls against
+  // the JIT's separate 64-bit datastack pushes.
+  volatile cell* vds = ds;
+  cell cache = vds[0];
+  fixnum index = untag_fixnum(vds[-1]);
+  cell methods = vds[-2];
   cell object = (ds - 3)[-index];
 
   cell tag = TAG(object);
@@ -149,9 +158,12 @@ void factor_vm::primitive_mega_cache_miss() {
 
   array* cache_elements = untag<array>(cache);
   cell hashcode = method_cache_hashcode(klass, cache_elements);
+  // Separate 64-bit stores avoid ARM64 stp store-forwarding stalls against
+  // the JIT's separate 64-bit ldr probes on the megamorphic cache.
   cell* slot = &cache_elements->data()[hashcode];
-  slot[0] = klass;
-  slot[1] = method;
+  volatile cell* vslot = slot;
+  vslot[0] = klass;
+  vslot[1] = method;
   write_barrier(slot);
 
   cell* new_ds = ds - 2;
