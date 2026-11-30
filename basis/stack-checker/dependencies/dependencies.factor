@@ -66,7 +66,13 @@ M: void add-depends-on-c-type drop ;
 M: c-type-word add-depends-on-c-type +definition+ depends-on ;
 
 M: array add-depends-on-c-type
-    [ dup integer? [ drop ] [ add-depends-on-c-type ] if ] each ;
+    [
+        {
+            { [ dup word? ] [ +definition+ depends-on ] }
+            { [ dup integer? ] [ drop ] }
+            [ add-depends-on-c-type ]
+        } cond
+    ] each ;
 
 M: pointer add-depends-on-c-type
     to>> add-depends-on-c-type ;
