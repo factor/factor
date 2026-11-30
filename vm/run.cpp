@@ -22,10 +22,10 @@ static void report_monotonic_counter_decreased(uint64_t last, uint64_t nanos) {
 
 void factor_vm::primitive_nano_count() {
   uint64_t nanos = nano_count();
-  if (__builtin_expect(nanos < last_nano_count, 0))
+  if (FACTOR_UNLIKELY(nanos < last_nano_count))
     report_monotonic_counter_decreased(last_nano_count, nanos);
   last_nano_count = nanos;
-  if (__builtin_expect(nanos <= (uint64_t)fixnum_max, 1))
+  if (FACTOR_LIKELY(nanos <= (uint64_t)fixnum_max))
     ctx->push(tag_fixnum((fixnum)nanos));
   else
     ctx->push(from_unsigned_8(nanos));

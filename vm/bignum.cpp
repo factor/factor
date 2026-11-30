@@ -1297,7 +1297,7 @@ bignum_digit_type factor_vm::bignum_divide_subtract(
   bignum_digit_type* v_scan = v_start;
   bignum_digit_type* u_scan = u_start;
 
-#ifndef _WIN64
+#if defined(FACTOR_64) && !defined(_WIN64)
   uint64_t g = (uint64_t)guess;
   bignum_digit_type borrow = 0;
   while (v_scan < v_end) {

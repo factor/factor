@@ -1,5 +1,13 @@
 namespace factor {
 
+#if defined(__GNUC__) || defined(__clang__)
+#define FACTOR_LIKELY(x) __builtin_expect(!!(x), 1)
+#define FACTOR_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define FACTOR_LIKELY(x) (x)
+#define FACTOR_UNLIKELY(x) (x)
+#endif
+
 // Poor mans range-based for loops.
 #define FACTOR_FOR_EACH(iterable)                               \
   for (auto iter = (iterable).begin(),    \
@@ -9,8 +17,8 @@ namespace factor {
 
 inline static void memset_2(void* dst, uint16_t pattern, size_t size) {
 #ifdef __APPLE__
-  cell cell_pattern = (pattern | (pattern << 16));
-  memset_pattern4(dst, &cell_pattern, size);
+  uint32_t word_pattern = (uint32_t)pattern | ((uint32_t)pattern << 16);
+  memset_pattern4(dst, &word_pattern, size);
 #else
   if (pattern == 0)
     memset(dst, 0, size);
