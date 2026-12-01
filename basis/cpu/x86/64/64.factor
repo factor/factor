@@ -56,14 +56,14 @@ M: x86.64 %prepare-jump
     pic-tail-reg xt-tail-pic-offset [RIP+] LEA ;
 
 : load-cards-offset ( dst -- )
-    0 MOV rc-absolute-cell rel-cards-offset ;
+    vm-reg vm-cards-offset-offset [+] MOV ;
 
 M: x86.64 %mark-card
     dup load-cards-offset
     [+] card-mark <byte> MOV ;
 
 : load-decks-offset ( dst -- )
-    0 MOV rc-absolute-cell rel-decks-offset ;
+    vm-reg vm-decks-offset-offset [+] MOV ;
 
 M: x86.64 %mark-deck
     dup load-decks-offset
