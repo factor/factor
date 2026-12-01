@@ -32,8 +32,6 @@ namespace factor {
 // promotional, or sales literature without prior written consent from
 // MIT in each case.
 
-#define BIGNUM_OUT_OF_BAND ((bignum*)0)
-
 enum bignum_comparison {
   BIGNUM_COMPARISON_EQUAL = 0,
   BIGNUM_COMPARISON_LESS = -1,

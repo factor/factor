@@ -2,19 +2,41 @@
 // Contains shared representation/helpers and VM-facing arithmetic/allocation.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const layouts = @import("layouts.zig");
 const objects = @import("objects.zig");
 const Cell = layouts.Cell;
 const Fixnum = layouts.Fixnum;
 
-// Möller–Granlund 2-by-1 reciprocal division (Algorithm 4, IEEE TC 2011).
-// Precompute once per divisor d_norm (with bit 63 set), then each 128÷64
-// step executes in ~2 multiplies instead of software __udivti3 / hardware divq.
+// Möller–Granlund 2-by-1 reciprocal division (Algorithms 2 & 4, IEEE TC 2011).
+// Precompute once per divisor d_norm (with bit 63 set) with zero divisions,
+// then each 128÷64 step executes in ~2 multiplies instead of __udivti3 / divq.
+const invert_limb_table: [256]u16 = blk: {
+    @setEvalBranchQuota(2000);
+    var t: [256]u16 = undefined;
+    for (0..256) |i| {
+        t[i] = @intCast(((1 << 19) - 3 * (1 << 8)) / (256 + i));
+    }
+    break :blk t;
+};
+
 pub inline fn invertLimb64(d_norm: u64) u64 {
     std.debug.assert((d_norm >> 63) == 1);
-    const num: u128 = (@as(u128, ~d_norm) << 64) | @as(u128, std.math.maxInt(u64));
-    return @intCast(num / d_norm);
+    const d0: u64 = d_norm & 1;
+    const d9: usize = @intCast(d_norm >> 55);
+    const d40: u64 = (d_norm >> 24) + 1;
+    const d63: u64 = (d_norm >> 1) + d0;
+    const v0: u64 = invert_limb_table[d9 - 256];
+    const v1: u64 = (v0 << 11) - ((v0 * v0 * d40) >> 40) - 1;
+    const v2: u64 = (v1 << 13) + ((v1 * ((@as(u64, 1) << 60) - v1 * d40)) >> 47);
+    const e: u64 = (0 -% (v2 *% d63)) +% ((v2 >> 1) * d0);
+    var v3: u64 = (v2 << 31) +% @as(u64, @truncate((@as(u128, v2) * e) >> 65));
+    const prod: u128 = @as(u128, v3) * d_norm;
+    const hi: u64 = @truncate(prod >> 64);
+    const lo: u64 = @truncate(prod);
+    if (hi < ~d_norm or ~lo >= d_norm) {
+        v3 +%= 1;
+    }
+    return v3;
 }
 
 pub inline fn divmodPreinv64(hi: u64, lo: u64, d_norm: u64, inv: u64) struct { q: u64, r: u64 } {
@@ -33,26 +55,6 @@ pub inline fn divmodPreinv64(hi: u64, lo: u64, d_norm: u64, inv: u64) struct { q
         r -%= d_norm;
     }
     return .{ .q = q1, .r = r };
-}
-
-// Native 128÷64 division using x86_64 divq instruction.
-// On x86_64, hardware divq divides rdx:rax by a 64-bit operand.
-pub fn divmod128by64(hi: u64, lo: u64, divisor: u64) struct { q: u64, r: u64 } {
-    if (comptime builtin.cpu.arch == .x86_64) {
-        var q: u64 = undefined;
-        var r: u64 = undefined;
-        asm ("divq %[divisor]"
-            : [q] "={rax}" (q),
-              [r] "={rdx}" (r),
-            : [lo] "{rax}" (lo),
-              [hi] "{rdx}" (hi),
-              [divisor] "r" (divisor),
-        );
-        return .{ .q = q, .r = r };
-    } else {
-        const combined: u128 = (@as(u128, hi) << 64) | lo;
-        return .{ .q = @intCast(combined / divisor), .r = @intCast(combined % divisor) };
-    }
 }
 
 // Digit type definitions.
@@ -169,10 +171,12 @@ pub fn compareUnsigned(x: *const Bignum, y: *const Bignum) Comparison {
 
 pub fn equal(x: *const Bignum, y: *const Bignum) bool {
     if (x == y) return true;
-    if (x.isZero()) return y.isZero();
-    if (y.isZero()) return false;
+    const x_len = x.length();
+    const y_len = y.length();
+    if (x_len != y_len) return false;
+    if (x_len == 0) return true;
     if (x.isNegative() != y.isNegative()) return false;
-    return compareUnsigned(x, y) == .equal;
+    return std.mem.eql(Cell, x.digits()[0..x_len], y.digits()[0..y_len]);
 }
 
 pub fn compare(x: *const Bignum, y: *const Bignum) Comparison {
@@ -199,8 +203,8 @@ pub fn compare(x: *const Bignum, y: *const Bignum) Comparison {
     return mag_cmp;
 }
 
-// Integer length (number of significant bits).
-pub fn integerLength(x: *const Bignum) Cell {
+// Floor of log2(|x|), returning 0 for 0 (matches C++ primitive_bignum_log2).
+pub fn log2(x: *const Bignum) Cell {
     if (x.isZero()) return 0;
 
     const len = x.length();
@@ -225,34 +229,29 @@ fn zeroBignum(vm: *FactorVM) !*Bignum {
     return allocBignumZeroed(vm, 0, false);
 }
 
-// Convert bignum to fixnum
-// Precondition: caller must verify fitsFixnum(bn) first
+fn oneBignum(vm: *FactorVM, negative: bool) !*Bignum {
+    const which: objects.SpecialObject = if (negative) .bignum_neg_one else .bignum_pos_one;
+    if (cachedBignum(vm, which)) |o| return o;
+    return allocBignumWithDigit(vm, 1, negative, 1);
+}
+
+fn digitToBignum(vm: *FactorVM, digit: Cell, negative: bool) !*Bignum {
+    if (digit == 0) return zeroBignum(vm);
+    if (digit == 1) return oneBignum(vm, negative);
+    return allocBignumWithDigit(vm, 1, negative, digit);
+}
+
+// Convert bignum to fixnum (truncates mod 2^W in O(1))
 pub fn toFixnum(bn: *const Bignum) Fixnum {
-    if (bn.isZero()) return 0;
-
     const len = bn.length();
-    if (len == 1) {
-        const result: Cell = bn.getDigit(0);
-        return if (bn.isNegative()) @bitCast(0 -% result) else @bitCast(result);
-    }
-    if (len == 2) {
-        const result: Cell = (bn.getDigit(1) << DIGIT_BITS) | bn.getDigit(0);
-        return if (bn.isNegative()) @bitCast(0 -% result) else @bitCast(result);
-    }
+    if (len == 0) return 0;
 
-    var result: Cell = 0;
+    const result: Cell = if (len == 1)
+        bn.getDigit(0)
+    else
+        (bn.getDigit(1) << DIGIT_BITS) | bn.getDigit(0);
 
-    // Accumulate from high to low order digits
-    var i: Cell = len;
-    while (i > 0) {
-        i -= 1;
-        result = (result << DIGIT_BITS) | bn.getDigit(i);
-    }
-
-    if (bn.isNegative()) {
-        return @bitCast(0 -% result);
-    }
-    return @bitCast(result);
+    return if (bn.isNegative()) @bitCast(0 -% result) else @bitCast(result);
 }
 
 // Check if bignum fits in a fixnum
@@ -279,11 +278,14 @@ pub fn maybeToFixnum(bn: *const Bignum) Cell {
     return layouts.tagBignum(@constCast(bn));
 }
 
+const max_bignum_len: Cell = (@as(Cell, 1) << (@bitSizeOf(Cell) - layouts.tag_bits - 2)) - 1;
+
 // Allocate bignum in VM nursery
 pub fn allocBignum(vm: *FactorVM, len: Cell, negative: bool) !*Bignum {
-    const words = std.math.add(Cell, len, 1) catch return error.OutOfMemory;
-    const payload_bytes = std.math.mul(Cell, words, @sizeOf(Cell)) catch return error.OutOfMemory;
-    const total_size = std.math.add(Cell, @sizeOf(Bignum), payload_bytes) catch return error.OutOfMemory;
+    if (len >= max_bignum_len) return error.OutOfMemory;
+    const words = len + 1;
+    const payload_bytes = words * @sizeOf(Cell);
+    const total_size = @sizeOf(Bignum) + payload_bytes;
     const tagged = vm.allotObject(.bignum, total_size) orelse return error.OutOfMemory;
     const bn: *Bignum = @ptrFromInt(layouts.UNTAG(tagged));
     bn.initialize(len, negative);
@@ -300,6 +302,9 @@ pub fn allocBignumZeroed(vm: *FactorVM, len: Cell, negative: bool) !*Bignum {
 fn fromUnsignedMagnitude(vm: *FactorVM, comptime T: type, abs_n: T, negative: bool) !*Bignum {
     if (abs_n == 0) {
         return zeroBignum(vm);
+    }
+    if (abs_n == 1) {
+        return oneBignum(vm, negative);
     }
 
     if (abs_n < RADIX) {
@@ -343,28 +348,17 @@ pub fn toInt64(bn: *const Bignum) i64 {
     return @bitCast(toUint64(bn));
 }
 
-// Convert bignum to unsigned 64-bit integer (may overflow)
+// Convert bignum to unsigned 64-bit integer (truncates mod 2^64 in O(1))
 pub fn toUint64(bn: *const Bignum) u64 {
-    if (bn.isZero()) return 0;
-
     const len = bn.length();
-    if (len == 1) {
-        const result: u64 = @intCast(bn.getDigit(0));
-        return if (bn.isNegative()) 0 -% result else result;
-    }
-    if (len == 2) {
-        const lo: u64 = @intCast(bn.getDigit(0));
-        const hi: u64 = @intCast(bn.getDigit(1));
-        const result = (hi << DIGIT_BITS) | lo;
-        return if (bn.isNegative()) 0 -% result else result;
-    }
+    if (len == 0) return 0;
 
+    const max_digits: Cell = (64 + @as(Cell, DIGIT_BITS) - 1) / DIGIT_BITS;
+    var i: Cell = @min(len, max_digits);
     var result: u64 = 0;
-
-    var i: Cell = len;
     while (i > 0) {
         i -= 1;
-        result = (result << DIGIT_BITS) | bn.getDigit(i);
+        result = (result << DIGIT_BITS) | @as(u64, bn.getDigit(i));
     }
 
     return if (bn.isNegative()) 0 -% result else result;
@@ -459,8 +453,19 @@ pub fn multiply(vm: *FactorVM, x: *const Bignum, y: *const Bignum) !*Bignum {
 
 // Square - optimized multiplication by self (VM version)
 pub fn square(vm: *FactorVM, x_in: *const Bignum) !*Bignum {
-    if (x_in.isZero()) {
+    const length = x_in.length();
+    if (length == 0) {
         return zeroBignum(vm);
+    }
+    if (length == 1) {
+        const d: Cell = x_in.getDigit(0);
+        if (d == 1) return oneBignum(vm, false);
+        const prod: u128 = @as(u128, d) * d;
+        const hi: Cell = @intCast(prod >> DIGIT_BITS);
+        const z = try allocBignum(vm, if (hi != 0) 2 else 1, false);
+        z.setDigit(0, @truncate(prod & DIGIT_MASK));
+        if (hi != 0) z.setDigit(1, hi);
+        return z;
     }
 
     // Root x to protect from GC during allocation
@@ -469,7 +474,6 @@ pub fn square(vm: *FactorVM, x_in: *const Bignum) !*Bignum {
     vm.data_roots.appendAssumeCapacity(&x_cell);
     defer _ = vm.data_roots.pop();
 
-    const length = x_in.length();
     const z = try allocBignumZeroed(vm, length + length, false);
 
     // Re-derive x after potential GC
@@ -478,12 +482,18 @@ pub fn square(vm: *FactorVM, x_in: *const Bignum) !*Bignum {
     const z_digits = z.digits()[0 .. length + length];
 
     const scratch_size = karatsubaScratchSize(length);
-    var empty = [_]Cell{};
-    const scratch = if (scratch_size > 0)
-        vm.allocator.alloc(Cell, scratch_size) catch return error.OutOfMemory
-    else
-        empty[0..];
-    defer if (scratch_size > 0) vm.allocator.free(scratch);
+    var stack_scratch: [1536]Cell = undefined;
+    var heap_scratch: ?[]Cell = null;
+    defer if (heap_scratch) |s| vm.allocator.free(s);
+    const scratch: []Cell = if (scratch_size == 0)
+        stack_scratch[0..0]
+    else if (scratch_size <= stack_scratch.len)
+        stack_scratch[0..scratch_size]
+    else blk: {
+        const s = vm.allocator.alloc(Cell, scratch_size) catch return error.OutOfMemory;
+        heap_scratch = s;
+        break :blk s;
+    };
     squareDigits(x_digits, z_digits, scratch);
 
     return trim(vm, z);
@@ -500,13 +510,21 @@ pub fn quotient(vm: *FactorVM, numerator: *const Bignum, denominator: *const Big
     const q_negative = numerator.isNegative() != denominator.isNegative();
     const cmp = compareUnsigned(numerator, denominator);
     return switch (cmp) {
-        .equal => allocBignumWithDigit(vm, 1, q_negative, 1),
+        .equal => oneBignum(vm, q_negative),
         .less => zeroBignum(vm),
-        .greater => if (denominator.length() == 1)
-            // Single-digit: quotient-only path skips remainder allocation
-            divideBySingleDigitQuotientOnly(vm, numerator, denominator.getDigit(0), q_negative)
-        else
-            divideKnuthQuotientOnly(vm, numerator, denominator, q_negative),
+        .greater => blk: {
+            if (denominator.length() == 1) {
+                const d = denominator.getDigit(0);
+                if (d == 1) {
+                    break :blk if (numerator.isNegative() == q_negative)
+                        @constCast(numerator)
+                    else
+                        copyBignumWithSign(vm, numerator, q_negative);
+                }
+                break :blk divideBySingleDigitQuotientOnly(vm, numerator, d, q_negative);
+            }
+            break :blk divideKnuthQuotientOnly(vm, numerator, denominator, q_negative);
+        },
     };
 }
 
@@ -517,15 +535,7 @@ pub fn divmod(vm: *FactorVM, numerator: *const Bignum, denominator: *const Bignu
 
     if (numerator.isZero()) {
         const q = try zeroBignum(vm);
-        var q_cell: Cell = layouts.tagBignum(q);
-        std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
-        vm.data_roots.appendAssumeCapacity(&q_cell);
-        defer _ = vm.data_roots.pop();
-        const r = try zeroBignum(vm);
-        return .{
-            .quotient = @ptrFromInt(layouts.UNTAG(q_cell)),
-            .remainder = r,
-        };
+        return .{ .quotient = q, .remainder = q };
     }
 
     // Root inputs for the .less and .greater cases
@@ -543,7 +553,7 @@ pub fn divmod(vm: *FactorVM, numerator: *const Bignum, denominator: *const Bignu
     const cmp = compareUnsigned(numerator, denominator);
     return switch (cmp) {
         .equal => blk: {
-            const q = try allocBignumWithDigit(vm, 1, q_negative, 1);
+            const q = try oneBignum(vm, q_negative);
             var q_cell: Cell = layouts.tagBignum(q);
             std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
             vm.data_roots.appendAssumeCapacity(&q_cell);
@@ -556,20 +566,27 @@ pub fn divmod(vm: *FactorVM, numerator: *const Bignum, denominator: *const Bignu
         },
         .less => blk: {
             const q = try zeroBignum(vm);
-            var q_cell: Cell = layouts.tagBignum(q);
-            std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
-            vm.data_roots.appendAssumeCapacity(&q_cell);
-            defer _ = vm.data_roots.pop();
-            const num: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
-            const r = try copyBignumWithSign(vm, num, r_negative);
-            break :blk .{
-                .quotient = @ptrFromInt(layouts.UNTAG(q_cell)),
-                .remainder = r,
-            };
+            const num: *Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
+            break :blk .{ .quotient = q, .remainder = num };
         },
         .greater => blk: {
             const num: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
             const den: *const Bignum = @ptrFromInt(layouts.UNTAG(den_cell));
+            if (den.length() == 1 and den.getDigit(0) == 1) {
+                const q = if (num.isNegative() == q_negative)
+                    @constCast(num)
+                else
+                    try copyBignumWithSign(vm, num, q_negative);
+                var q_cell: Cell = layouts.tagBignum(q);
+                std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
+                vm.data_roots.appendAssumeCapacity(&q_cell);
+                defer _ = vm.data_roots.pop();
+                const r = try zeroBignum(vm);
+                break :blk .{
+                    .quotient = @ptrFromInt(layouts.UNTAG(q_cell)),
+                    .remainder = r,
+                };
+            }
             break :blk try divideUnsigned(vm, num, den, q_negative, r_negative);
         },
     };
@@ -585,10 +602,11 @@ pub fn shift(vm: *FactorVM, x: *const Bignum, shift_amt: Fixnum) !*Bignum {
     } else {
         // Single-pass arithmetic right shift for negative numbers:
         // (-M) >> s = -((M >> s) + (any shifted-out bit != 0))
+        const rshift: Cell = @abs(shift_amt);
         if (x.isNegative()) {
-            return shiftRightNegative(vm, x, @intCast(-shift_amt));
+            return shiftRightNegative(vm, x, rshift);
         }
-        return shiftRight(vm, x, @intCast(-shift_amt));
+        return shiftRight(vm, x, rshift);
     }
 }
 
@@ -604,11 +622,14 @@ fn shiftRightNegative(vm: *FactorVM, x_in: *const Bignum, shift_amt: Cell) !*Big
 
     if (digit_shift >= len) {
         // M > 0 and all bits are shifted out => -1
-        return cachedBignum(vm, .bignum_neg_one) orelse allocBignumWithDigit(vm, 1, true, 1);
+        return oneBignum(vm, true);
     }
 
     const res_len = len - digit_shift;
-    const result = try allocBignum(vm, res_len + 1, true);
+    // When bit_shift > 0, top shifted limb < RADIX/2 so + carry <= RADIX/2 < RADIX
+    // and can never carry into res_len.
+    const alloc_len = if (bit_shift == 0) res_len + 1 else res_len;
+    const result = try allocBignum(vm, alloc_len, true);
     const x: *const Bignum = @ptrFromInt(layouts.UNTAG(x_cell));
     const src = x.digits();
     const dst = result.digits();
@@ -628,26 +649,37 @@ fn shiftRightNegative(vm: *FactorVM, x_in: *const Bignum, shift_amt: Cell) !*Big
     }
 
     if (bit_shift == 0) {
-        for (0..res_len) |i| {
-            const sum = src[digit_shift + i] + carry;
-            dst[i] = sum & DIGIT_MASK;
-            carry = sum >> DIGIT_BITS;
+        var i: usize = 0;
+        if (carry != 0) {
+            while (i < res_len) : (i += 1) {
+                const sum = src[digit_shift + i] + 1;
+                if (sum < RADIX) {
+                    dst[i] = sum;
+                    carry = 0;
+                    i += 1;
+                    break;
+                }
+                dst[i] = 0;
+            }
         }
-    } else {
-        const inv_shift: layouts.CellShift = @intCast(DIGIT_BITS - @as(usize, bit_shift));
-        for (0..res_len - 1) |i| {
-            const low = src[digit_shift + i] >> bit_shift;
-            const high = (src[digit_shift + i + 1] << inv_shift) & DIGIT_MASK;
-            const sum = (low | high) + carry;
-            dst[i] = sum & DIGIT_MASK;
-            carry = sum >> DIGIT_BITS;
+        if (i < res_len) {
+            @memcpy(dst[i..res_len], src[digit_shift + i .. digit_shift + res_len]);
         }
-        const last = (src[len - 1] >> bit_shift) + carry;
-        dst[res_len - 1] = last & DIGIT_MASK;
-        carry = last >> DIGIT_BITS;
+        dst[res_len] = carry;
+        return if (carry != 0) result else trim(vm, result);
     }
-    dst[res_len] = carry;
-    return trim(vm, result);
+
+    const inv_shift: layouts.CellShift = @intCast(DIGIT_BITS - @as(usize, bit_shift));
+    for (0..res_len - 1) |i| {
+        const low = src[digit_shift + i] >> bit_shift;
+        const high = (src[digit_shift + i + 1] << inv_shift) & DIGIT_MASK;
+        const sum = (low | high) + carry;
+        dst[i] = sum & DIGIT_MASK;
+        carry = sum >> DIGIT_BITS;
+    }
+    const last = (src[len - 1] >> bit_shift) + carry;
+    dst[res_len - 1] = last;
+    return if (last != 0) result else trim(vm, result);
 }
 
 // Bignum bitwise operations. Sign-case routing is identical for all three
@@ -686,13 +718,13 @@ fn bignumPosPosOp(vm: *FactorVM, x_in: *const Bignum, y_in: *const Bignum, compt
     if (x_in.isZero()) {
         return switch (op) {
             .and_op => zeroBignum(vm),
-            .or_op, .xor_op => copyBignum(vm, y_in),
+            .or_op, .xor_op => @constCast(y_in),
         };
     }
     if (y_in.isZero()) {
         return switch (op) {
             .and_op => zeroBignum(vm),
-            .or_op, .xor_op => copyBignum(vm, x_in),
+            .or_op, .xor_op => @constCast(x_in),
         };
     }
 
@@ -770,7 +802,11 @@ fn bignumPosNegOp(vm: *FactorVM, arg1_in: *const Bignum, arg2_in: *const Bignum,
     const arg1_len = arg1_in.length();
     const arg2_len = arg2_in.length();
     const neg_p = (op == .or_op or op == .xor_op);
-    const max_len = (if (arg1_len > arg2_len) arg1_len else arg2_len) + 1;
+    const max_len = switch (op) {
+        .and_op => arg1_len,
+        .or_op => arg2_len,
+        .xor_op => @max(arg1_len, arg2_len) + 1,
+    };
 
     const bn = try allocBignum(vm, max_len, neg_p);
 
@@ -843,7 +879,11 @@ fn bignumNegNegOp(vm: *FactorVM, arg1_in: *const Bignum, arg2_in: *const Bignum,
     const arg1_len = arg1_in.length();
     const arg2_len = arg2_in.length();
     const neg_p = (op == .and_op or op == .or_op);
-    const max_len = (if (arg1_len > arg2_len) arg1_len else arg2_len) + 1;
+    const max_len = switch (op) {
+        .or_op => @min(arg1_len, arg2_len),
+        .xor_op => @max(arg1_len, arg2_len),
+        .and_op => @max(arg1_len, arg2_len) + 1,
+    };
 
     const bn = try allocBignum(vm, max_len, neg_p);
 
@@ -926,7 +966,7 @@ fn negateMagnitude(arg: *Bignum) void {
 pub fn bitNot(vm: *FactorVM, x: *const Bignum) !*Bignum {
     if (x.isZero()) {
         // ~0 = -1
-        return allocBignumWithDigit(vm, 1, true, 1);
+        return oneBignum(vm, true);
     }
     if (x.isNegative()) {
         // ~(-n) = n - 1: subtract 1 from magnitude, result positive
@@ -947,12 +987,23 @@ fn addOneMagnitude(vm: *FactorVM, x_in: *const Bignum, negative: bool) !*Bignum 
     const x_len = x_in.length();
     const r = try allocBignum(vm, x_len, negative);
     const x: *const Bignum = @ptrFromInt(layouts.UNTAG(x_cell));
+    const xd = x.digits();
+    const rd = r.digits();
 
+    var i: usize = 0;
     var carry: Cell = 1;
-    for (0..x_len) |i| {
-        const sum = x.getDigit(i) + carry;
-        r.setDigit(i, sum & DIGIT_MASK);
-        carry = sum >> DIGIT_BITS;
+    while (i < x_len) : (i += 1) {
+        if (xd[i] == DIGIT_MASK) {
+            rd[i] = 0;
+        } else {
+            rd[i] = xd[i] + 1;
+            carry = 0;
+            i += 1;
+            break;
+        }
+    }
+    if (i < x_len) {
+        @memcpy(rd[i..x_len], xd[i..x_len]);
     }
 
     if (carry != 0) {
@@ -963,7 +1014,7 @@ fn addOneMagnitude(vm: *FactorVM, x_in: *const Bignum, negative: bool) !*Bignum 
         const r2 = try allocBignum(vm, x_len + 1, negative);
         const rr: *const Bignum = @ptrFromInt(layouts.UNTAG(r_cell));
         @memcpy(r2.digits()[0..x_len], rr.digits()[0..x_len]);
-        r2.setDigit(x_len, carry);
+        r2.setDigit(x_len, 1);
         return r2;
     }
     return r;
@@ -980,19 +1031,25 @@ fn subtractOneMagnitude(vm: *FactorVM, x_in: *const Bignum, negative: bool) !*Bi
     const x_len = x_in.length();
     const r = try allocBignum(vm, x_len, negative);
     const x: *const Bignum = @ptrFromInt(layouts.UNTAG(x_cell));
+    const xd = x.digits();
+    const rd = r.digits();
 
+    var i: usize = 0;
     var borrow: Cell = 1;
-    for (0..x_len) |i| {
-        const d = x.getDigit(i);
-        if (d >= borrow) {
-            r.setDigit(i, d - borrow);
-            borrow = 0;
+    while (i < x_len) : (i += 1) {
+        if (xd[i] == 0) {
+            rd[i] = DIGIT_MASK;
         } else {
-            r.setDigit(i, (d +% RADIX -% borrow) & DIGIT_MASK);
-            borrow = 1;
+            rd[i] = xd[i] - 1;
+            borrow = 0;
+            i += 1;
+            break;
         }
     }
     std.debug.assert(borrow == 0);
+    if (i < x_len) {
+        @memcpy(rd[i..x_len], xd[i..x_len]);
+    }
     return trim(vm, r);
 }
 
@@ -1038,15 +1095,39 @@ fn trimmedCopy(vm: *FactorVM, src: *const Bignum, len: Cell) !*Bignum {
 
     const out = try allocBignum(vm, actual, negative);
     const s: *const Bignum = @ptrFromInt(layouts.UNTAG(src_cell));
-    var i: Cell = 0;
-    while (i < actual) : (i += 1) out.setDigit(i, s.getDigit(i));
+    @memcpy(out.digits()[0..actual], s.digits()[0..actual]);
     return out;
+}
+
+fn gcdCell(xx_in: Cell, yy_in: Cell) Cell {
+    var xx = xx_in;
+    var yy = yy_in;
+    while (yy != 0) {
+        const tt = yy;
+        yy = xx % yy;
+        xx = tt;
+    }
+    return xx;
 }
 
 // Bignum GCD (greatest common divisor)
 pub fn gcd(vm: *FactorVM, a: *const Bignum, b: *const Bignum) !*Bignum {
-    if (a.isZero()) return abs(vm, b);
-    if (b.isZero()) return abs(vm, a);
+    const a_len = a.length();
+    const b_len = b.length();
+    if (a_len == 0) return abs(vm, b);
+    if (b_len == 0) return abs(vm, a);
+
+    // Zero-clone fast paths for 1-limb inputs.
+    if (a_len == 1 and b_len == 1) {
+        return digitToBignum(vm, gcdCell(a.getDigit(0), b.getDigit(0)), false);
+    }
+    if (a_len == 1 or b_len == 1) {
+        const big = if (a_len == 1) b else a;
+        const small = if (a_len == 1) a.getDigit(0) else b.getDigit(0);
+        if (small == 1) return oneBignum(vm, false);
+        const rem = modDigit(big, small);
+        return digitToBignum(vm, gcdCell(small, rem), false);
+    }
 
     // Lehmer's GCD. We keep two full-capacity working copies and mutate their
     // digits in place, tracking the logical lengths only in size_a/size_b. We
@@ -1311,6 +1392,7 @@ fn copyBignum(vm: *FactorVM, x: *const Bignum) !*Bignum {
 }
 
 fn copyBignumWithSign(vm: *FactorVM, x: *const Bignum, negative: bool) !*Bignum {
+    if (x.isZero()) return zeroBignum(vm);
     const bn = try copyBignum(vm, x);
     bn.setNegative(negative);
     return bn;
@@ -1329,71 +1411,35 @@ fn allocBignumWithDigit(vm: *FactorVM, len: Cell, negative: bool, digit_val: Cel
     return bn;
 }
 
-// Create bignum from double using VM nursery
+// Create bignum from double via IEEE-754 integer bit extraction (zero FP loops).
 pub fn fromDouble(vm: *FactorVM, x: f64) !*Bignum {
-    // Handle special cases: infinity and NaN
-    if (std.math.isInf(x) or std.math.isNan(x)) {
-        return zeroBignum(vm);
+    const bits: u64 = @bitCast(x);
+    const negative = (bits >> 63) != 0;
+    const biased_exp: u11 = @truncate(bits >> 52);
+    if (biased_exp == 0x7FF) return zeroBignum(vm); // NaN or Inf
+    const exp: i32 = @as(i32, biased_exp) - 1023;
+    if (exp < 0) return zeroBignum(vm); // |x| < 1.0 (includes +-0.0 and subnormals)
+    if (exp == 0) return oneBignum(vm, negative); // 1.0 <= |x| < 2.0
+
+    const mant: u64 = (@as(u64, 1) << 52) | (bits & ((@as(u64, 1) << 52) - 1));
+    if (exp <= 52) {
+        const val: u64 = mant >> @intCast(52 - exp);
+        return fromUnsignedMagnitude(vm, u64, val, negative);
     }
 
-    // Use frexp to get significand and exponent
-    const frexp_result = std.math.frexp(x);
-    var significand = frexp_result.significand;
-    const exponent = frexp_result.exponent;
-
-    // If exponent <= 0, result is less than 1, return zero
-    if (exponent <= 0) {
-        return zeroBignum(vm);
-    }
-
-    // Special case: exponent == 1 means x = ±1
-    if (exponent == 1) {
-        const bn = try allocBignum(vm, 1, x < 0);
-        bn.setDigit(0, 1);
-        return bn;
-    }
-
-    // Determine sign and work with absolute significand
-    const negative = x < 0;
-    if (significand < 0) {
-        significand = -significand;
-    }
-
-    // Calculate number of digits needed
-    const length: Cell = @intCast(@divTrunc(exponent + DIGIT_BITS - 1, DIGIT_BITS));
-    const result = try allocBignum(vm, length, negative);
-
-    // Start from the high-order digit
-    var scan: Cell = length;
+    const shift_bits: usize = @intCast(exp - 52);
+    const length: Cell = @intCast(@as(usize, @intCast(exp)) / DIGIT_BITS + 1);
+    const result = try allocBignumZeroed(vm, length, negative);
     const digits_ptr = result.digits();
-
-    // Handle odd bits at the top
-    const odd_bits: layouts.CellShift = @intCast(@mod(@as(i32, @intCast(exponent)), DIGIT_BITS));
-    if (odd_bits > 0) {
-        significand *= @as(f64, @floatFromInt(@as(Cell, 1) << odd_bits));
-        const digit: Cell = @intFromFloat(significand);
-        scan -= 1;
-        digits_ptr[scan] = digit;
-        significand -= @as(f64, @floatFromInt(digit));
+    var digit_idx: usize = shift_bits / DIGIT_BITS;
+    const bit_off: u6 = @intCast(shift_bits % DIGIT_BITS);
+    digits_ptr[digit_idx] = @intCast((mant << bit_off) & DIGIT_MASK);
+    var rest: u64 = mant >> @intCast(@as(u7, DIGIT_BITS) - bit_off);
+    while (rest != 0) {
+        digit_idx += 1;
+        digits_ptr[digit_idx] = @intCast(rest & DIGIT_MASK);
+        rest >>= DIGIT_BITS;
     }
-
-    // Process remaining digits
-    while (scan > 0) {
-        if (significand == 0) {
-            while (scan > 0) {
-                scan -= 1;
-                digits_ptr[scan] = 0;
-            }
-            break;
-        }
-
-        significand *= @as(f64, @floatFromInt(RADIX));
-        const digit: Cell = @intFromFloat(significand);
-        scan -= 1;
-        digits_ptr[scan] = digit;
-        significand -= @as(f64, @floatFromInt(digit));
-    }
-
     return result;
 }
 
@@ -1575,18 +1621,14 @@ fn schoolbookMulDigits(x: []const Cell, y: []const Cell, r: []Cell) void {
     std.debug.assert(r.len >= x.len + y.len);
     for (0..x.len) |i| {
         const xd: u128 = x[i];
+        if (xd == 0) continue;
         var carry: u128 = 0;
         for (0..y.len) |j| {
             const product = xd * @as(u128, y[j]) + @as(u128, r[i + j]) + carry;
             r[i + j] = @truncate(product & DIGIT_MASK);
             carry = product >> DIGIT_BITS;
         }
-        var k: usize = i + y.len;
-        while (carry != 0 and k < r.len) : (k += 1) {
-            const sum = @as(u128, r[k]) + carry;
-            r[k] = @truncate(sum & DIGIT_MASK);
-            carry = sum >> DIGIT_BITS;
-        }
+        r[i + y.len] = @truncate(carry);
     }
 }
 
@@ -1594,11 +1636,11 @@ fn schoolbookMulDigits(x: []const Cell, y: []const Cell, r: []Cell) void {
 fn schoolbookSquareDigits(x: []const Cell, r: []Cell) void {
     std.debug.assert(r.len >= 2 * x.len);
     for (0..x.len) |i| {
-        var carry: u128 = 0;
         const f_base: u128 = x[i];
+        if (f_base == 0) continue;
 
         // Square the current digit
-        carry = @as(u128, r[i * 2]) + f_base * f_base;
+        var carry: u128 = @as(u128, r[i * 2]) + f_base * f_base;
         r[i * 2] = @truncate(carry & DIGIT_MASK);
         carry >>= DIGIT_BITS;
 
@@ -1900,15 +1942,31 @@ fn multiplyUnsigned(vm: *FactorVM, x_in: *const Bignum, y_in: *const Bignum, neg
         karatsubaScratchSize(@min(x_len, y_len)) * 2
     else
         0;
-    var empty = [_]Cell{};
-    const scratch = if (scratch_size > 0)
-        vm.allocator.alloc(Cell, scratch_size) catch return error.OutOfMemory
-    else
-        empty[0..];
-    defer if (scratch_size > 0) vm.allocator.free(scratch);
+    var stack_scratch: [1536]Cell = undefined;
+    var heap_scratch: ?[]Cell = null;
+    defer if (heap_scratch) |s| vm.allocator.free(s);
+    const scratch: []Cell = if (scratch_size == 0)
+        stack_scratch[0..0]
+    else if (scratch_size <= stack_scratch.len)
+        stack_scratch[0..scratch_size]
+    else blk: {
+        const s = vm.allocator.alloc(Cell, scratch_size) catch return error.OutOfMemory;
+        heap_scratch = s;
+        break :blk s;
+    };
     mulDigits(x_digits, y_digits, r_digits, scratch);
 
     return trim(vm, r);
+}
+
+// Zero-alloc |numerator| mod divisor for single-limb divisors (1 <= divisor < RADIX).
+pub fn modDigit(numerator: *const Bignum, divisor: Cell) Cell {
+    const n_len = numerator.length();
+    if (n_len == 0 or divisor == 1) return 0;
+    const n_digits = numerator.digits();
+    if (n_len == 1) return n_digits[0] % divisor;
+    if ((divisor & (divisor - 1)) == 0) return n_digits[0] & (divisor - 1);
+    return scaleDownFull(false, numerator, undefined, n_len, divisor);
 }
 
 fn divideUnsigned(vm: *FactorVM, numerator: *const Bignum, denominator: *const Bignum, q_negative: bool, r_negative: bool) !DivisionResult {
@@ -1927,36 +1985,57 @@ fn divideBySingleDigit(vm: *FactorVM, numerator_in: *const Bignum, divisor: Cell
     defer _ = vm.data_roots.pop();
 
     const n_len = numerator_in.length();
-    const q = try allocBignum(vm, n_len, q_negative);
+    if (n_len == 1) {
+        const n0 = numerator_in.getDigit(0);
+        const q = try digitToBignum(vm, n0 / divisor, q_negative);
+        var q_cell: Cell = layouts.tagBignum(q);
+        std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
+        vm.data_roots.appendAssumeCapacity(&q_cell);
+        defer _ = vm.data_roots.pop();
+        const r = try digitToBignum(vm, n0 % divisor, r_negative);
+        return .{ .quotient = @ptrFromInt(layouts.UNTAG(q_cell)), .remainder = r };
+    }
 
-    // Re-derive numerator after potential GC
+    // Power-of-two divisor fast path: right shift + bitmask, zero divisions.
+    if ((divisor & (divisor - 1)) == 0) {
+        const k: layouts.CellShift = @intCast(@ctz(divisor));
+        const rem_val = numerator_in.getDigit(0) & (divisor - 1);
+        const top = numerator_in.getDigit(n_len - 1) >> k;
+        const q_len = if (top != 0) n_len else n_len - 1;
+        const q = try allocBignum(vm, q_len, q_negative);
+        const numerator: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
+        const src = numerator.digits();
+        const dst = q.digits();
+        const lshift: layouts.CellShift = @intCast(@as(usize, DIGIT_BITS) - k);
+        for (0..n_len - 1) |i| {
+            dst[i] = ((src[i] >> k) | (src[i + 1] << lshift)) & DIGIT_MASK;
+        }
+        if (top != 0) dst[n_len - 1] = top;
+
+        var q_cell: Cell = layouts.tagBignum(q);
+        std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
+        vm.data_roots.appendAssumeCapacity(&q_cell);
+        defer _ = vm.data_roots.pop();
+        const r = try digitToBignum(vm, rem_val, r_negative);
+        return .{ .quotient = @ptrFromInt(layouts.UNTAG(q_cell)), .remainder = r };
+    }
+
+    const q = try allocBignum(vm, n_len, q_negative);
     const numerator: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
 
-    // Perform the division. For small divisors (< RADIX_ROOT = 2^31), use the
-    // within 64-bit arithmetic (critical for Rosetta 2 performance where
-    // 128÷64 divq translates to a slow runtime call).
-    const rem = if (divisor < RADIX_ROOT)
-        scaleDownHalfDigit(true, numerator, q, n_len, divisor)
-    else
-        scaleDownFull(true, numerator, q, n_len, divisor);
+    const rem = scaleDownFull(true, numerator, q, n_len, divisor);
 
-    // Root q before trim (which allocates)
     var q_cell: Cell = layouts.tagBignum(q);
     std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
     vm.data_roots.appendAssumeCapacity(&q_cell);
     defer _ = vm.data_roots.pop();
 
     const trimmed_q = try trim(vm, q);
-
-    // Update q_cell to trimmed result, root it for remainder allocation
     q_cell = layouts.tagBignum(trimmed_q);
 
-    const r = try allocBignumWithDigit(vm, 1, r_negative, rem);
-    const trimmed_r = try trim(vm, r);
-
-    // Re-derive trimmed_q from rooted cell
+    const r = try digitToBignum(vm, rem, r_negative);
     const final_q: *Bignum = @ptrFromInt(layouts.UNTAG(q_cell));
-    return .{ .quotient = final_q, .remainder = trimmed_r };
+    return .{ .quotient = final_q, .remainder = r };
 }
 
 // Quotient-only single-digit division. Skips remainder allocation.
@@ -1967,53 +2046,39 @@ fn divideBySingleDigitQuotientOnly(vm: *FactorVM, numerator_in: *const Bignum, d
     defer _ = vm.data_roots.pop();
 
     const n_len = numerator_in.length();
+    if (n_len == 1) {
+        return digitToBignum(vm, numerator_in.getDigit(0) / divisor, q_negative);
+    }
+
+    if ((divisor & (divisor - 1)) == 0) {
+        const k: layouts.CellShift = @intCast(@ctz(divisor));
+        const top = numerator_in.getDigit(n_len - 1) >> k;
+        const q_len = if (top != 0) n_len else n_len - 1;
+        const q = try allocBignum(vm, q_len, q_negative);
+        const numerator: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
+        const src = numerator.digits();
+        const dst = q.digits();
+        const lshift: layouts.CellShift = @intCast(@as(usize, DIGIT_BITS) - k);
+        for (0..n_len - 1) |i| {
+            dst[i] = ((src[i] >> k) | (src[i + 1] << lshift)) & DIGIT_MASK;
+        }
+        if (top != 0) dst[n_len - 1] = top;
+        return q;
+    }
+
     const q = try allocBignum(vm, n_len, q_negative);
     const numerator: *const Bignum = @ptrFromInt(layouts.UNTAG(num_cell));
-
-    _ = if (divisor < RADIX_ROOT)
-        scaleDownHalfDigit(true, numerator, q, n_len, divisor)
-    else
-        scaleDownFull(true, numerator, q, n_len, divisor);
-
+    _ = scaleDownFull(true, numerator, q, n_len, divisor);
     return trim(vm, q);
 }
 
 // Remainder-only single-digit division. Skips quotient allocation.
 fn divideBySingleDigitRemainderOnly(vm: *FactorVM, numerator: *const Bignum, divisor: Cell, r_negative: bool) !*Bignum {
-    const n_len = numerator.length();
-    const rem = if (divisor < RADIX_ROOT)
-        scaleDownHalfDigit(false, numerator, undefined, n_len, divisor)
-    else
-        scaleDownFull(false, numerator, undefined, n_len, divisor);
-
-    if (rem == 0) return zeroBignum(vm);
-    return allocBignumWithDigit(vm, 1, r_negative, rem);
+    return digitToBignum(vm, modDigit(numerator, divisor), r_negative);
 }
 
-// Half-digit division for small denominators (< RADIX_ROOT).
-fn scaleDownHalfDigit(comptime write_q: bool, numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
-    std.debug.assert(divisor > 0 and divisor < RADIX_ROOT);
-    const n_digits = numerator.digits();
-    const q_digits = if (write_q) q.digits() else undefined;
-    var rem_acc: Cell = 0;
-    var i: Cell = n_len;
-    while (i > 0) {
-        i -= 1;
-        const two_digits = n_digits[i];
-        const num_high = (rem_acc << HALF_DIGIT_BITS) | (two_digits >> HALF_DIGIT_BITS);
-        const num_low = ((num_high % divisor) << HALF_DIGIT_BITS) | (two_digits & HALF_DIGIT_MASK);
-        rem_acc = num_low % divisor;
-        if (write_q) {
-            const q_high = num_high / divisor;
-            const q_low = num_low / divisor;
-            q_digits[i] = (q_high << HALF_DIGIT_BITS) | q_low;
-        }
-    }
-    return rem_acc;
-}
-
-// Full-precision division for large single-digit denominators (>= RADIX_ROOT).
-// Uses Möller–Granlund precomputed reciprocal on 64-bit platforms.
+// Single-pass Möller–Granlund precomputed reciprocal division on 64-bit
+// (works for every 2 <= divisor < RADIX with zero hardware divs in the loop).
 fn scaleDownFull(comptime write_q: bool, numerator: *const Bignum, q: *Bignum, n_len: Cell, divisor: Cell) Cell {
     if (comptime @sizeOf(Cell) == 8) {
         const sh: u6 = @intCast(@clz(divisor));
@@ -2041,11 +2106,9 @@ fn scaleDownFull(comptime write_q: bool, numerator: *const Bignum, q: *Bignum, n
     while (i > 0) {
         i -= 1;
         const digit = numerator.getDigit(i);
-        const lo: u64 = (@as(u64, rem) << DIGIT_BITS) | digit;
-        const hi: u64 = @as(u64, rem) >> @intCast(@as(u7, 64) - DIGIT_BITS);
-        const result = divmod128by64(hi, lo, divisor);
-        if (write_q) q.setDigit(i, @intCast(result.q));
-        rem = @intCast(result.r);
+        const combined: u64 = (@as(u64, rem) << DIGIT_BITS) | digit;
+        if (write_q) q.setDigit(i, @intCast(combined / divisor));
+        rem = @intCast(combined % divisor);
     }
     return rem;
 }
@@ -2301,32 +2364,39 @@ fn shiftLeft(vm: *FactorVM, x_in: *const Bignum, shift_bits: Cell) !*Bignum {
 
     const x_len = x_in.length();
     const is_neg = x_in.isNegative();
+    const top_carry: Cell = if (bit_shift == 0)
+        0
+    else
+        x_in.getDigit(x_len - 1) >> (@as(layouts.CellShift, DIGIT_BITS) - bit_shift);
     const out_len_base = std.math.add(Cell, x_len, digit_shift) catch return error.OutOfMemory;
-    const out_len = std.math.add(Cell, out_len_base, 1) catch return error.OutOfMemory;
-    const r = try allocBignumZeroed(vm, out_len, is_neg);
+    const out_len = std.math.add(Cell, out_len_base, @intFromBool(top_carry != 0)) catch return error.OutOfMemory;
+    const r = try allocBignum(vm, out_len, is_neg);
 
     // Re-derive x after potential GC, pre-compute digit slices
     const x: *const Bignum = @ptrFromInt(layouts.UNTAG(x_cell));
     const x_digits = x.digits()[0..x_len];
     const r_digits = r.digits();
 
-    if (bit_shift == 0) {
-        @memcpy(r_digits[digit_shift..][0..x_len], x_digits);
-    } else {
-        var carry: Cell = 0;
-        for (0..x_len) |i| {
-            const digit = x_digits[i];
-            r_digits[i + digit_shift] = ((digit << bit_shift) | carry) & DIGIT_MASK;
-            carry = digit >> (@as(layouts.CellShift, DIGIT_BITS) - bit_shift);
-        }
-        if (carry != 0) {
-            r_digits[x_len + digit_shift] = carry;
-            // All digits filled including carry — no leading zeros possible
-            return r;
-        }
+    if (digit_shift > 0) {
+        @memset(r_digits[0..digit_shift], 0);
     }
 
-    return trim(vm, r);
+    if (bit_shift == 0) {
+        @memcpy(r_digits[digit_shift..][0..x_len], x_digits);
+        return r;
+    }
+
+    const rshift: layouts.CellShift = @as(layouts.CellShift, DIGIT_BITS) - bit_shift;
+    var carry: Cell = 0;
+    for (0..x_len) |i| {
+        const digit = x_digits[i];
+        r_digits[i + digit_shift] = ((digit << bit_shift) | carry) & DIGIT_MASK;
+        carry = digit >> rshift;
+    }
+    if (top_carry != 0) {
+        r_digits[x_len + digit_shift] = carry;
+    }
+    return r;
 }
 
 fn shiftRight(vm: *FactorVM, x_in: *const Bignum, shift_bits: Cell) !*Bignum {
@@ -2338,15 +2408,21 @@ fn shiftRight(vm: *FactorVM, x_in: *const Bignum, shift_bits: Cell) !*Bignum {
         return zeroBignum(vm);
     }
 
+    const r_len = x_len - digit_shift;
+    const top = if (bit_shift == 0) x_in.getDigit(x_len - 1) else x_in.getDigit(x_len - 1) >> bit_shift;
+    const out_len = if (top != 0) r_len else r_len - 1;
+    if (out_len == 0) {
+        return zeroBignum(vm);
+    }
+
     // Root x to protect from GC during allocation
     var x_cell: Cell = layouts.tagBignum(@constCast(x_in));
     std.debug.assert(vm.data_roots.items.len < vm.data_roots.capacity);
     vm.data_roots.appendAssumeCapacity(&x_cell);
     defer _ = vm.data_roots.pop();
 
-    const r_len = x_len - digit_shift;
     const is_neg = x_in.isNegative();
-    const r = try allocBignum(vm, r_len, is_neg);
+    const r = try allocBignum(vm, out_len, is_neg);
 
     // Re-derive x after potential GC, pre-compute digit slices
     const x: *const Bignum = @ptrFromInt(layouts.UNTAG(x_cell));
@@ -2354,28 +2430,19 @@ fn shiftRight(vm: *FactorVM, x_in: *const Bignum, shift_bits: Cell) !*Bignum {
     const r_digits = r.digits();
 
     if (bit_shift == 0) {
-        @memcpy(r_digits[0..r_len], x_digits[digit_shift..][0..r_len]);
-        // Input was already trimmed, so no leading zeros possible
+        @memcpy(r_digits[0..out_len], x_digits[digit_shift..][0..out_len]);
         return r;
-    } else {
-        // Process all elements except the last: merge with next digit
-        // which handles the last element outside the loop.
-        const complement_shift: layouts.CellShift = @as(layouts.CellShift, DIGIT_BITS) - bit_shift;
-        if (r_len > 1) {
-            for (0..r_len - 1) |i| {
-                r_digits[i] = (x_digits[i + digit_shift] >> bit_shift) |
-                    ((x_digits[i + digit_shift + 1] << complement_shift) & DIGIT_MASK);
-            }
-        }
-        if (r_len > 0) {
-            const top = x_digits[r_len - 1 + digit_shift] >> bit_shift;
-            r_digits[r_len - 1] = top;
-            // If top digit is non-zero, no trim needed
-            if (top != 0) return r;
-        }
     }
 
-    return trim(vm, r);
+    const complement_shift: layouts.CellShift = @as(layouts.CellShift, DIGIT_BITS) - bit_shift;
+    for (0..r_len - 1) |i| {
+        r_digits[i] = (x_digits[i + digit_shift] >> bit_shift) |
+            ((x_digits[i + digit_shift + 1] << complement_shift) & DIGIT_MASK);
+    }
+    if (top != 0) {
+        r_digits[r_len - 1] = top;
+    }
+    return r;
 }
 
 fn trim(vm: *FactorVM, bn: *Bignum) !*Bignum {
@@ -2386,9 +2453,10 @@ fn trim(vm: *FactorVM, bn: *Bignum) !*Bignum {
         new_len -= 1;
     }
 
+    if (new_len == 0) return zeroBignum(vm);
     if (new_len == orig_len) return bn;
 
-    const negative = if (new_len == 0) false else bn.isNegative();
+    const negative = bn.isNegative();
 
     // In-place trim when bignum is in the nursery.
     // so shrinking just wastes trailing bytes (reclaimed on next GC flush).
@@ -2587,4 +2655,113 @@ test "Karatsuba unbalanced multiply, 3-square Karatsuba, negative testBit and ne
     const qr2 = try divideUnsigned(vm, div_n, multi_d, false, false);
     try testing.expectEqual(Comparison.less, compareUnsigned(qr2.remainder, multi_d));
     try testing.expect(equal(div_n, try add(vm, try multiply(vm, qr2.quotient, multi_d), qr2.remainder)));
+
+    // 7. Verify small (< 2^31), power-of-2, and divisor == 1 single-limb division/mod/gcd
+    for ([_]Cell{ 1, 2, 3, 10, 1024, 1_000_000_000, (@as(Cell, 1) << 31) - 1, @as(Cell, 1) << 31 }) |d_val| {
+        const d_bn = try fromUint64(vm, d_val);
+        const qr = try divmod(vm, div_n, d_bn);
+        const q_only = try quotient(vm, div_n, d_bn);
+        const r_only = try remainder(vm, div_n, d_bn);
+        try testing.expect(equal(qr.quotient, q_only));
+        try testing.expect(equal(qr.remainder, r_only));
+        try testing.expectEqual(modDigit(div_n, d_val), if (r_only.isZero()) 0 else r_only.getDigit(0));
+        try testing.expect(equal(div_n, try add(vm, try multiply(vm, qr.quotient, d_bn), qr.remainder)));
+
+        // Verify 1-limb GCD fast path matches Euclidean property
+        const g = try gcd(vm, div_n, d_bn);
+        try testing.expectEqual(@as(Cell, 0), modDigit(div_n, g.getDigit(0)));
+        try testing.expectEqual(@as(Cell, 0), d_val % g.getDigit(0));
+    }
+
+    // 8. Verify bit-level fromDouble across edge cases
+    try testing.expect((try fromDouble(vm, std.math.nan(f64))).isZero());
+    try testing.expect((try fromDouble(vm, std.math.inf(f64))).isZero());
+    try testing.expect((try fromDouble(vm, -std.math.inf(f64))).isZero());
+    try testing.expect((try fromDouble(vm, 0.0)).isZero());
+    try testing.expect((try fromDouble(vm, -0.0)).isZero());
+    try testing.expect((try fromDouble(vm, 5e-324)).isZero());
+    try testing.expect((try fromDouble(vm, -0.999)).isZero());
+    try testing.expectEqual(@as(i64, 1), toInt64(try fromDouble(vm, 1.9)));
+    try testing.expectEqual(@as(i64, -1), toInt64(try fromDouble(vm, -1.9)));
+    try testing.expectEqual(@as(i64, (1 << 53) - 1), toInt64(try fromDouble(vm, @floatFromInt(@as(u64, (1 << 53) - 1)))));
+    try testing.expect(equal(try shift(vm, one, 62), try fromDouble(vm, std.math.ldexp(@as(f64, 1.0), 62))));
+    try testing.expect(equal(try negate(vm, try shift(vm, one, 1023)), try fromDouble(vm, -std.math.ldexp(@as(f64, 1.0), 1023))));
+
+    // 9. Verify O(1) toFixnum / toUint64 on multi-limb bignums and minInt(Fixnum) right shift
+    const multi5 = try allocBignum(vm, 5, false);
+    multi5.setDigit(0, 0x123456789abcdef & DIGIT_MASK);
+    multi5.setDigit(1, 3);
+    multi5.setDigit(2, 0xdeadbeef);
+    multi5.setDigit(3, 0xcafebabe);
+    multi5.setDigit(4, 7);
+    const expected_u64: u64 = (@as(u64, 3) << DIGIT_BITS) | (0x123456789abcdef & DIGIT_MASK);
+    try testing.expectEqual(expected_u64, toUint64(multi5));
+    try testing.expectEqual(@as(Fixnum, @bitCast(expected_u64)), toFixnum(multi5));
+    try testing.expectEqual(0 -% expected_u64, toUint64(try negate(vm, multi5)));
+    try testing.expect((try shift(vm, multi5, std.math.minInt(Fixnum))).isZero());
+    try testing.expectEqual(@as(i64, -1), toInt64(try shift(vm, try negate(vm, multi5), std.math.minInt(Fixnum))));
+
+    // 10. Verify tighter De Morgan bounds for OR with negative operands
+    const huge_pos = try shift(vm, one, 1000);
+    const neg_one = try fromInt64(vm, -1);
+    try testing.expectEqual(@as(i64, -1), toInt64(try bitOr(vm, huge_pos, neg_one)));
+    try testing.expectEqual(@as(i64, -1), toInt64(try bitOr(vm, try negate(vm, huge_pos), neg_one)));
+
+    // 11. Verify invertLimb64 exactness across all 256 table buckets
+    if (comptime @sizeOf(Cell) == 8) {
+        for (0..256) |bucket| {
+            const base: u64 = (@as(u64, 256 + bucket) << 55);
+            for ([_]u64{ base, base + 1, base + ((@as(u64, 1) << 55) - 1) }) |d| {
+                const ref: u64 = @intCast(((@as(u128, ~d) << 64) | std.math.maxInt(u64)) / d);
+                try testing.expectEqual(ref, invertLimb64(d));
+            }
+        }
+    }
+}
+
+test "bignum operations remain GC-safe across nursery collections" {
+    const data_heap_mod = @import("data_heap.zig");
+    const gc_mod = @import("gc.zig");
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    const vm = try FactorVM.init(allocator);
+    vm.vm_asm.ctx = try vm.newContext();
+    vm.vm_asm.spare_ctx = try vm.newContext();
+    defer vm.deinit();
+
+    // Small nursery (4 KiB) with active GC forces frequent moving collections.
+    const heap = try data_heap_mod.DataHeap.init(allocator, 512 * 1024, 64 * 1024, 4 * 1024);
+    defer heap.deinit();
+    vm.setDataHeap(heap);
+
+    var gc_inst = gc_mod.GarbageCollector.init(allocator, vm, heap);
+    vm.gc = &gc_inst;
+    defer {
+        vm.gc = null;
+        gc_inst.deinit();
+    }
+
+    var acc_cell: Cell = layouts.tagBignum(try fromInt64(vm, 1));
+    vm.data_roots.appendAssumeCapacity(&acc_cell);
+    defer _ = vm.data_roots.pop();
+
+    var step_cell: Cell = layouts.tagBignum(try fromInt64(vm, 1_000_000_007));
+    vm.data_roots.appendAssumeCapacity(&step_cell);
+    defer _ = vm.data_roots.pop();
+
+    // Repeatedly multiply, add, shift, bitwise-op, and divide while forcing nursery GCs.
+    for (0..40) |_| {
+        const a: *const Bignum = @ptrFromInt(layouts.UNTAG(acc_cell));
+        const s: *const Bignum = @ptrFromInt(layouts.UNTAG(step_cell));
+        const prod = try multiply(vm, a, s);
+        acc_cell = layouts.tagBignum(prod);
+        const a2: *const Bignum = @ptrFromInt(layouts.UNTAG(acc_cell));
+        const s2: *const Bignum = @ptrFromInt(layouts.UNTAG(step_cell));
+        const qr = try divmod(vm, a2, s2);
+        try testing.expect(qr.remainder.isZero());
+        const a3: *const Bignum = @ptrFromInt(layouts.UNTAG(acc_cell));
+        const shifted = try shift(vm, try shift(vm, a3, 63), -63);
+        try testing.expect(equal(shifted, @ptrFromInt(layouts.UNTAG(acc_cell))));
+    }
 }

@@ -360,9 +360,12 @@ struct factor_vm {
   void bignum_divide_unsigned_medium_denominator(
       bignum* numerator_, bignum_digit_type denominator, bignum** quotient,
       bignum** remainder, int q_negative_p, int r_negative_p);
+  bignum_digit_type bignum_mod_digit(bignum* numerator,
+                                     bignum_digit_type denominator);
   void bignum_destructive_normalization(bignum* source, bignum* target,
                                         int shift_left);
   void bignum_destructive_unnormalization(bignum* bn, int shift_right);
+#if !(defined(FACTOR_64) && defined(BIGNUM_HAVE_TWODIGIT))
   bignum_digit_type bignum_digit_divide(
       bignum_digit_type uh, bignum_digit_type ul, bignum_digit_type v,
       bignum_digit_type* q); // return value
@@ -375,9 +378,7 @@ struct factor_vm {
       bignum** remainder, int q_negative_p, int r_negative_p);
   bignum_digit_type bignum_destructive_scale_down(
       bignum* bn, bignum_digit_type denominator);
-  bignum* bignum_remainder_unsigned_small_denominator(bignum* n,
-                                                      bignum_digit_type d,
-                                                      int negative_p);
+#endif
   bignum* bignum_digit_to_bignum(bignum_digit_type digit, int negative_p);
   bignum* allot_bignum(bignum_length_type length, int negative_p);
   bignum* allot_bignum_zeroed(bignum_length_type length, int negative_p);
