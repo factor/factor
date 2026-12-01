@@ -287,7 +287,12 @@ PRIVATE>
 
 : access? ( path mode -- ? )
     [ normalize-path ] [ access ] bi* 0 < [
-        errno { EACCES EROFS ETXTBSY } member? [ f ] [ throw-errno ] if
+        errno {
+            { EACCES [ f ] }
+            { EROFS [ f ] }
+            { ETXTBSY [ f ] }
+            [ (throw-errno) ]
+        } case
     ] [ t ] if ;
 
 PRIVATE>
