@@ -1,6 +1,7 @@
 ! Copyright (C) 2005, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors kernel math math.order sequences sequences.private ;
+USING: accessors kernel kernel.private math math.order sequences
+sequences.private ;
 IN: arrays
 
 BUILTIN: array { length array-capacity read-only initial: 0 } ;
@@ -10,8 +11,8 @@ PRIMITIVE: resize-array ( n array -- new-array )
 
 M: array clone (clone) ; inline
 M: array length length>> ; inline
-M: array nth-unsafe [ integer>fixnum ] dip array-nth ; inline
-M: array set-nth-unsafe [ integer>fixnum ] dip set-array-nth ; inline
+M: array nth-unsafe [ { integer-array-capacity } declare integer>fixnum ] dip array-nth ; inline
+M: array set-nth-unsafe [ { integer-array-capacity } declare integer>fixnum ] dip set-array-nth ; inline
 M: array resize resize-array ; inline
 M: array equal? over array? [ sequence= ] [ 2drop f ] if ;
 ! Expose both operand types to the compiler for array comparisons.

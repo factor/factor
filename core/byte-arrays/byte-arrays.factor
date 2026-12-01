@@ -1,6 +1,6 @@
 ! Copyright (C) 2007, 2009 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien.accessors kernel math sequences
+USING: accessors alien.accessors kernel kernel.private math sequences
 sequences.private ;
 IN: byte-arrays
 
@@ -17,8 +17,8 @@ M: byte-array clone (clone) ; inline
 M: byte-array clone-like
     over byte-array? [ drop clone ] [ call-next-method ] if ; inline
 M: byte-array length length>> ; inline
-M: byte-array nth-unsafe swap integer>fixnum alien-unsigned-1 ; inline
-M: byte-array set-nth-unsafe swap integer>fixnum set-alien-unsigned-1 ; inline
+M: byte-array nth-unsafe swap { integer-array-capacity } declare integer>fixnum alien-unsigned-1 ; inline
+M: byte-array set-nth-unsafe swap { integer-array-capacity } declare integer>fixnum set-alien-unsigned-1 ; inline
 M: byte-array new-sequence drop (byte-array) ; inline
 M: byte-array equal? over byte-array? [ sequence= ] [ 2drop f ] if ;
 M: byte-array hashcode* [ sequence-hashcode ] recursive-hashcode ;

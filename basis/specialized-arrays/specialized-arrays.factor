@@ -1,10 +1,10 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien alien.c-types alien.data alien.parser
-byte-arrays classes combinators fry functors kernel lexer locals
-make math math.vectors parser prettyprint.custom sequences
-sequences.private vocabs.generated vocabs.loader vocabs.parser
-words ;
+byte-arrays classes combinators fry functors kernel kernel.private
+lexer locals make math math.vectors parser prettyprint.custom
+sequences sequences.private vocabs.generated vocabs.loader
+vocabs.parser words ;
 IN: specialized-arrays
 
 MIXIN: specialized-array
@@ -66,11 +66,11 @@ M: A clone [ underlying>> clone ] [ length>> ] bi <direct-A> ; inline
 
 M: A length length>> ; inline
 
-M: A nth-unsafe [ integer>fixnum ] dip underlying>> \ T alien-element ; inline
+M: A nth-unsafe [ { integer-array-capacity } declare integer>fixnum ] dip underlying>> \ T alien-element ; inline
 
 M: A nth-c-ptr underlying>> \ T array-accessor drop swap <displaced-alien> ; inline
 
-M: A set-nth-unsafe [ integer>fixnum ] dip underlying>> \ T set-alien-element ; inline
+M: A set-nth-unsafe [ { integer-array-capacity } declare integer>fixnum ] dip underlying>> \ T set-alien-element ; inline
 
 M: A like drop dup A instance? [ \ T >c-array ] unless ; inline
 
