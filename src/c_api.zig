@@ -323,22 +323,53 @@ pub export fn begin_callback(vm_asm: *VMAssemblyFields, quot: Cell) callconv(.c)
     return rooted_quot;
 }
 
+fn isReusableVector(obj: Cell, expected_len: usize, expected_elem0: Cell, check_elem0: bool) bool {
+    if (!layouts.hasTag(obj, .tuple)) return false;
+    const t: *const layouts.Tuple = @ptrFromInt(layouts.UNTAG(obj));
+    const layout: *const layouts.TupleLayout = @ptrFromInt(layouts.UNTAG(t.layout));
+    if (layout.size != layouts.tagFixnum(2)) return false;
+    const slots = t.data();
+    if (slots[1] != layouts.tagFixnum(@intCast(expected_len))) return false;
+    if (!layouts.hasTag(slots[0], .array)) return false;
+    const arr: *layouts.Array = @ptrFromInt(layouts.UNTAG(slots[0]));
+    const cap = layouts.untagFixnumUnsigned(arr.capacity);
+    if (cap < expected_len or cap > 4) return false;
+    const data = arr.data();
+    if (check_elem0 and data[0] != expected_elem0) return false;
+    for (expected_len..cap) |i| {
+        data[i] = layouts.false_object;
+    }
+    return true;
+}
+
 /// Called when returning from Factor to C (callback exit)
 pub export fn end_callback(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const parent = vm_asm.getVM();
+    const obj_mod = @import("objects.zig");
 
     // Pop callback id and update cached current_callback special object
     if (parent.callback_ids.items.len > 0) {
         _ = parent.callback_ids.pop();
     }
-    const cb_slot = @backingInt(@import("objects.zig").SpecialObject.current_callback);
+    const cb_slot = @backingInt(obj_mod.SpecialObject.current_callback);
     parent.vm_asm.special_objects[cb_slot] = if (parent.callback_ids.items.len > 0)
         layouts.tagFixnum(parent.callback_ids.items[parent.callback_ids.items.len - 1])
     else
         layouts.false_object;
 
-    // Delete current context and switch to spare
-    parent.deleteContext();
+    // Preserve clean { global } namestack and { } catchstack across pooled
+    // callback context reuse so subsequent callbacks avoid allocating them.
+    const ctx = parent.vm_asm.ctx;
+    const global_obj = parent.vm_asm.special_objects[@backingInt(obj_mod.SpecialObject.global)];
+    if (!isReusableVector(ctx.context_objects[Context.obj_namestack], 1, global_obj, true)) {
+        ctx.context_objects[Context.obj_namestack] = layouts.false_object;
+    }
+    if (!isReusableVector(ctx.context_objects[Context.obj_catchstack], 0, layouts.false_object, false)) {
+        ctx.context_objects[Context.obj_catchstack] = layouts.false_object;
+    }
+    ctx.context_objects[Context.obj_in_callback_p] = layouts.false_object;
+
+    parent.poolContext();
 }
 
 /// Create a new context
@@ -366,6 +397,8 @@ pub export fn reset_context(vm_asm: *VMAssemblyFields) callconv(.c) void {
     parent.data_roots.appendAssumeCapacity(&arg2);
     defer _ = parent.data_roots.pop();
 
+    ctx.context_objects[Context.obj_namestack] = layouts.false_object;
+    ctx.context_objects[Context.obj_catchstack] = layouts.false_object;
     ctx.reset();
     parent.initContext(ctx);
     ctx.push(arg2);

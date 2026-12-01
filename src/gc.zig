@@ -631,10 +631,17 @@ pub const GarbageCollector = struct {
             }
         }
 
-        // active_contexts during GC. Unused contexts are pooled for reuse
-        // and their stacks may contain stale pointers from previous nursery
-        // cycles. Visiting them would cause the GC to try to copy poisoned
-        // nursery data (0xBA pattern) as valid objects, corrupting aging space.
+        // Keep cached context objects (namestack, catchstack, context alien)
+        // on pooled unused contexts up to date without touching stale stacks.
+        for (self.vm.unused_contexts.items) |ctx| {
+            for (&ctx.context_objects) |*slot_ptr| {
+                const value = slot_ptr.*;
+                if (!layouts.isImmediate(value)) {
+                    const copied = destination.copy(value);
+                    if (copied != value) slot_ptr.* = copied;
+                }
+            }
+        }
     }
 
     fn visitContext(self: *Self, ctx: *Context, destination: anytype) void {

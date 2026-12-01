@@ -159,6 +159,12 @@ fn fullMarkContexts(gc: *GC, ctx: *FullMarkContext) void {
             fullMarkContext(c, ctx);
         }
     }
+
+    for (gc.vm.unused_contexts.items) |c| {
+        for (&c.context_objects) |*slot| {
+            fullMarkSlot(slot, @ptrCast(ctx));
+        }
+    }
 }
 
 fn fullMarkStackSlots(top: Cell, seg: *const segments.Segment, ctx: *FullMarkContext) void {

@@ -1,7 +1,7 @@
 ! Copyright (C) 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien.c-types arrays assocs classes.struct classes.tuple
-combinators compiler.cfg.builder.alien.params compiler.cfg.hats
+USING: accessors alien.c-types arrays assocs classes.algebra classes.struct
+classes.tuple combinators compiler.cfg.builder.alien.params compiler.cfg.hats
 compiler.cfg.instructions compiler.cfg.intrinsics.allot
 compiler.cfg.registers cpu.architecture kernel layouts
 locals math math.bitwise math.order namespaces sequences sequences.generalizations system ;
@@ -15,6 +15,9 @@ SYMBOL: windows-arm64-varargs?
 SYMBOL: varargs-parameter?
 
 SYMBOL: struct-return-area
+
+! Static input class of the parameter currently being unboxed (f if unknown).
+SYMBOL: current-param-class
 
 SYMBOLS: int-reg-reps float-reg-reps ;
 
@@ -158,10 +161,20 @@ M:: c-type unbox ( src c-type -- vregs reps )
             { "to_unsigned_1" [ drop ] }
             { "to_signed_2" [ drop ] }
             { "to_unsigned_2" [ drop ] }
-            { "alien_offset" [ drop ^^unbox-any-c-ptr ] }
+            { "alien_offset" [
+                drop current-param-class get
+                [ ^^unbox-c-ptr ] [ ^^unbox-any-c-ptr ] if*
+            ] }
             [
-                dup { "to_signed_4" "to_unsigned_4" } member?
-                [ cell 8 = not ] [ t ] if
+                dup { "to_signed_4" "to_unsigned_4" } member? [
+                    cell 8 = not
+                ] [
+                    dup { "to_signed_8" "to_unsigned_8" } member?
+                    cell 8 = and [
+                        current-param-class get
+                        [ fixnum class<= not ] [ t ] if*
+                    ] [ t ] if
+                ] if
                 [ swap ^^unbox ] [ 2drop ] if
             ]
         } case 1array

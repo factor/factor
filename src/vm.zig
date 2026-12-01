@@ -424,6 +424,9 @@ pub const FactorVM = struct {
             ctx.active_index = std.math.maxInt(u32);
         }
         self.active_contexts.clearRetainingCapacity();
+        for (self.unused_contexts.items) |ctx| {
+            @memset(ctx.context_objects[0..], layouts.false_object);
+        }
     }
 
     noinline fn newContextSlow(self: *Self) !*contexts.Context {
@@ -458,6 +461,9 @@ pub const FactorVM = struct {
     }
 
     noinline fn trimUnusedContextsSlow(self: *Self) void {
+        // Evict from the front (oldest pooled context), NEVER the back:
+        // end_callback is still executing on the just-pushed ctx's callstack
+        // until CALLBACK_STUB restores the C stack pointer.
         while (self.unused_contexts.items.len > 10) {
             var c = self.unused_contexts.orderedRemove(0);
             c.deinit(self.allocator);
@@ -477,7 +483,7 @@ pub const FactorVM = struct {
         }
     }
 
-    pub fn deleteContext(self: *Self) void {
+    pub fn poolContext(self: *Self) void {
         const current = self.vm_asm.ctx;
         self.removeActiveContext(current);
         if (self.unused_contexts.items.len < self.unused_contexts.capacity) {
@@ -488,6 +494,14 @@ pub const FactorVM = struct {
         } else {
             self.appendUnusedContextSlow(current);
         }
+    }
+
+    pub fn deleteContext(self: *Self) void {
+        const current = self.vm_asm.ctx;
+        current.context_objects[contexts.Context.obj_namestack] = layouts.false_object;
+        current.context_objects[contexts.Context.obj_catchstack] = layouts.false_object;
+        current.context_objects[contexts.Context.obj_in_callback_p] = layouts.false_object;
+        self.poolContext();
     }
 
     inline fn writeBarrierSlot(self: *Self, slot_addr: Cell) void {
@@ -639,6 +653,9 @@ pub const FactorVM = struct {
         if (alien_cell == layouts.false_object) return null;
         self.checkTag(alien_cell, .alien);
         const alien: *const layouts.Alien = @ptrFromInt(layouts.UNTAG(alien_cell));
+        if (alien.expired != layouts.false_object) {
+            self.expiredError(alien_cell);
+        }
         if (alien.base != layouts.false_object) {
             self.typeError(.alien, alien_cell);
         }
@@ -717,7 +734,12 @@ pub const FactorVM = struct {
     }
 
     pub fn initContext(self: *Self, ctx: *contexts.Context) void {
-        ctx.context_objects[2] = self.allotPinnedAlien(@intFromPtr(ctx));
+        const existing = ctx.context_objects[contexts.Context.obj_context];
+        if (existing != layouts.false_object and layouts.hasTag(existing, .alien)) {
+            const alien: *const layouts.Alien = @ptrFromInt(layouts.UNTAG(existing));
+            if (alien.expired == layouts.false_object) return;
+        }
+        ctx.context_objects[contexts.Context.obj_context] = self.allotPinnedAlien(@intFromPtr(ctx));
     }
 
     pub fn allotUninitializedArray(self: *Self, capacity: Cell) ?Cell {

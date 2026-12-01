@@ -39,6 +39,12 @@ pub const Context = extern struct {
     // Inactive context marker: not in active_contexts.
     active_index: u32,
 
+    // Context object slot indices (matches core/kernel/kernel.factor & vm/contexts.hpp).
+    pub const obj_namestack: usize = 0;
+    pub const obj_catchstack: usize = 1;
+    pub const obj_context: usize = 2;
+    pub const obj_in_callback_p: usize = 3;
+
     const Self = @This();
 
     pub fn init(allocator: std.mem.Allocator, ds_size: Cell, rs_size: Cell, cs_size: Cell) !Self {
@@ -67,6 +73,7 @@ pub const Context = extern struct {
         errdefer cs_seg.deinit();
         ctx.callstack_seg = cs_seg;
 
+        @memset(ctx.context_objects[0..], layouts.false_object);
         ctx.reset();
         ctx.active_index = std.math.maxInt(u32);
 
@@ -117,7 +124,10 @@ pub const Context = extern struct {
     }
 
     pub fn resetContextObjects(self: *Self) void {
-        @memset(self.context_objects[0..], layouts.false_object);
+        // Preserve obj_context and validated callback namestack/catchstack
+        // across pooled reuse; deleteContext/reset_context explicitly clear
+        // namestack and catchstack on non-callback exits.
+        self.context_objects[obj_in_callback_p] = layouts.false_object;
     }
 
     pub fn reset(self: *Self) void {

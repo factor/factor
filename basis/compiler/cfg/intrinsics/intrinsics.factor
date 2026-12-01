@@ -87,6 +87,14 @@ ERROR: inline-intrinsics-not-supported word quot ;
         { alien.accessors:set-alien-signed-4 [ int-rep alien.c-types:int emit-store-memory ] }
         { alien.accessors:alien-unsigned-4 [ int-rep alien.c-types:uint emit-load-memory ] }
         { alien.accessors:set-alien-unsigned-4 [ int-rep alien.c-types:uint emit-store-memory ] }
+        { alien.accessors:alien-signed-8 [ t emit-load-memory-64 ] }
+        { alien.accessors:set-alien-signed-8 [ emit-store-memory-64 ] }
+        { alien.accessors:alien-unsigned-8 [ f emit-load-memory-64 ] }
+        { alien.accessors:set-alien-unsigned-8 [ emit-store-memory-64 ] }
+        { alien.accessors:alien-signed-cell [ t emit-load-memory-64 ] }
+        { alien.accessors:set-alien-signed-cell [ emit-store-memory-64 ] }
+        { alien.accessors:alien-unsigned-cell [ f emit-load-memory-64 ] }
+        { alien.accessors:set-alien-unsigned-cell [ emit-store-memory-64 ] }
     } enable-intrinsics ;
 
 : enable-float-intrinsics ( -- )

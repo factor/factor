@@ -33,23 +33,38 @@ pub var null_dll: ?*anyopaque = null;
 // Sentinel stored in Dll.handle in saved images for lazy dlopen on first use.
 pub const dll_unopened_sentinel: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
 
+fn dlopenByteArray(path_ba: *const layouts.ByteArray) ?*anyopaque {
+    const path_len = layouts.untagFixnumUnsigned(path_ba.capacity);
+    const path_data = path_ba.data();
+    var rtld_mode: platform.RTLD = .{};
+    rtld_mode.LAZY = true;
+    rtld_mode.GLOBAL = true;
+
+    var stack_buf: [1026]u8 align(2) = undefined;
+    if (path_len + 2 <= stack_buf.len) {
+        @memcpy(stack_buf[0..path_len], path_data[0..path_len]);
+        stack_buf[path_len] = 0;
+        stack_buf[path_len + 1] = 0; // UTF-16LE 2-byte NUL on Windows
+        return platform.dlopen(@ptrCast(&stack_buf), rtld_mode);
+    }
+
+    const alloc_len = std.math.add(usize, path_len, 2) catch return null;
+    const heap_buf = std.heap.c_allocator.alignedAlloc(u8, .@"2", alloc_len) catch return null;
+    defer std.heap.c_allocator.free(heap_buf);
+    @memcpy(heap_buf[0..path_len], path_data[0..path_len]);
+    heap_buf[path_len] = 0;
+    heap_buf[path_len + 1] = 0;
+    return platform.dlopen(@ptrCast(heap_buf.ptr), rtld_mode);
+}
+
 pub fn ensureDllOpen(dll: *layouts.Dll) void {
     if (dll.handle != dll_unopened_sentinel) return;
     dll.handle = null;
     if (dll.path != layouts.false_object and layouts.hasTag(dll.path, .byte_array)) {
         const path_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(dll.path));
-        const path_len = layouts.untagFixnumUnsigned(path_ba.capacity);
-        const path_data = path_ba.data();
-        var path_buf: [1026]u8 align(2) = undefined;
-        if (path_len + 2 <= path_buf.len) {
-            @memcpy(path_buf[0..path_len], path_data[0..path_len]);
-            path_buf[path_len] = 0;
-            path_buf[path_len + 1] = 0; // UTF-16LE 2-byte NUL on Windows
-            var rtld_mode: platform.RTLD = .{};
-            rtld_mode.LAZY = true;
-            rtld_mode.GLOBAL = true;
-            dll.handle = platform.dlopen(@ptrCast(&path_buf), rtld_mode);
-        }
+        dll.handle = dlopenByteArray(path_ba);
+        // A newly opened RTLD_GLOBAL library can change what a symbol resolves to.
+        if (dll.handle != null) code_blocks.clearDlsymCache();
     }
 }
 
@@ -140,6 +155,12 @@ pub export fn primitive_displaced_alien(vm_asm: *VMAssemblyFields) callconv(.c) 
     // If displacement is 0, return original
     if (displacement == 0) {
         vm.push(alien);
+        return;
+    }
+
+    // Fast path for pinned alien (base == f): no GC rooting needed.
+    if (alien == layouts.false_object) {
+        vm.push(vm.allotPinnedAlien(displacement));
         return;
     }
 
@@ -337,7 +358,7 @@ pub export fn primitive_alien_cell(vm_asm: *VMAssemblyFields) callconv(.c) void 
         vm.push(layouts.false_object);
         return;
     }
-    vm.push(vm.allotAlien(layouts.false_object, value));
+    vm.push(vm.allotPinnedAlien(value));
 }
 
 pub export fn primitive_set_alien_cell(vm_asm: *VMAssemblyFields) callconv(.c) void {
@@ -403,22 +424,7 @@ pub export fn primitive_dlopen(vm_asm: *VMAssemblyFields) callconv(.c) void {
     vm.checkTag(path_cell, .byte_array);
 
     const path_ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(path_cell));
-    const capacity = layouts.untagFixnumUnsigned(path_ba.capacity);
-    const path_data = path_ba.data();
-
-    var path_buf: [1026]u8 align(2) = undefined;
-    if (capacity + 2 > path_buf.len) {
-        vm.push(layouts.false_object);
-        return;
-    }
-    @memcpy(path_buf[0..capacity], path_data[0..capacity]);
-    path_buf[capacity] = 0;
-    path_buf[capacity + 1] = 0; // UTF-16LE 2-byte NUL on Windows
-
-    var rtld_mode: platform.RTLD = .{};
-    rtld_mode.LAZY = true;
-    rtld_mode.GLOBAL = true;
-    const handle = platform.dlopen(@ptrCast(&path_buf), rtld_mode);
+    const handle = dlopenByteArray(path_ba);
 
     // A newly opened RTLD_GLOBAL library can change what a symbol resolves to.
     if (handle != null) code_blocks.clearDlsymCache();
@@ -453,31 +459,49 @@ pub export fn primitive_dlsym(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const name_len = layouts.untagFixnumUnsigned(name_ba.capacity);
     const name_data = name_ba.data();
 
-    var name_buf: [256]u8 = undefined;
-    if (name_len >= name_buf.len) {
-        vm.replace(layouts.false_object);
-        return;
-    }
-    @memcpy(name_buf[0..name_len], name_data[0..name_len]);
-    name_buf[name_len] = 0;
+    var stack_buf: [256]u8 = undefined;
+    var heap_buf: ?[]u8 = null;
+    defer if (heap_buf) |b| std.heap.c_allocator.free(b);
+
+    const c_name_slice: []u8 = if (name_len < stack_buf.len)
+        stack_buf[0 .. name_len + 1]
+    else blk: {
+        const alloc_len = std.math.add(usize, name_len, 1) catch {
+            vm.replace(layouts.false_object);
+            return;
+        };
+        const b = std.heap.c_allocator.alloc(u8, alloc_len) catch {
+            vm.replace(layouts.false_object);
+            return;
+        };
+        heap_buf = b;
+        break :blk b;
+    };
+    @memcpy(c_name_slice[0..name_len], name_data[0..name_len]);
+    c_name_slice[name_len] = 0;
 
     const sym_addr: ?*anyopaque = blk: {
         if (library_cell == layouts.false_object) {
-            const name_slice = std.mem.sliceTo(name_buf[0..name_len], 0);
+            const name_slice = std.mem.sliceTo(c_name_slice[0..name_len], 0);
             if (@import("../primitives.zig").lookupInternalSymbol(name_slice)) |addr| {
                 break :blk @ptrFromInt(addr);
             }
-            break :blk platform.dlsym(null_dll, @ptrCast(&name_buf));
+            break :blk platform.dlsym(null_dll, @ptrCast(c_name_slice.ptr));
         }
         vm.checkTag(library_cell, .dll);
         const dll: *layouts.Dll = @ptrFromInt(layouts.UNTAG(library_cell));
         ensureDllOpen(dll);
         if (dll.handle == null) break :blk null;
-        break :blk platform.dlsym(dll.handle, @ptrCast(&name_buf));
+        break :blk platform.dlsym(dll.handle, @ptrCast(c_name_slice.ptr));
     };
 
+    if (heap_buf) |b| {
+        std.heap.c_allocator.free(b);
+        heap_buf = null;
+    }
+
     if (sym_addr) |addr| {
-        vm.replace(vm.allotAlien(layouts.false_object, @intFromPtr(addr)));
+        vm.replace(vm.allotPinnedAlien(@intFromPtr(addr)));
     } else {
         vm.replace(layouts.false_object);
     }
@@ -547,7 +571,7 @@ pub export fn primitive_callback(vm_asm: *VMAssemblyFields) callconv(.c) void {
         vm.generalError(.callback_space_overflow, layouts.false_object, layouts.false_object);
     };
 
-    vm.push(vm.allotAlien(layouts.false_object, stub.entryPoint()));
+    vm.push(vm.allotPinnedAlien(stub.entryPoint()));
 }
 
 pub export fn primitive_free_callback(vm_asm: *VMAssemblyFields) callconv(.c) void {
@@ -564,4 +588,55 @@ pub export fn primitive_free_callback(vm_asm: *VMAssemblyFields) callconv(.c) vo
             callback_heap.free(stub);
         }
     }
+}
+
+test "cached OBJ_CONTEXT alien is reused across context pooling and updated by GC" {
+    const data_heap_mod = @import("../data_heap.zig");
+    const gc_mod = @import("../gc.zig");
+    const contexts_mod = @import("../contexts.zig");
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    const vm = try FactorVM.init(allocator);
+    defer vm.deinit();
+    const heap = try data_heap_mod.DataHeap.init(allocator, 64 * 1024, 64 * 1024, 256 * 1024);
+    defer heap.deinit();
+    vm.setDataHeap(heap);
+    var gc_inst = gc_mod.GarbageCollector.init(allocator, vm, heap);
+    vm.gc = &gc_inst;
+    defer {
+        vm.gc = null;
+        gc_inst.deinit();
+    }
+
+    const main_ctx = try vm.newContext();
+    const cb_ctx = try vm.newContext();
+    vm.vm_asm.ctx = cb_ctx;
+    vm.vm_asm.spare_ctx = main_ctx;
+
+    // First initContext allocates the OBJ_CONTEXT alien in the nursery.
+    vm.initContext(cb_ctx);
+    const first_alien = cb_ctx.context_objects[contexts_mod.Context.obj_context];
+    try testing.expect(layouts.hasTag(first_alien, .alien));
+
+    // Pool cb_ctx into unused_contexts, switch back to main_ctx, and run a
+    // minor GC — the cached alien must be promoted/updated, not dangling.
+    vm.deleteContext();
+    vm.vm_asm.ctx = main_ctx;
+    vm.minorGc();
+
+    // Pop cb_ctx back out of unused_contexts; initContext must reuse the
+    // promoted alien with zero nursery allocation.
+    const reused = try vm.newContext();
+    try testing.expectEqual(cb_ctx, reused);
+    const nursery_before = vm.vm_asm.nursery.here;
+    vm.initContext(reused);
+    try testing.expectEqual(nursery_before, vm.vm_asm.nursery.here);
+
+    const updated_alien = reused.context_objects[contexts_mod.Context.obj_context];
+    try testing.expect(layouts.hasTag(updated_alien, .alien));
+    try testing.expect(updated_alien != first_alien); // promoted out of nursery
+    const alien_ptr: *const layouts.Alien = @ptrFromInt(layouts.UNTAG(updated_alien));
+    try testing.expectEqual(@intFromPtr(reused), alien_ptr.address);
+    try testing.expectEqual(layouts.false_object, alien_ptr.expired);
 }

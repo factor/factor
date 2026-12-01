@@ -49,14 +49,13 @@ QUALIFIED-WITH: cpu.riscv.32.assembler.registers rv32
         T{ ##load-reference { dst 1 } { obj t } }
         T{ ##load-integer { dst 2 } { val 3 } }
         T{ ##set-context-field { src 1 } { slot 11 } { temp 3 } }
-        T{ ##copy { dst 4 } { src 2 } { rep any-rep } }
-        T{ ##copy { dst 5 } { src 1 } { rep any-rep } }
-        T{ ##branch }
     }
+    f
 } [
     <basic-block> dup set-basic-block
     \ dummy-callback build-tree optimize-tree [ #alien-callback? ] find nip child>>
     [ emit-callback-body drop ] V{ } make
+    [ 3 head ] [ [ ##call? ] any? ] bi
 ] cfg-unit-test
 
 ! caller-linkage

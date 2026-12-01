@@ -31,18 +31,20 @@ M: c-ptr string>alien drop ;
 <PRIVATE
 
 : fast-string? ( string encoding -- ? )
-    swap aux>> not [ { ascii utf8 } member-eq? ] [ drop f ] if ; inline
+    swap aux>> [ drop f ] [ dup ascii eq? [ drop t ] [ utf8 eq? ] if ] if ; inline
+
+: copy-c-string-fast ( str len ba -- )
+    [ swap ] dip [
+        pick pick string-nth-fast
+        dup 0 eq? [ 2drop nip invalid-c-string ] when
+        rot drop -rot set-nth-unsafe
+    ] 2curry each-integer ; inline
 
 : string>alien-fast ( string encoding -- byte-array )
     { string object } declare ! aux>> must be f
-    drop [ length ] keep over [
-        1 + (byte-array) [
-            [
-                [ [ string-nth-fast ] keepd ]
-                [ set-nth-unsafe ] bi*
-            ] 2curry each-integer
-        ] keep
-    ] keep 0 swap pick set-nth-unsafe ;
+    drop dup length dup 1 + (byte-array)
+    [ copy-c-string-fast ] 2keep
+    dup [ 0 -rot set-nth-unsafe ] dip ;
 
 : string>alien-slow ( string encoding -- byte-array )
     { string object } declare
@@ -53,10 +55,9 @@ M: c-ptr string>alien drop ;
 PRIVATE>
 
 M: string string>alien
-    over check-c-string
     2dup fast-string?
     [ string>alien-fast ]
-    [ string>alien-slow ] if ;
+    [ over check-c-string string>alien-slow ] if ;
 
 M: tuple string>alien drop underlying>> ;
 

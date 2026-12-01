@@ -15,6 +15,8 @@ context::context(cell ds_size, cell rs_size, cell cs_size)
       // compaction on macOS x64, even with an optimized VM.
       callstack_seg(new segment(cs_size, false, 64 * 1024)),
       active_index(INACTIVE_CONTEXT_INDEX) {
+  for (cell i = 0; i < context_object_count; i++)
+    context_objects[i] = false_object;
   reset();
 }
 
@@ -33,8 +35,11 @@ void context::reset_callstack() {
 }
 
 void context::reset_context_objects() {
-  for (cell i = 0; i < context_object_count; i++)
-    context_objects[i] = false_object;
+  // Preserve OBJ_CONTEXT (and validated OBJ_NAMESTACK/OBJ_CATCHSTACK from
+  // end_callback) across pooled context reuse so callbacks avoid allocating
+  // fresh aliens/vectors on every invocation. Non-callback delete_context()
+  // and reset_context() explicitly clear namestack/catchstack to false_object.
+  context_objects[OBJ_IN_CALLBACK_P] = false_object;
 }
 
 void context::fill_stack_seg(cell top_ptr, segment* seg, cell pattern) {
@@ -107,7 +112,9 @@ context* factor_vm::new_context() {
 
 // Allocates memory
 void factor_vm::init_context(context* new_ctx) {
-  new_ctx->context_objects[OBJ_CONTEXT] = allot_alien((cell)new_ctx);
+  cell existing = new_ctx->context_objects[OBJ_CONTEXT];
+  if (existing == false_object || untag<alien>(existing)->expired != false_object)
+    new_ctx->context_objects[OBJ_CONTEXT] = allot_alien((cell)new_ctx);
 }
 
 // Allocates memory (init_context(), but not parent->new_context()
@@ -117,15 +124,51 @@ VM_C_API context* new_context(factor_vm* parent) {
   return new_context;
 }
 
-void factor_vm::delete_context() {
-  unused_contexts.push_back(ctx);
-  remove_active_context(ctx);
+static bool is_reusable_vector(cell obj, fixnum expected_len, cell expected_elem0,
+                               bool check_elem0) {
+  if (TAG(obj) != TUPLE_TYPE)
+    return false;
+  tuple* t = untag<tuple>(obj);
+  tuple_layout* layout = untag<tuple_layout>(t->layout);
+  if (layout->size != tag_fixnum(2))
+    return false;
+  cell* slots = t->data();
+  if (slots[1] != tag_fixnum(expected_len))
+    return false;
+  if (TAG(slots[0]) != ARRAY_TYPE)
+    return false;
+  array* arr = untag<array>(slots[0]);
+  cell cap = array_capacity(arr);
+  if (cap < (cell)expected_len || cap > 4)
+    return false;
+  if (check_elem0 && array_nth(arr, 0) != expected_elem0)
+    return false;
+  // Clear any unused backing slots (immediates, so no write barrier needed)
+  // to avoid retaining dead objects inside unused_contexts.
+  cell* elems = arr->data();
+  for (cell i = (cell)expected_len; i < cap; i++)
+    elems[i] = false_object;
+  return true;
+}
 
-  while (unused_contexts.size() > 10) {
-    context* stale_context = unused_contexts.front();
-    unused_contexts.erase(unused_contexts.begin());
+static void pool_current_context(factor_vm* vm) {
+  vm->unused_contexts.push_back(vm->ctx);
+  vm->remove_active_context(vm->ctx);
+
+  // Evict from the front (oldest pooled context), NEVER the back: end_callback
+  // is still executing on ctx's callstack until CALLBACK_STUB restores C SP.
+  while (vm->unused_contexts.size() > 10) {
+    context* stale_context = vm->unused_contexts.front();
+    vm->unused_contexts.erase(vm->unused_contexts.begin());
     delete stale_context;
   }
+}
+
+void factor_vm::delete_context() {
+  ctx->context_objects[OBJ_NAMESTACK] = false_object;
+  ctx->context_objects[OBJ_CATCHSTACK] = false_object;
+  ctx->context_objects[OBJ_IN_CALLBACK_P] = false_object;
+  pool_current_context(this);
 }
 
 VM_C_API void delete_context(factor_vm* parent) {
@@ -142,6 +185,8 @@ VM_C_API void reset_context(factor_vm* parent) {
   context* ctx = parent->ctx;
   data_root<object> arg1(ctx->pop(), parent);
   data_root<object> arg2(ctx->pop(), parent);
+  ctx->context_objects[OBJ_NAMESTACK] = false_object;
+  ctx->context_objects[OBJ_CATCHSTACK] = false_object;
   ctx->reset();
   parent->init_context(ctx);
   ctx->push(arg2.value());
@@ -184,7 +229,14 @@ void factor_vm::end_callback() {
   callback_ids.pop_back();
   special_objects[OBJ_CURRENT_CALLBACK] =
       callback_ids.empty() ? false_object : tag_fixnum(callback_ids.back());
-  delete_context();
+  if (!is_reusable_vector(ctx->context_objects[OBJ_NAMESTACK], 1,
+                          special_objects[OBJ_GLOBAL], true))
+    ctx->context_objects[OBJ_NAMESTACK] = false_object;
+  if (!is_reusable_vector(ctx->context_objects[OBJ_CATCHSTACK], 0,
+                          false_object, false))
+    ctx->context_objects[OBJ_CATCHSTACK] = false_object;
+  ctx->context_objects[OBJ_IN_CALLBACK_P] = false_object;
+  pool_current_context(this);
 }
 
 void end_callback(factor_vm* parent) { parent->end_callback(); }
@@ -234,12 +286,11 @@ cell factor_vm::datastack_to_array(context* stack_ctx) {
 
 // Allocates memory
 void factor_vm::primitive_datastack_for() {
-  data_root<alien> alien_ctx(ctx->pop(), this);
-  context* other_ctx = (context*)pinned_alien_offset(alien_ctx.value());
+  cell alien_ctx = ctx->pop();
+  context* other_ctx = (context*)pinned_alien_offset(alien_ctx);
   if (!other_ctx)
-    type_error(ALIEN_TYPE, alien_ctx.value());
-  cell array = datastack_to_array(other_ctx);
-  ctx->push(array);
+    type_error(ALIEN_TYPE, alien_ctx);
+  ctx->push(datastack_to_array(other_ctx));
 }
 
 // Allocates memory

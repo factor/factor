@@ -142,6 +142,15 @@ void factor_vm::primitive_become() {
         this, slot_become_fixup(&become_map, min_old, max_old));
     visitor.visit_all_roots();
 
+    // If become replaced any callback owner word, re-patch its stub entry point.
+    if (callbacks->allocator->occupied_space() > 0) {
+      auto callback_updater = [&](code_block* stub, cell size) {
+        (void)size;
+        callbacks->update(stub);
+      };
+      callbacks->allocator->iterate(callback_updater, no_fixup());
+    }
+
     auto object_become_func = [&](object* obj) {
       visitor.fixup.modified = false;
       visitor.visit_object(obj);

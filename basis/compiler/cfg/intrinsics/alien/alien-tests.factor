@@ -1,8 +1,8 @@
-USING: accessors alien alien.accessors compiler.cfg
+USING: accessors alien alien.accessors byte-arrays compiler.cfg
 compiler.cfg.builder.blocks compiler.cfg.instructions
 compiler.cfg.intrinsics.alien compiler.test compiler.tree
-compiler.tree.propagation.info cpu.architecture kernel make
-math.intervals sequences ;
+compiler.tree.propagation.info cpu.architecture kernel kernel.private
+make math math.intervals sequences tools.test ;
 IN: compiler.cfg.intrinsics.alien.tests
 
 ! emit-<displaced-alien>
@@ -71,3 +71,46 @@ IN: compiler.cfg.intrinsics.alien.tests
        { out-d { 30 } }
     } [ emit-alien-cell drop ] V{ } make
 ] cfg-unit-test
+
+! Regression: 64-bit alien-signed-8 / alien-unsigned-8 must not lose top tag-bits
+{
+    {
+        0
+        -1
+        -9223372036854775808
+        9223372036854775807
+        4612811918334230528
+    }
+} [
+    {
+        0
+        -1
+        -9223372036854775808
+        9223372036854775807
+        4612811918334230528
+    } [
+        8 <byte-array> [ 0 set-alien-signed-8 ] keep
+        0 [ { byte-array fixnum } declare alien-signed-8 ] compile-call
+    ] map
+] unit-test
+
+{
+    {
+        0
+        1
+        4612811918334230528
+        9223372036854775808
+        18446744073709551615
+    }
+} [
+    {
+        0
+        1
+        4612811918334230528
+        9223372036854775808
+        18446744073709551615
+    } [
+        8 <byte-array> [ 0 set-alien-unsigned-8 ] keep
+        0 [ { byte-array fixnum } declare alien-unsigned-8 ] compile-call
+    ] map
+] unit-test
