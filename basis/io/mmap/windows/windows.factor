@@ -22,7 +22,7 @@ IN: io.mmap.windows
 TUPLE: win32-mapped-file file mapping ;
 
 M: win32-mapped-file dispose
-    [ file>> dispose ] [ mapping>> dispose ] finally ;
+    [ dup mapping>> dispose ] [ file>> dispose ] finally ;
 
 C: <win32-mapped-file> win32-mapped-file
 

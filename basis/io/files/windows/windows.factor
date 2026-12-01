@@ -24,7 +24,7 @@ TUPLE: win32-file < win32-handle ptr ;
     win32-file new-win32-handle ;
 
 M: win32-file dispose
-    [ cancel-operation ] [ call-next-method ] finally ;
+    [ dup cancel-operation ] [ call-next-method ] finally ;
 
 CONSTANT: share-mode
     flags{

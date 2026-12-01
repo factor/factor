@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2009 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors classes.struct combinators.short-circuit
+USING: accessors classes.struct combinators combinators.short-circuit
 continuations kernel destructors bit-arrays
 sequences assocs specialized-arrays math math.order namespaces
 libc literals locals fry unix unix.ffi unix.linux.epoll unix.time io.ports
@@ -34,7 +34,11 @@ M: epoll-mx dispose* fd>> [ close-file ] when* ;
 
 :: try-epoll-ctl ( fd mx what events -- )
     mx fd>> what fd fd events make-event epoll_ctl 0 < [
-        errno { EBADF ENOENT } member? [ throw-errno ] unless
+        errno {
+            { EBADF [ ] }
+            { ENOENT [ ] }
+            [ (throw-errno) ]
+        } case
     ] when ;
 
 :: do-epoll-add ( fd mx events -- )
@@ -79,9 +83,8 @@ M: epoll-mx remove-output-callbacks
     [ [ fd>> ] [ events>> ] bi dup length ] [ nanos>epoll-timeout ] bi*
     epoll_wait multiplexer-error ;
 
-CONSTANT: epoll-error-mask $[ EPOLLERR EPOLLHUP bitor ]
-CONSTANT: epoll-read-mask  $[ EPOLLIN EPOLLRDHUP bitor epoll-error-mask bitor ]
-CONSTANT: epoll-write-mask $[ EPOLLOUT epoll-error-mask bitor ]
+CONSTANT: epoll-read-mask  flags{ EPOLLIN EPOLLRDHUP EPOLLERR EPOLLHUP }
+CONSTANT: epoll-write-mask flags{ EPOLLOUT EPOLLERR EPOLLHUP }
 
 :: handle-event ( event mx -- )
     event data>> fd>> :> fd

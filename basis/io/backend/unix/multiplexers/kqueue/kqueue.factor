@@ -36,7 +36,12 @@ M: kqueue-mx dispose* fd>> [ close-file ] when* ;
 
 : unregister-kevent ( kevent mx -- )
     fd>> swap 1 f 0 f kevent-func 0 < [
-        errno { EINTR ENOENT EBADF } member? [ throw-errno ] unless
+        errno {
+            { EINTR [ ] }
+            { ENOENT [ ] }
+            { EBADF [ ] }
+            [ (throw-errno) ]
+        } case
     ] when ;
 
 M:: kqueue-mx add-signal-callback ( quot signal mx -- supported? )
