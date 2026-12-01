@@ -4,7 +4,7 @@ USING: kernel math math.order math.private ;
 IN: math.floats
 
 <PRIVATE
-: float-unordered? ( x y -- ? ) [ fp-nan? ] either? ;
+: float-unordered? ( x y -- ? ) [ fp-nan? ] either? ; inline
 : float-min ( x y -- z ) [ float< ] most ; foldable
 : float-max ( x y -- z ) [ float> ] most ; foldable
 
@@ -48,7 +48,7 @@ M: float fp-nan-payload
     double>bits 52 2^ 1 - bitand ; inline
 
 M: float fp-nan?
-    dup float= not ;
+    dup float= not ; inline
 
 M: float fp-qnan?
     dup fp-nan? [ fp-nan-payload 51 bit? ] [ drop f ] if ; inline
