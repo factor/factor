@@ -89,11 +89,13 @@ M: input-port stream-read-unsafe
 :: append-buffer-until ( seps buffer accum -- sep/f )
     seps buffer buffer-find :> end
     end [ buffer buffer-length ] unless* :> count
-    accum length :> start
-    start count + accum lengthen
-    ! Grow before taking the address of the underlying byte-array.
-    start accum underlying>> <displaced-alien>
-    count buffer buffer-read-unsafe swap memcpy
+    count 0 > [
+        accum length :> start
+        start count + end [ accum set-length ] [ accum lengthen ] if
+        ! Grow before taking the address of the underlying byte-array.
+        start accum underlying>> <displaced-alien>
+        count buffer buffer-read-unsafe swap memcpy
+    ] when
     end [ buffer buffer-pop ] [ f ] if ; inline
 
 :: read-until-loop ( seps port accum -- sep/f )
@@ -105,6 +107,7 @@ M: input-port stream-read-unsafe
 PRIVATE>
 
 M: input-port stream-read-until
+    check-disposed
     2dup read-until-step dup [
         2nipd
     ] [

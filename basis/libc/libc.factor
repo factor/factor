@@ -115,6 +115,8 @@ FUNCTION: void memmove ( void* dst, void* src, ulong size )
 
 FUNCTION: int memcmp ( void* a, void* b, ulong size )
 
+FUNCTION: void* memchr ( void* buf, int char, size_t size )
+
 : memory= ( a b size -- ? ) memcmp 0 = ; inline
 
 FUNCTION: size_t strlen ( c-string alien )

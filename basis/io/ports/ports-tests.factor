@@ -70,6 +70,37 @@ M: allocation-test-handle dispose* drop ;
             path binary [ "\n" read-until "\n" read-until ] with-file-reader
         ] with-variable
     ] unit-test
+
+    ! Empty seps reads entire stream to EOF
+    { B{ 97 98 99 100 101 102 103 104 } f } [
+        4 default-buffer-size [
+            path binary [ "" read-until ] with-file-reader
+        ] with-variable
+    ] unit-test
+
+    ! Disposed input-port with unread buffered data must throw already-disposed
+    [
+        path binary <file-reader>
+        [ stream-read1 drop ]
+        [ dispose ]
+        [ "\n" swap stream-read-until 2drop ] tri
+    ] [ already-disposed? ] must-fail-with
+] with-test-file
+
+! Multi-buffer 2-sep read-until across boundary and 3+ refills
+[| path |
+    B{ 97 98 99 100 101 13 10 102 103 104 105 106 107 108 109 110 10 }
+    path binary set-file-contents
+    { B{ 97 98 99 100 101 } 13 B{ } 10 B{ 102 103 104 105 106 107 108 109 110 } 10 f f } [
+        4 default-buffer-size [
+            path binary [
+                "\r\n" read-until
+                "\r\n" read-until
+                "\r\n" read-until
+                "\r\n" read-until
+            ] with-file-reader
+        ] with-variable
+    ] unit-test
 ] with-test-file
 
 ! Getting the stream-element-type of an output-port was broken
