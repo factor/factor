@@ -1,24 +1,23 @@
 namespace factor {
 
 inline cell log2(cell x) {
-  cell n;
 #if defined(_MSC_VER)
+  unsigned long n = 0;
 #ifdef FACTOR_64
-  n = 0;
-  _BitScanReverse64((unsigned long*)&n, x);
+  _BitScanReverse64(&n, x);
 #else
-  _BitScanReverse((unsigned long*)&n, x);
+  _BitScanReverse(&n, x);
 #endif
+  return (cell)n;
 #elif defined(__GNUC__)
 #ifdef FACTOR_64
-  n = (63 - __builtin_clzll(x));
+  return (63 - __builtin_clzll(x));
 #else
-  n = (31 - __builtin_clz(x));
+  return (31 - __builtin_clz(x));
 #endif
 #else
 #error Unsupported compiler
 #endif
-  return n;
 }
 
 inline cell rightmost_set_bit(cell x) {

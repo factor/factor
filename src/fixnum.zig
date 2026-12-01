@@ -1,7 +1,6 @@
 const std = @import("std");
 const layouts = @import("layouts.zig");
 const bignum = @import("bignum.zig");
-const objects = @import("objects.zig");
 const vm_mod = @import("vm.zig");
 const Cell = layouts.Cell;
 const Fixnum = layouts.Fixnum;
@@ -49,58 +48,20 @@ pub fn floatToFixnum(a: f64) Fixnum {
 
 const FactorVM = vm_mod.FactorVM;
 
-// Helper: convert fixnum to bignum.
-// Other values allocate in nursery.
+// Helper: convert fixnum to bignum (delegates to bignum.fromFixnum, which
+// reuses cached singletons 0, 1, -1).
 pub fn toBignum(vm: *FactorVM, n: Fixnum) !*layouts.Bignum {
-    // Fast paths: return cached singletons from special_objects (no allocation)
-    if (n == 0) {
-        const cached = vm.vm_asm.special_objects[@backingInt(objects.SpecialObject.bignum_zero)];
-        if (cached != layouts.false_object) {
-            return @ptrFromInt(layouts.UNTAG(cached));
-        }
-    } else if (n == 1) {
-        const cached = vm.vm_asm.special_objects[@backingInt(objects.SpecialObject.bignum_pos_one)];
-        if (cached != layouts.false_object) {
-            return @ptrFromInt(layouts.UNTAG(cached));
-        }
-    } else if (n == -1) {
-        const cached = vm.vm_asm.special_objects[@backingInt(objects.SpecialObject.bignum_neg_one)];
-        if (cached != layouts.false_object) {
-            return @ptrFromInt(layouts.UNTAG(cached));
-        }
-    }
-
-    const negative = n < 0;
-    // Wrapping negate: -n overflows for the most negative fixnum-typed value,
-    // whose magnitude 2^63 still fits the unsigned cell.
-    const abs_n: Cell = if (negative) @bitCast(-%n) else @bitCast(n);
-
-    if (abs_n < bignum.RADIX) {
-        // Single digit - fast path
-        const bn = try bignum.allocBignum(vm, 1, negative);
-        bn.setDigit(0, abs_n & bignum.DIGIT_MASK);
-        return bn;
-    }
-
-    // Multi-digit
-    const count: Cell = bignum.countDigitsUnsigned(abs_n);
-    const bn = try bignum.allocBignum(vm, count, negative);
-    var val = abs_n;
-    var i: Cell = 0;
-    while (val != 0) : (i += 1) {
-        bn.setDigit(i, val & bignum.DIGIT_MASK);
-        val >>= bignum.DIGIT_BITS;
-    }
-    return bn;
+    return bignum.fromFixnum(vm, n);
 }
 
 // Convert unsigned Cell to a Factor value (fixnum or bignum)
 pub fn fromUnsignedCell(vm: *FactorVM, n: Cell) Cell {
-    const max_fixnum: Cell = @bitCast(@as(Fixnum, std.math.maxInt(Fixnum) >> @intCast(layouts.tag_bits)));
+    const max_fixnum: Cell = @intCast(fixnum_max);
     if (n <= max_fixnum) {
         return layouts.tagFixnum(@intCast(n));
     }
-    return vm.allotBignumFromCell(n);
+    const bn = bignum.fromUint64(vm, n) catch vm.memoryError();
+    return layouts.tagBignum(bn);
 }
 
 pub fn fromUnsigned64(vm: *FactorVM, n: u64) Cell {
@@ -111,27 +72,18 @@ pub fn fromUnsigned64(vm: *FactorVM, n: u64) Cell {
 
 // Convert signed i64 to a Factor value (fixnum or bignum)
 pub fn fromSignedCell(vm: *FactorVM, n: i64) Cell {
-    const min_fixnum = std.math.minInt(Fixnum) >> @as(layouts.CellShift, @intCast(layouts.tag_bits));
-    const max_fixnum = std.math.maxInt(Fixnum) >> @as(layouts.CellShift, @intCast(layouts.tag_bits));
-    if (n >= min_fixnum and n <= max_fixnum) {
+    if (n >= fixnum_min and n <= fixnum_max) {
         return layouts.tagFixnum(@intCast(n));
     }
-    if (n >= 0) {
-        if (@sizeOf(Cell) == 8) return vm.allotBignumFromCell(@bitCast(n));
-        const bn = bignum.fromInt64(vm, n) catch vm.memoryError();
-        return layouts.tagBignum(bn);
-    } else {
-        return vm.allotBignumFromSignedCell(n);
-    }
+    const bn = bignum.fromInt64(vm, n) catch vm.memoryError();
+    return layouts.tagBignum(bn);
 }
 
-// Convert Factor integer to unsigned (handles fixnums and bignums)
+// Convert Factor integer to unsigned (two's complement, matching C++ to_cell)
 pub fn toUnsignedCell(vm: *FactorVM, n: Cell) Cell {
     const tag = layouts.typeTag(n);
     switch (tag) {
-        .fixnum => {
-            return layouts.untagFixnumUnsigned(n);
-        },
+        .fixnum => return @bitCast(layouts.untagFixnum(n)),
         .bignum => {
             const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
             return bignum.toCell(bn);

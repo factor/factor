@@ -166,8 +166,25 @@ pub export fn primitive_fixnum_shift(vm_asm: *VMAssemblyFields) callconv(.c) voi
 }
 
 noinline fn fixnumShiftOverflow(vm: *FactorVM, value: Fixnum, shift_amt: Fixnum) Cell {
-    const bn = fixnum.toBignum(vm, value) catch vm.memoryError();
-    const shifted = bignum.shift(vm, bn, shift_amt) catch vm.memoryError();
+    // Construct the shifted bignum directly in one allocation without an
+    // intermediate fixnum -> bignum temporary (mirrors vm/math.cpp).
+    const negative = value < 0;
+    const mag: Cell = @abs(value);
+    const shift: Cell = @intCast(shift_amt);
+    const digit_bits: Cell = bignum.DIGIT_BITS;
+    const digit_offset: Cell = shift / digit_bits;
+    const bit_offset: std.math.Log2Int(Cell) = @intCast(shift % digit_bits);
+    const hi: Cell = if (bit_offset == 0) 0 else mag >> @intCast(digit_bits - bit_offset);
+    const out_len = std.math.add(Cell, digit_offset, if (hi != 0) @as(Cell, 2) else @as(Cell, 1)) catch vm.memoryError();
+    const shifted = bignum.allocBignum(vm, out_len, negative) catch vm.memoryError();
+    const dst = shifted.digits();
+    if (digit_offset > 0) {
+        @memset(dst[0..digit_offset], 0);
+    }
+    dst[digit_offset] = (mag << bit_offset) & bignum.DIGIT_MASK;
+    if (hi != 0) {
+        dst[digit_offset + 1] = hi;
+    }
     return layouts.tagBignum(shifted);
 }
 
@@ -606,10 +623,55 @@ pub export fn primitive_bignum_gcd(vm_asm: *VMAssemblyFields) callconv(.c) void 
     const ctx = vm_asm.ctx;
     const b_cell = ctx.pop();
     const a_cell = ctx.peek();
-    const result = if (layouts.typeTag(a_cell) == .bignum and layouts.typeTag(b_cell) == .bignum)
-        bignum.gcd(vm, @ptrFromInt(layouts.UNTAG(a_cell)), @ptrFromInt(layouts.UNTAG(b_cell))) catch vm.memoryError()
-    else
-        binaryBignumSlow(vm, a_cell, b_cell, bignum.gcd);
+    if (layouts.typeTag(a_cell) == .bignum and layouts.typeTag(b_cell) == .bignum) {
+        const x: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(a_cell));
+        const y: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(b_cell));
+        const x_len = x.length();
+        const y_len = y.length();
+        if (x_len <= 1 or y_len <= 1) {
+            if (x_len == 0) {
+                if (y_len == 0) {
+                    ctx.replace(layouts.tagFixnum(0));
+                    return;
+                }
+                if (y_len == 1) {
+                    ctx.replace(fixnum.fromUnsignedCell(vm, y.getDigit(0)));
+                    return;
+                }
+            } else if (y_len == 0) {
+                if (x_len == 1) {
+                    ctx.replace(fixnum.fromUnsignedCell(vm, x.getDigit(0)));
+                    return;
+                }
+            } else {
+                var a: Cell = 0;
+                var b: Cell = 0;
+                if (x_len == 1 and y_len == 1) {
+                    a = x.getDigit(0);
+                    b = y.getDigit(0);
+                } else if (y_len == 1) {
+                    a = y.getDigit(0);
+                    if (a != 0) b = bignum.modDigit(x, a);
+                } else {
+                    a = x.getDigit(0);
+                    if (a != 0) b = bignum.modDigit(y, a);
+                }
+                if (a != 0 or b != 0 or (x_len == 1 and y_len == 1)) {
+                    while (b != 0) {
+                        const r = a % b;
+                        a = b;
+                        b = r;
+                    }
+                    ctx.replace(fixnum.fromUnsignedCell(vm, a));
+                    return;
+                }
+            }
+        }
+        const result = bignum.gcd(vm, x, y) catch vm.memoryError();
+        ctx.replace(bignum.maybeToFixnum(result));
+        return;
+    }
+    const result = binaryBignumSlow(vm, a_cell, b_cell, bignum.gcd);
     ctx.replace(bignum.maybeToFixnum(result));
 }
 
@@ -659,6 +721,12 @@ pub export fn primitive_bignum_log2(vm_asm: *VMAssemblyFields) callconv(.c) void
     const vm = vm_asm.getVM();
     const ctx = vm_asm.ctx;
     const a_cell = ctx.peek();
+    if (layouts.hasTag(a_cell, .fixnum)) {
+        const x = layouts.untagFixnum(a_cell);
+        const result: Cell = if (x == 0) 0 else (@bitSizeOf(Cell) - 1) - @as(Cell, @clz(@as(Cell, @abs(x))));
+        ctx.replace(layouts.tagFixnum(@intCast(result)));
+        return;
+    }
     const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(ensureBignumCell(vm, a_cell)));
 
     const result = bignum.log2(bn);
@@ -884,6 +952,7 @@ const lc_all_mask: c_int = if (builtin.os.tag == .windows) locale_h.LC_ALL else 
 extern "c" fn _create_locale(c_int, [*c]const u8) ?*anyopaque;
 extern "c" fn _free_locale(*anyopaque) void;
 extern "c" fn factor_windows_format_float([*c]u8, usize, [*c]const u8, *anyopaque, c_int, f64) c_int;
+extern "c" fn factor_windows_format_float_len([*c]const u8, *anyopaque, c_int, f64) c_int;
 fn createLocale(name: [*c]const u8) ?*anyopaque {
     return if (builtin.os.tag == .windows) _create_locale(lc_all_mask, name) else newlocale(lc_all_mask, name, null);
 }
@@ -923,6 +992,36 @@ fn getCachedLocale(name_ptr: [*c]const u8) ?struct { handle: *anyopaque, owned: 
     return .{ .handle = h, .owned = true };
 }
 
+fn firstAlienByte(vm: *FactorVM, cell: Cell) u8 {
+    if (cell == layouts.false_object) return 0;
+    if (layouts.hasTag(cell, .byte_array)) {
+        const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(cell));
+        return if (layouts.untagFixnumUnsigned(ba.capacity) > 0) ba.data()[0] else 0;
+    }
+    if (layouts.hasTag(cell, .alien)) {
+        const alien: *const layouts.Alien = @ptrFromInt(layouts.UNTAG(cell));
+        if (alien.address == 0) return 0;
+        const p: [*]const u8 = @ptrFromInt(alien.address);
+        return p[0];
+    }
+    vm.typeError(.alien, cell);
+}
+
+fn alienCString(vm: *FactorVM, cell: Cell) [*c]const u8 {
+    if (cell == layouts.false_object) return "";
+    if (layouts.hasTag(cell, .byte_array)) {
+        const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(cell));
+        if (layouts.untagFixnumUnsigned(ba.capacity) == 0) return "";
+        return @ptrCast(ba.data());
+    }
+    if (layouts.hasTag(cell, .alien)) {
+        const alien: *const layouts.Alien = @ptrFromInt(layouts.UNTAG(cell));
+        if (alien.address == 0) return "";
+        return @ptrFromInt(alien.address);
+    }
+    vm.typeError(.alien, cell);
+}
+
 pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     const ctx = vm_asm.ctx;
@@ -935,27 +1034,23 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
     const float_cell = ctx.peek(); // result replaces the float in place
     vm.checkTag(float_cell, .float);
 
+    // Extract all Factor inputs before calling getCachedLocale or any allocator,
+    // because vm.typeError/memoryError/generalError unwind directly to Factor
+    // without running Zig defers, and any allocation could move heap objects.
     const value = float_mod.untagFloat(float_cell);
-
-    const format_bytes: [*]const u8 = vm.alienOffset(format_cell) orelse {
-        vm.typeError(.byte_array, format_cell);
-    };
-    const format_char = format_bytes[0];
-
+    const format_char = firstAlienByte(vm, format_cell);
     const precision = layouts.untagFixnum(precision_cell);
     const width = layouts.untagFixnum(width_cell);
+    const fill_raw = firstAlienByte(vm, fill_cell);
+    const pad_char: u8 = if (fill_raw != 0) fill_raw else ' ';
+    const locale_ptr = alienCString(vm, locale_cell);
 
     // Validate the locale exactly like std::locale(name): an unknown name makes
     // the C++ VM hand back an empty byte-array rather than formatting.
-    const locale_ptr: [*c]const u8 = @ptrCast(vm.alienOffset(locale_cell) orelse {
-        ctx.replace(vm.allotByteArray(0));
-        return;
-    });
     const loc_entry = getCachedLocale(locale_ptr) orelse {
         ctx.replace(vm.allotByteArray(0));
         return;
     };
-    defer if (loc_entry.owned) freeLocale(loc_entry.handle);
     const loc = loc_entry.handle;
 
     // Map the format char to a printf conversion, mirroring vm/math.cpp:
@@ -977,13 +1072,13 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
     }
     // C++ uses the stream's default precision (6) when no setprecision is done.
     const prec_arg: c_int = if (precision >= 0) @intCast(@min(precision, std.math.maxInt(c_int))) else 6;
-    const fmt_buf = [_]u8{ '%', '.', '*', conv, 0 };
-
-    // Extract pad_char before any heap allocation (fill_cell is unrooted).
-    const pad_char: u8 = pad: {
-        const fill_bytes = vm.alienOffset(fill_cell) orelse break :pad ' ';
-        break :pad if (fill_bytes[0] != 0) fill_bytes[0] else ' ';
-    };
+    // On POSIX, the `'` flag inserts locale thousands grouping for f/g/G
+    // (no-op in "C"/"POSIX"), matching C++ std::ostringstream + std::locale.
+    // POSIX leaves `'` undefined for e/E, so omit it there.
+    const fmt_buf: [6]u8 = if (builtin.os.tag != .windows and (conv == 'f' or conv == 'g' or conv == 'G'))
+        .{ '%', '\'', '.', '*', conv, 0 }
+    else
+        .{ '%', '.', '*', conv, 0, 0 };
 
     var stack_buf: [512]u8 = undefined;
     const written = if (builtin.os.tag == .windows)
@@ -997,35 +1092,38 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
     };
 
     var dyn_buf: ?[]u8 = null;
-    defer if (dyn_buf) |b| vm.allocator.free(b);
+    var format_failed = false;
 
     const formatted: []const u8 = blk: {
         if (written >= 0 and @as(usize, @intCast(written)) < stack_buf.len) {
             break :blk stack_buf[0..@intCast(written)];
         }
-        if (builtin.os.tag == .windows) {
-            // Windows _snprintf_l returns -1 on truncation; grow until it fits.
-            var cap: usize = 1024;
-            while (cap <= 1024 * 1024) : (cap *= 2) {
-                const b = vm.allocator.alloc(u8, cap) catch vm.memoryError();
-                const n = factor_windows_format_float(b.ptr, b.len, &fmt_buf, loc, prec_arg, value);
-                if (n >= 0 and @as(usize, @intCast(n)) < b.len) {
-                    dyn_buf = b;
-                    break :blk b[0..@intCast(n)];
-                }
-                vm.allocator.free(b);
+        const needed: usize = if (builtin.os.tag == .windows) win_len: {
+            const len = factor_windows_format_float_len(&fmt_buf, loc, prec_arg, value);
+            if (len < 0) {
+                format_failed = true;
+                break :blk &.{};
             }
-            ctx.replace(vm.allotByteArray(0));
-            return;
-        }
-        if (written < 0) {
-            ctx.replace(vm.allotByteArray(0));
-            return;
-        }
-        const needed: usize = @intCast(written);
-        const b = vm.allocator.alloc(u8, needed + 1) catch vm.memoryError();
+            break :win_len @intCast(len);
+        } else posix_len: {
+            if (written < 0) {
+                format_failed = true;
+                break :blk &.{};
+            }
+            break :posix_len @intCast(written);
+        };
+        const alloc_len = std.math.add(usize, needed, 1) catch {
+            if (loc_entry.owned) freeLocale(loc);
+            vm.memoryError();
+        };
+        const b = vm.allocator.alloc(u8, alloc_len) catch {
+            if (loc_entry.owned) freeLocale(loc);
+            vm.memoryError();
+        };
         dyn_buf = b;
-        const n = if (builtin.os.tag == .macos or builtin.os.tag == .freebsd)
+        const n = if (builtin.os.tag == .windows)
+            factor_windows_format_float(b.ptr, b.len, &fmt_buf, loc, prec_arg, value)
+        else if (builtin.os.tag == .macos or builtin.os.tag == .freebsd)
             snprintf_l(b.ptr, b.len, loc, &fmt_buf, prec_arg, value)
         else inner: {
             const old_loc = uselocale(loc);
@@ -1033,22 +1131,43 @@ pub export fn primitive_format_float(vm_asm: *VMAssemblyFields) callconv(.c) voi
             break :inner snprintf(b.ptr, b.len, &fmt_buf, prec_arg, value);
         };
         if (n < 0 or @as(usize, @intCast(n)) > needed) {
-            ctx.replace(vm.allotByteArray(0));
-            return;
+            format_failed = true;
+            break :blk &.{};
         }
         break :blk b[0..@intCast(n)];
     };
 
+    // Free any non-cached locale handle before Factor heap allocations (which
+    // can unwind directly to Factor without running Zig defers).
+    if (loc_entry.owned) freeLocale(loc);
+
+    if (format_failed) {
+        if (dyn_buf) |b| vm.allocator.free(b);
+        ctx.replace(vm.allotByteArray(0));
+        return;
+    }
+
     const width_chars: usize = if (width > 0) @intCast(width) else 0;
     const final_len: usize = @max(formatted.len, width_chars);
+    const array_size_max: Cell = @as(Cell, 1) << (@bitSizeOf(Cell) - layouts.tag_bits - 2);
+    if (final_len >= array_size_max) {
+        if (dyn_buf) |b| vm.allocator.free(b);
+        vm.generalError(.array_size, fixnum.fromUnsignedCell(vm, final_len), layouts.tagFixnum(@intCast(array_size_max)));
+    }
     const pad_len: usize = final_len - formatted.len;
 
-    const tagged = vm.allotUninitializedByteArray(final_len);
+    const total_size = layouts.alignCell(@sizeOf(layouts.ByteArray) + final_len, layouts.data_alignment);
+    const tagged = vm.allotObject(.byte_array, total_size) orelse {
+        if (dyn_buf) |b| vm.allocator.free(b);
+        vm.memoryError();
+    };
     const ba: *layouts.ByteArray = @ptrFromInt(layouts.UNTAG(tagged));
+    ba.capacity = layouts.tagFixnum(@as(Fixnum, @intCast(final_len)));
     if (pad_len > 0) {
         @memset(ba.data()[0..pad_len], pad_char);
     }
     @memcpy(ba.data()[pad_len..final_len], formatted);
+    if (dyn_buf) |b| vm.allocator.free(b);
 
     ctx.replace(tagged);
 }
@@ -1286,4 +1405,197 @@ test "bignum bitp, log2, and, mod, and cmp fast paths" {
     ctx.push(layouts.tagBignum(try bignum.fromInt64(vm, 42)));
     primitive_bignum_eq(&vm.vm_asm);
     try testing.expectEqual(vm.tagBoolean(true), ctx.pop());
+
+    // log2 fixnum zero-alloc fast path (0, +-1, +-8, fixnum_min, fixnum_max)
+    for ([_]struct { in: Fixnum, want: Fixnum }{
+        .{ .in = 0, .want = 0 },
+        .{ .in = 1, .want = 0 },
+        .{ .in = -1, .want = 0 },
+        .{ .in = 8, .want = 3 },
+        .{ .in = -8, .want = 3 },
+        .{ .in = fixnum.fixnum_max, .want = @intCast(@bitSizeOf(Cell) - layouts.tag_bits - 2) },
+        .{ .in = fixnum.fixnum_min, .want = @intCast(@bitSizeOf(Cell) - layouts.tag_bits - 1) },
+    }) |tc| {
+        ctx.push(layouts.tagFixnum(tc.in));
+        primitive_bignum_log2(&vm.vm_asm);
+        try testing.expectEqual(layouts.tagFixnum(tc.want), ctx.pop());
+    }
+
+    // primitive_bignum_gcd 1-limb fast paths (1x1, multi x 1, 1 x multi, > fixnum_max)
+    {
+        // multi-limb (3 * 2^100) gcd 1-limb (6) == 6
+        const m1 = try bignum.shift(vm, try bignum.fromInt64(vm, -3), 100);
+        const six = try bignum.fromInt64(vm, 6);
+        ctx.push(layouts.tagBignum(m1));
+        ctx.push(layouts.tagBignum(six));
+        primitive_bignum_gcd(&vm.vm_asm);
+        try testing.expectEqual(layouts.tagFixnum(6), ctx.pop());
+
+        // reversed order: 1-limb x multi-limb
+        ctx.push(layouts.tagBignum(try bignum.fromInt64(vm, -12)));
+        ctx.push(layouts.tagBignum(try bignum.shift(vm, try bignum.fromInt64(vm, 3), 100)));
+        primitive_bignum_gcd(&vm.vm_asm);
+        try testing.expectEqual(layouts.tagFixnum(12), ctx.pop());
+
+        // 1-limb result > fixnum_max stays a bignum (2^60 gcd 2^61 == 2^60 on 64-bit)
+        if (@sizeOf(Cell) == 8) {
+            const p60 = try bignum.fromUint64(vm, @as(u64, 1) << 60);
+            const p61 = try bignum.fromUint64(vm, @as(u64, 1) << 61);
+            ctx.push(layouts.tagBignum(p60));
+            ctx.push(layouts.tagBignum(p61));
+            primitive_bignum_gcd(&vm.vm_asm);
+            const res = ctx.pop();
+            try testing.expect(layouts.hasTag(res, .bignum));
+            const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(res));
+            try testing.expectEqual(@as(u64, 1) << 60, bignum.toUint64(bn));
+        }
+    }
+
+    // Direct fixnumShiftOverflow construction matches bignum.shift across limb boundaries
+    for ([_]struct { val: Fixnum, shift: Fixnum }{
+        .{ .val = 1, .shift = 60 },
+        .{ .val = 1, .shift = 62 },
+        .{ .val = 1, .shift = 124 },
+        .{ .val = -1, .shift = 60 },
+        .{ .val = -1, .shift = 62 },
+        .{ .val = fixnum.fixnum_min, .shift = 1 },
+        .{ .val = fixnum.fixnum_max, .shift = 1 },
+        .{ .val = fixnum.fixnum_min, .shift = 65 },
+        .{ .val = fixnum.fixnum_max, .shift = 65 },
+    }) |tc| {
+        ctx.push(layouts.tagFixnum(tc.val));
+        ctx.push(layouts.tagFixnum(tc.shift));
+        primitive_fixnum_shift(&vm.vm_asm);
+        const got_cell = ctx.pop();
+        try testing.expect(layouts.hasTag(got_cell, .bignum));
+        const got: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(got_cell));
+
+        const expected_bn = try bignum.shift(vm, try bignum.fromFixnum(vm, tc.val), tc.shift);
+        try testing.expect(bignum.equal(got, expected_bn));
+    }
+}
+
+test "format_float handles empty byte arrays and POSIX locale grouping" {
+    const data_heap_mod = @import("../data_heap.zig");
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    const vm = try FactorVM.init(allocator);
+    vm.vm_asm.ctx = try vm.newContext();
+    vm.vm_asm.spare_ctx = try vm.newContext();
+    defer vm.deinit();
+    const heap = try data_heap_mod.DataHeap.init(allocator, 256 * 1024, 64 * 1024, 64 * 1024);
+    defer heap.deinit();
+    vm.setDataHeap(heap);
+
+    const cString = struct {
+        fn make(v: *FactorVM, s: []const u8) Cell {
+            const tagged = v.allotByteArray(s.len + 1);
+            const ba: *layouts.ByteArray = @ptrFromInt(layouts.UNTAG(tagged));
+            @memcpy(ba.data()[0..s.len], s);
+            return tagged;
+        }
+    }.make;
+
+    // Zero-capacity byte arrays for fill and format (regression: must not read
+    // past the ByteArray header into the next heap object).
+    {
+        const empty_fill = vm.allotByteArray(0);
+        // Immediately allocate a non-zero object right after empty_fill so an OOB
+        // read at empty_fill.data()[0] would observe non-zero header bytes.
+        _ = cString(vm, "XXXXXXXX");
+        const boxed = try float_mod.allocBoxedFloat(vm, 3.5);
+        vm.push(layouts.tagFloat(boxed));
+        vm.push(empty_fill);
+        vm.push(layouts.tagFixnum(6));
+        vm.push(layouts.tagFixnum(2));
+        vm.push(vm.allotByteArray(0));
+        vm.push(cString(vm, "C"));
+        primitive_format_float(&vm.vm_asm);
+        const result = vm.pop();
+        const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(result));
+        const len: usize = @intCast(layouts.untagFixnum(ba.capacity));
+        try testing.expectEqualStrings("   3.5", ba.data()[0..len]);
+    }
+
+    // POSIX locale grouping matches C++ std::ostringstream for f/g/G and leaves e ungrouped.
+    if (builtin.os.tag != .windows) {
+        if (createLocale("en_US.UTF-8")) |probe| {
+            freeLocale(probe);
+            const cases = [_]struct { fmt: []const u8, prec: Fixnum, expected: []const u8 }{
+                .{ .fmt = "f", .prec = 2, .expected = "1,234,567.50" },
+                .{ .fmt = "e", .prec = 2, .expected = "1.23e+06" },
+                .{ .fmt = "g", .prec = 10, .expected = "1,234,567.5" },
+            };
+            for (cases) |c| {
+                const boxed = try float_mod.allocBoxedFloat(vm, 1234567.5);
+                vm.push(layouts.tagFloat(boxed));
+                vm.push(vm.allotByteArray(0));
+                vm.push(layouts.tagFixnum(0));
+                vm.push(layouts.tagFixnum(c.prec));
+                vm.push(cString(vm, c.fmt));
+                vm.push(cString(vm, "en_US.UTF-8"));
+                primitive_format_float(&vm.vm_asm);
+                const result = vm.pop();
+                const ba: *const layouts.ByteArray = @ptrFromInt(layouts.UNTAG(result));
+                const len: usize = @intCast(layouts.untagFixnum(ba.capacity));
+                try testing.expectEqualStrings(c.expected, ba.data()[0..len]);
+            }
+        }
+    }
+}
+
+test "c_api integer conversions, overflow_fixnum_multiply, and allotBignumFromSignedCell" {
+    const data_heap_mod = @import("../data_heap.zig");
+    const c_api = @import("../c_api.zig");
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    const vm = try FactorVM.init(allocator);
+    vm.vm_asm.ctx = try vm.newContext();
+    vm.vm_asm.spare_ctx = try vm.newContext();
+    defer vm.deinit();
+    const heap = try data_heap_mod.DataHeap.init(allocator, 256 * 1024, 64 * 1024, 64 * 1024);
+    defer heap.deinit();
+    vm.setDataHeap(heap);
+
+    // Negative fixnum -> unsigned cell / u32 preserves two's complement bits
+    const neg_one = layouts.tagFixnum(-1);
+    try testing.expectEqual(@as(Cell, std.math.maxInt(Cell)), fixnum.toUnsignedCell(vm, neg_one));
+    try testing.expectEqual(@as(Cell, std.math.maxInt(Cell)), c_api.to_cell(neg_one, &vm.vm_asm));
+    try testing.expectEqual(@as(u32, 0xffffffff), c_api.to_unsigned_4(neg_one, &vm.vm_asm));
+    try testing.expectEqual(@as(Fixnum, -1), c_api.to_fixnum(neg_one, &vm.vm_asm));
+    try testing.expectEqual(@as(Fixnum, -1), c_api.to_fixnum_strict(neg_one, &vm.vm_asm));
+
+    // allotBignumFromSignedCell preserves sign for 0, positive, and negative values
+    for ([_]i64{ 0, 1, 42, -42, std.math.maxInt(i64), std.math.minInt(i64) }) |v| {
+        const tagged = vm.allotBignumFromSignedCell(v);
+        try testing.expect(layouts.hasTag(tagged, .bignum));
+        const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(tagged));
+        try testing.expectEqual(v < 0, bn.isNegative());
+        try testing.expectEqual(v, bignum.toInt64(bn));
+    }
+
+    // overflow_fixnum_multiply direct construction matches bignum.multiply
+    for ([_]struct { a: Fixnum, b: Fixnum }{
+        .{ .a = fixnum.fixnum_max, .b = fixnum.fixnum_max },
+        .{ .a = fixnum.fixnum_min, .b = fixnum.fixnum_min },
+        .{ .a = fixnum.fixnum_min, .b = -1 },
+        .{ .a = fixnum.fixnum_max, .b = -2 },
+        .{ .a = fixnum.fixnum_min, .b = fixnum.fixnum_max },
+    }) |tc| {
+        const prev_top = vm.vm_asm.ctx.datastack;
+        vm.vm_asm.ctx.push(layouts.tagFixnum(0)); // overflow_fixnum_multiply replaces TOS
+        c_api.overflow_fixnum_multiply(tc.a, tc.b, &vm.vm_asm);
+        const got_cell = vm.vm_asm.ctx.pop();
+        try testing.expectEqual(prev_top, vm.vm_asm.ctx.datastack);
+        try testing.expect(layouts.hasTag(got_cell, .bignum));
+        const got: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(got_cell));
+        const expected = try bignum.multiply(
+            vm,
+            try bignum.fromFixnum(vm, tc.a),
+            try bignum.fromFixnum(vm, tc.b),
+        );
+        try testing.expect(bignum.equal(got, expected));
+    }
 }

@@ -304,6 +304,7 @@ pub const Wrapper = extern struct {
 // Boxed float - assembly code makes assumptions about layout
 pub const BoxedFloat = extern struct {
     header: Cell,
+    padding: [8 - @sizeOf(Cell)]u8 = undefined,
     n: f64,
 
     pub const type_number = TypeTag.float;

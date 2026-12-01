@@ -239,6 +239,41 @@ void factor_vm::primitive_bignum_mod() {
 
 void factor_vm::primitive_bignum_gcd() {
   POP_BIGNUMS(x, y);
+  // Zero-alloc fast path for single-limb GCD when result fits in a fixnum.
+  bignum_length_type lx = BIGNUM_LENGTH(x);
+  bignum_length_type ly = BIGNUM_LENGTH(y);
+  if (lx > 0 && ly > 0 && (lx == 1 || ly == 1)) {
+    cell a, b;
+    if (lx == 1 && ly == 1) {
+      a = (cell)BIGNUM_REF(x, 0);
+      b = (cell)BIGNUM_REF(y, 0);
+    } else if (lx == 1) {
+      a = (cell)BIGNUM_REF(x, 0);
+      if (a == 0) {
+        ctx->replace(bignum_maybe_to_fixnum(bignum_gcd(x, y)));
+        return;
+      }
+      b = (a == 1) ? 0 : (cell)bignum_mod_digit(y, (bignum_digit_type)a);
+    } else {
+      a = (cell)BIGNUM_REF(y, 0);
+      if (a == 0) {
+        ctx->replace(bignum_maybe_to_fixnum(bignum_gcd(x, y)));
+        return;
+      }
+      b = (a == 1) ? 0 : (cell)bignum_mod_digit(x, (bignum_digit_type)a);
+    }
+    while (b != 0) {
+      cell t = b;
+      b = a % b;
+      a = t;
+    }
+    if (a <= (cell)fixnum_max) {
+      ctx->replace(tag_fixnum((fixnum)a));
+      return;
+    }
+    ctx->replace(tag<bignum>(bignum_digit_to_bignum((bignum_digit_type)a, 0)));
+    return;
+  }
   ctx->replace(bignum_maybe_to_fixnum(bignum_gcd(x, y)));
 }
 
@@ -368,27 +403,54 @@ void factor_vm::primitive_fixnum_to_float() {
   ctx->replace(allot_float(fixnum_to_float(ctx->peek())));
 }
 
+static inline char first_alien_byte(factor_vm* vm, cell obj) {
+  if (obj == false_object)
+    return '\0';
+  if (TAG(obj) == BYTE_ARRAY_TYPE) {
+    byte_array* ba = untag<byte_array>(obj);
+    return array_capacity(ba) > 0 ? ba->data<char>()[0] : '\0';
+  }
+  char* p = vm->alien_offset(obj);
+  return p ? p[0] : '\0';
+}
+
+static inline const char* alien_c_string(factor_vm* vm, cell obj) {
+  if (obj == false_object)
+    return "";
+  if (TAG(obj) == BYTE_ARRAY_TYPE) {
+    byte_array* ba = untag<byte_array>(obj);
+    if (array_capacity(ba) == 0)
+      return "";
+  }
+  const char* p = vm->alien_offset(obj);
+  return p ? p : "";
+}
+
 // Allocates memory
 void factor_vm::primitive_format_float() {
-  char* locale = alien_offset(ctx->pop());
-  char* format = alien_offset(ctx->pop());
+  cell locale_obj = ctx->pop();
+  cell format_obj = ctx->pop();
   fixnum precision = untag_fixnum(ctx->pop());
   fixnum width = untag_fixnum(ctx->pop());
-  char* fill = alien_offset(ctx->pop());
+  cell fill_obj = ctx->pop();
   double value = untag_float_check(ctx->peek());
+
+  const char* locale = alien_c_string(this, locale_obj);
+  char format_ch = first_alien_byte(this, format_obj);
+  char fill_ch_raw = first_alien_byte(this, fill_obj);
 
   // Fast path for the common "C"/"POSIX" locale: avoid constructing
   // std::ostringstream and std::locale on every call.
   if ((strcmp(locale, "C") == 0 || strcmp(locale, "POSIX") == 0) &&
-      (format[0] == 'f' || format[0] == 'e' || format[0] == 'g' ||
-       format[0] == 'E' || format[0] == 'F' || format[0] == 'G' ||
-       format[0] == '\0') &&
+      (format_ch == 'f' || format_ch == 'e' || format_ch == 'g' ||
+       format_ch == 'E' || format_ch == 'F' || format_ch == 'G' ||
+       format_ch == '\0') &&
       precision >= -1 && precision <= 512 && width <= 512) {
     char fmt_spec;
-    switch (format[0]) {
+    switch (format_ch) {
       case 'f': fmt_spec = 'f'; break;
       case 'e': fmt_spec = 'e'; break;
-      default:  fmt_spec = isupper((unsigned char)format[0]) ? 'G' : 'g'; break;
+      default:  fmt_spec = isupper((unsigned char)format_ch) ? 'G' : 'g'; break;
     }
     int prec = (precision >= 0) ? static_cast<int>(precision) : 6;
     char fmt_buf[8] = {'%', '.', '*', fmt_spec, '\0'};
@@ -399,7 +461,7 @@ void factor_vm::primitive_format_float() {
       size_t num_len = (size_t)n;
       size_t total_len = (width > (fixnum)num_len) ? (size_t)width : num_len;
       size_t pad = total_len - num_len;
-      char fill_ch = (fill[0] != '\0') ? fill[0] : ' ';
+      char fill_ch = (fill_ch_raw != '\0') ? fill_ch_raw : ' ';
       byte_array* array = allot_uninitialized_array<byte_array>(total_len);
       char* dst = array->data<char>();
       if (pad > 0)
@@ -427,17 +489,20 @@ void factor_vm::primitive_format_float() {
     ctx->replace(tag<byte_array>(array));
     return;
   }
-  switch (format[0]) {
+  switch (format_ch) {
     case 'f': localized_stream << std::fixed; break;
     case 'e': localized_stream << std::scientific; break;
   }
-  if (isupper((unsigned char)format[0])) {
+  if (isupper((unsigned char)format_ch)) {
     localized_stream << std::uppercase;
   }
-  if (fill[0] != '\0') {
-    localized_stream << std::setfill(fill[0]);
+  if (fill_ch_raw != '\0') {
+    localized_stream << std::setfill(fill_ch_raw);
   }
   if (width >= 0) {
+    if (width >= array_size_max)
+      general_error(ERROR_ARRAY_SIZE, from_signed_cell(width),
+                    tag_fixnum(array_size_max));
     localized_stream << std::setw(static_cast<int>(width));
   }
   if (precision >= 0) {
@@ -447,6 +512,9 @@ void factor_vm::primitive_format_float() {
   const std::string& tmp = localized_stream.str();
   const char* cstr = tmp.c_str();
   size_t size = tmp.length();
+  if (size >= (size_t)array_size_max)
+    general_error(ERROR_ARRAY_SIZE, from_unsigned_cell(size),
+                  tag_fixnum(array_size_max));
   byte_array* array = allot_uninitialized_array<byte_array>(size);
   memcpy(array->data<char>(), cstr, size);
   ctx->replace(tag<byte_array>(array));
@@ -555,7 +623,7 @@ void factor_vm::primitive_bits_double() {
   ctx->replace(allot_float_bits(to_unsigned_8(ctx->peek())));
 }
 
-// Cannot allocate.
+// May allocate memory on type_error or out-of-fixnum-range error.
 #define CELL_TO_FOO(name, type, converter)              \
   type factor_vm::name(cell tagged) {                   \
     switch (TAG(tagged)) {                              \
