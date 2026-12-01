@@ -19,7 +19,7 @@ M: linux file-system-statfs
 M: linux statfs>file-system-info
     {
         [ f_type>> >>type ]
-        [ f_bsize>> >>block-size ]
+        [ dup f_frsize>> [ f_bsize>> ] [ nip ] if-zero >>block-size ]
         [ f_blocks>> >>blocks ]
         [ f_bfree>> >>blocks-free ]
         [ f_bavail>> >>blocks-available ]
@@ -27,7 +27,7 @@ M: linux statfs>file-system-info
         [ f_ffree>> >>files-free ]
         [ f_fsid>> >>id ]
         [ f_namelen>> >>namelen ]
-        [ f_frsize>> >>preferred-block-size ]
+        [ f_bsize>> >>preferred-block-size ]
         ! [ statfs64-f_spare >>spare ]
     } cleave ;
 
@@ -98,7 +98,7 @@ M: linux file-systems
 
 M: linux file-system-info
     normalize-path
-    [ file-system-info-ignore-errors ] [ find-mount-point ] bi
+    [ (file-system-info) ] [ find-mount-point ] bi
     {
         [ file-system-name>> >>device-name drop ]
         [ mount-point>> >>mount-point drop ]

@@ -3,7 +3,7 @@
 
 USING: accessors alien alien.c-types alien.data alien.strings
 byte-arrays classes.struct combinators destructors
-io.backend.unix io.encodings.ascii io.encodings.utf8 io.files
+io.backend.unix io.encodings.ascii io.encodings.string io.encodings.utf8 io.files
 io.pathnames io.ports io.sockets io.sockets.private kernel libc
 locals math namespaces sequences system unix unix.ffi unix.types vocabs ;
 
@@ -51,6 +51,13 @@ M: object (get-remote-address)
     [ handle-fd ] dip empty-sockaddr/size socklen_t <ref>
     [ getpeername io-error ] keepd ;
 
+: set-tcp-nodelay ( fd -- )
+    handle-fd IPPROTO_TCP TCP_NODELAY 1 int <ref> dup byte-length
+    setsockopt drop ;
+
+: tcp-addrspec? ( addrspec -- ? )
+    [ inet4? ] [ inet6? ] bi or ;
+
 : init-client-socket ( fd -- )
     SOL_SOCKET SO_OOBINLINE set-socket-option ;
 
@@ -64,7 +71,7 @@ M: object establish-connection
     [ handle>> handle-fd ] [ make-sockaddr/size ] bi*
     connect 0 = [ 2drop ] [
         errno {
-            { EINTR [ establish-connection ] }
+            { EINTR [ drop wait-to-connect ] }
             { EINPROGRESS [ drop wait-to-connect ] }
             [ (throw-errno) ]
         } case
@@ -79,8 +86,10 @@ M: object establish-connection
     ] if* ; inline
 
 M: object remote>handle
-    [ protocol-family SOCK_STREAM ] [ protocol ] bi socket-fd
-    [ init-client-socket ] [ ?bind-client ] [ ] tri ;
+    dup tcp-addrspec? [
+        [ protocol-family SOCK_STREAM ] [ protocol ] bi socket-fd
+        [ init-client-socket ] [ ?bind-client ] [ ] tri
+    ] dip [ dup set-tcp-nodelay ] when ;
 
 ! Server sockets - TCP and Unix domain
 : init-server-socket ( fd -- )
@@ -103,7 +112,7 @@ M: object (server)
 
 M: object (accept)
     2dup do-accept over 0 >= [
-        [ 2nip <fd> init-fd ] dip
+        [ [ nip ] dip swap [ <fd> init-fd ] [ tcp-addrspec? ] bi* [ dup set-tcp-nodelay ] when ] dip
     ] [
         errno {
             { EINTR [ 2drop (accept) ] }
@@ -162,6 +171,10 @@ M: unix (receive-unsafe)
                 datagram +output+ wait-for-port
                 packet sockaddr len socket datagram do-send
             ] }
+            { ENOBUFS [
+                datagram +output+ wait-for-port
+                packet sockaddr len socket datagram do-send
+            ] }
             [ (throw-errno) ]
         } case
     ] when ; inline recursive
@@ -186,10 +199,11 @@ M: local make-sockaddr
 
 M: local parse-sockaddr
     drop
-    path>> utf8 alien>string <local> ;
+    path>> 0 over index [ head ] when*
+    dup empty? [ drop T{ local { path "" } } ] [ utf8 decode <local> ] if ;
 
 M: unix host-name
-    256 [ <byte-array> dup ] keep gethostname io-error
+    257 <byte-array> dup 256 gethostname io-error
     ascii alien>string ;
 
 os linux? [ "io.sockets.unix.linux" require ] when

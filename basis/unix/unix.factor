@@ -1,10 +1,10 @@
 ! Copyright (C) 2005, 2010 Slava Pestov.
 ! Copyright (C) 2008 Eduardo Cavazos.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien.c-types alien.syntax byte-arrays
-combinators.short-circuit combinators.smart generalizations kernel
-libc math sequences sequences.generalizations strings system
-unix.ffi vocabs.loader ;
+USING: accessors alien.c-types alien.strings alien.syntax byte-arrays
+combinators.short-circuit combinators.smart generalizations
+io.encodings.utf8 kernel libc math sequences sequences.generalizations
+strings system unix.ffi vocabs.loader ;
 IN: unix
 
 ERROR: unix-system-call-error args errno message word ;
@@ -80,8 +80,8 @@ M: unix open-file [ open ] unix-system-call ;
         [ utime ] unix-system-call drop ;
 
 : (read-symbolic-link) ( path bufsiz -- path' )
-    dup <byte-array> 3dup swap [ readlink ] unix-system-call
-    pick dupd < [ head >string 2nip ] [
+    dup 1 + <byte-array> 3dup swap [ readlink ] unix-system-call
+    pick dupd < [ drop utf8 alien>string 2nip ] [
         2nip 2 * (read-symbolic-link)
     ] if ;
 

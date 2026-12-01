@@ -125,3 +125,19 @@ namespaces strings tools.test ;
 
 { 4 } [ B{ 0 1 2 3 4 5 } binary <byte-reader> 4 <limited-stream> stream-length ] unit-test
 { 6 } [ B{ 0 1 2 3 4 5 } binary <byte-reader> 8 <limited-stream> stream-length ] unit-test
+
+! seek-end uses negative offsets from stop and zero/negative reads do not mutate count
+{ "de" } [
+    "abcdef" <string-reader> 5 <limited-stream>
+    [ [ -2 seek-end ] dip stream-seek ] keep stream-contents
+] unit-test
+
+{ f "abc" } [
+    "abcdef" <string-reader> 3 <limited-stream>
+    [ 0 swap stream-read ] [ stream-contents ] bi
+] unit-test
+
+{ f f } [
+    "ab" <string-reader> 2 <limited-stream>
+    [ stream-contents drop ] [ "\n" swap stream-read-until ] bi
+] unit-test

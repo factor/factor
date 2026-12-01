@@ -110,28 +110,40 @@ M: threaded-server handle-client* handler>> call( -- ) ;
     unparse-short " connection from " glue ;
 
 :: (accept-connection) ( server semaphore -- )
-    ! Capture the permit acquired by this accept loop, not mutable server state.
-    server [ accept ] [ addr>> ] bi
-    [ '[
-        [ _ _ _ handle-client ]
-        [ semaphore [ release ] when* ] finally
-    ] ]
-    [ drop client-thread-name ] 2bi
-    spawn drop ;
+    ! Accept first so idle listeners do not hold semaphore permits.
+    [
+        server accept :> ( client remote )
+        client |dispose drop
+        semaphore [ semaphore acquire ] when
+        [
+            server disposed>> [
+                client dispose
+                semaphore [ release ] when*
+            ] [
+                server addr>> :> local
+                [
+                    [ client remote local handle-client ]
+                    [ semaphore [ release ] when* ] finally
+                ] remote client-thread-name spawn drop
+            ] if
+        ] [ ] [ semaphore [ release ] when* ] cleanup
+    ] with-destructors ;
 
-:: accept-connection ( server -- )
-    threaded-server get semaphore>> :> semaphore
-    semaphore [
-        semaphore acquire
-        ! The client thread releases the slot after closing its stream.
-        [ server semaphore (accept-connection) ] [ ] [ semaphore release ] cleanup
-    ] [ server f (accept-connection) ] if ;
+: accept-connection ( server -- )
+    threaded-server get semaphore>> (accept-connection) ;
 
 : with-existing-secure-context ( threaded-server quot -- )
     [ secure-context>> secure-context ] dip with-variable ; inline
 
 : accept-loop ( server -- )
-    dup disposed>> [ drop ] [ [ accept-connection ] [ accept-loop ] bi ] if ;
+    dup disposed>> [ drop ] [
+        dup [ accept-connection ] [
+            over disposed>> [ 2drop ] [
+                nip unparse-short \ accept-connection NOTICE log-message
+            ] if
+        ] recover
+        accept-loop
+    ] if ;
 
 : start-accept-loop ( threaded-server server -- )
     '[ _ accept-loop ] with-existing-secure-context ;
@@ -171,8 +183,9 @@ ERROR: no-ports-configured threaded-server ;
 PRIVATE>
 
 : start-server ( threaded-server -- threaded-server )
-    init-server
-    [
+    dup running-servers get in? [ server-already-running ] when
+    dup [
+        init-server
         dup threaded-server [
             [ ] [ name>> ] bi
             [
@@ -185,7 +198,15 @@ PRIVATE>
                 ] with each
             ] with-logging
         ] with-variable
-    ] keep ;
+    ] [
+        [
+            [
+                [ [ f ] change-secure-context drop [ &dispose drop ] when* ]
+                [ [ f ] change-servers drop dispose-each ]
+                [ f >>server-stopped drop ] tri
+            ] with-destructors
+        ] dip rethrow
+    ] recover ;
 
 : server-running? ( threaded-server -- ? )
     server-stopped>> [ value>> not ] [ f ] if* ;

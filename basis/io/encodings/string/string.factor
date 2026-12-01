@@ -3,7 +3,8 @@
 USING: accessors byte-arrays byte-vectors io io.encodings
 io.streams.byte-array io.streams.string kernel locals
 sbufs sequences io.private io.encodings.ascii
-io.encodings.binary io.encodings.private io.encodings.utf8 ;
+io.encodings.binary io.encodings.private io.encodings.utf8
+io.encodings.utf8.private ;
 IN: io.encodings.string
 
 :: decode ( byte-array encoding -- string )
@@ -11,10 +12,14 @@ IN: io.encodings.string
         byte-array byte-array? encoding ascii eq? and [
             byte-array byte-array>string-fast
         ] [
-            byte-array encoding <byte-reader> :> reader
-            byte-array length encoding guess-decoded-length <sbuf> :> buf
-            [ reader stream-read1 ] [ buf push ] while*
-            buf "" like
+            byte-array byte-array? encoding utf8 eq? and [
+                byte-array utf8-bytes>string
+            ] [
+                byte-array encoding <byte-reader> :> reader
+                byte-array length encoding guess-decoded-length <sbuf> :> buf
+                [ reader stream-read1 ] [ buf push ] while*
+                buf "" like
+            ] if
         ] if
     ] if ; inline
 

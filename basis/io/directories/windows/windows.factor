@@ -2,7 +2,7 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: system io.directories alien.strings
 io.pathnames io.backend io.files.windows literals destructors
-kernel accessors calendar windows windows.errors
+kernel accessors calendar locals windows windows.errors
 windows.kernel32 alien.c-types sequences splitting
 fry continuations classes.struct windows.time ;
 IN: io.directories.windows
@@ -44,7 +44,7 @@ ERROR: file-delete-failed path error ;
     ] [ drop ] if ;
 
 M: windows delete-file
-    absolute-path
+    normalize-path
     [ (delete-file) ]
     [ file-delete-failed boa rethrow ] recover ;
 
@@ -80,16 +80,14 @@ C: <windows-directory-entry> windows-directory-entry
     [ [ nFileSizeLow>> ] [ nFileSizeHigh>> ] bi >64bit ] tri
     <windows-directory-entry> ; inline
 
-M: windows (directory-entries)
-    "\\" ?tail drop "\\*" append
+M:: windows (directory-entries) ( path -- entries )
+    path "\\" ?tail drop "\\*" append
     WIN32_FIND_DATA new
-    find-first-file over
-    [ >windows-directory-entry ] 2dip
+    find-first-file :> ( find-data handle )
     [
-        '[
-            [ _ _ find-next-file dup ]
-            [ >windows-directory-entry ]
-            produce nip
-            over name>> "." = [ nip ] [ swap prefix ] if
-        ]
-    ] [ drop '[ _ FindClose win32-error=0/f ] ] 2bi finally ;
+        find-data >windows-directory-entry
+        [ handle find-data find-next-file dup ]
+        [ >windows-directory-entry ]
+        produce nip
+        over name>> "." = [ nip ] [ swap prefix ] if
+    ] [ handle FindClose win32-error=0/f ] finally ;

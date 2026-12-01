@@ -1,8 +1,8 @@
 ! Copyright (C) 2009, 2023 Daniel Ehrenberg, Slava Pestov, Alexander Ilin
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors byte-vectors delegate delegate.protocols
-destructors io io.private kernel math namespaces sbufs sequences
-splitting ;
+destructors io io.private io.timeouts kernel math namespaces
+sbufs sequences splitting ;
 IN: io.crlf
 
 : crlf ( -- )
@@ -56,7 +56,7 @@ IN: io.crlf
                 [ accum push-all-ignoring-crlf ] keep
             ] do while
 
-            accum stream stream-exemplar like
+            accum empty? [ f ] [ accum stream stream-exemplar like ] if
         ] when
     ] when ;
 
@@ -70,6 +70,8 @@ CONSULT: output-stream-protocol crlf-stream underlying>> ;
 C: <crlf-stream> crlf-stream
 
 M: crlf-stream dispose underlying>> dispose ;
+
+M: crlf-stream set-timeout [ underlying>> ] dip set-timeout ;
 
 M: crlf-stream stream-nl
     CHAR: \r over stream-write1

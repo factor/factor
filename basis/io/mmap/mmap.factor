@@ -32,7 +32,7 @@ PRIVATE>
     [ (mapped-file-r/w) ] prepare-mapped-file ; inline
 
 : <mapped-array> ( mmap c-type -- direct-array )
-    [ [ address>> ] [ length>> ] bi ] dip
+    [ check-disposed [ address>> ] [ length>> ] bi ] dip
     [ heap-size /i ] keep
     <c-direct-array> ; inline
 

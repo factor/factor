@@ -168,7 +168,7 @@ STRUCT: sockaddr-in
     { pad char[8] } ;
 
 STRUCT: sockaddr-in6
-    { family uchar }
+    { family ushort }
     { port ushort }
     { flowinfo uint }
     { addr uchar[16] }

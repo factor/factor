@@ -4,7 +4,7 @@ USING: accessors alien continuations destructors io.sockets
 kernel math namespaces sequences ;
 IN: io.pools
 
-TUPLE: pool connections disposed expired max-idle ;
+TUPLE: pool < disposable connections expired max-idle ;
 
 : check-pool ( pool -- )
     check-disposed
@@ -14,11 +14,12 @@ TUPLE: pool connections disposed expired max-idle ;
     ] [ drop ] if ;
 
 : <pool> ( class -- pool )
-    new V{ } clone
+    new-disposable V{ } clone
         >>connections
         dup check-pool ; inline
 
-M: pool dispose* connections>> dispose-each ;
+M: pool dispose*
+    connections>> [ dispose-each ] [ delete-all ] bi ;
 
 : with-pool ( pool quot -- )
     [ pool swap with-variable ] curry with-disposal ; inline
@@ -26,7 +27,7 @@ M: pool dispose* connections>> dispose-each ;
 TUPLE: return-connection-state conn pool ;
 
 : return-connection ( conn pool -- )
-    dup disposed>> [
+    2dup [ disposed>> ] bi@ or [
         drop dispose
     ] [
         dup check-pool

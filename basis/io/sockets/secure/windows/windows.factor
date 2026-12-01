@@ -70,9 +70,15 @@ M: secure (get-local-address)
 
 M: secure parse-sockaddr addrspec>> parse-sockaddr f <secure> ;
 
+M: secure (accept)
+    [
+        addrspec>> (accept)
+        [ |dispose dup FIONBIO 1 set-ioctl-socket f <ssl-socket> ] dip
+    ] with-destructors ;
+
 M: secure establish-connection
     [
-        [ handle>> file>> <output-port> ] [ addrspec>> ] bi* establish-connection
+        [ port new swap handle>> file>> >>handle ] [ addrspec>> ] bi* establish-connection
     ] [ secure-connection ] 2bi ;
 
 M: windows non-ssl-socket? win32-socket? ;

@@ -51,3 +51,40 @@ IN: io.encodings.utf8.tests
 { "abc" } [
     B{ 0x61 0x62 0x63 } utf8-bom [ readln ] with-byte-reader
 ] unit-test
+
+! Invalid continuation sequences must not produce code points > 0x10FFFF
+{ { CHAR: replacement-character CHAR: B } } [
+    { 0xE0 0x41 0x42 } decode-utf8-w/stream
+] unit-test
+
+{ { CHAR: replacement-character CHAR: B CHAR: C } } [
+    { 0xF0 0x41 0x42 0x43 } decode-utf8-w/stream
+] unit-test
+
+! UTF-16 surrogates (U+D800..U+DFFF) must decode to replacement-char
+{ { CHAR: replacement-character } } [
+    { 0xED 0xA0 0x80 } decode-utf8-w/stream
+] unit-test
+
+{ { CHAR: replacement-character } } [
+    { 0xED 0xBF 0xBF } decode-utf8-w/stream
+] unit-test
+
+{ { CHAR: replacement-character CHAR: replacement-character } } [
+    B{ 0xED 0xA0 0x80 0xED 0xBF 0xBF } utf8 decode >array
+] unit-test
+
+! Reusing a utf8-bom encoding instance must not leak bom? state
+{ "abc" "def" } [
+    utf8-bom
+    [ B{ 0xef 0xbb 0xbf 0x61 0x62 0x63 } swap [ readln ] with-byte-reader ]
+    [ B{ 0xef 0xbb 0xbf 0x64 0x65 0x66 } swap [ readln ] with-byte-reader ] bi
+] unit-test
+
+! Bulk UTF-8 decode-contents and decode-until parity (ASCII, mixed, empty)
+{ "" } [ B{ } utf8 [ read-contents ] with-byte-reader ] unit-test
+{ "hello world" } [ B{ 104 101 108 108 111 32 119 111 114 108 100 } utf8 [ read-contents ] with-byte-reader ] unit-test
+{ "a日本語b" } [ "a日本語b" utf8 encode utf8 [ read-contents ] with-byte-reader ] unit-test
+{ { "a日本語" "lápis" "xyz" } } [
+    "a日本語\r\nlápis\nxyz" utf8 encode utf8 [ read-lines ] with-byte-reader
+] unit-test

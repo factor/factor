@@ -234,11 +234,13 @@ HOOK: move-file-atomically io-backend ( from to -- )
 HOOK: copy-file io-backend ( from to -- )
 
 M: object copy-file
-    make-parent-directories binary <file-writer> [
+    [ normalize-path ] bi@ 2dup = [ 2drop ] [
         swap binary <file-reader> [
-            swap stream-copy
+            swap make-parent-directories binary <file-writer> [
+                stream-copy*
+            ] with-disposal
         ] with-disposal
-    ] with-disposal ;
+    ] if ;
 
 : copy-file-into ( from to -- )
     to-directory copy-file ;
@@ -254,7 +256,7 @@ M: object copy-file
     ] [ delete-file ] if ;
 
 : ?delete-tree ( path -- )
-    [ delete-tree ] when-file-exists ;
+    dup ?link-info [ delete-tree ] [ drop ] if ;
 
 DEFER: copy-trees-into
 
@@ -263,7 +265,7 @@ DEFER: copy-trees-into
     over link-info type>>
     {
         { +symbolic-link+ [ copy-link ] }
-        { +directory+ [ '[ _ copy-trees-into ] with-directory-files ] }
+        { +directory+ [ dup make-directories '[ _ copy-trees-into ] with-directory-files ] }
         [ drop copy-file ]
     } case ;
 

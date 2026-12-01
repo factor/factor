@@ -6,7 +6,7 @@ combinators.short-circuit continuations destructors environment
 io io.backend io.buffers io.files io.files.private
 io.files.types io.pathnames io.pathnames.private io.ports
 io.streams.c io.streams.null io.timeouts kernel libc literals
-locals math math.bitwise namespaces sequences specialized-arrays
+locals math math.bitwise math.order namespaces sequences specialized-arrays
 system threads tr vectors windows windows.errors windows.handles
 windows.kernel32 windows.shell32 windows.time windows.types
 windows.winsock splitting ;
@@ -24,7 +24,7 @@ TUPLE: win32-file < win32-handle ptr ;
     win32-file new-win32-handle ;
 
 M: win32-file dispose
-    [ cancel-operation ] [ call-next-method ] bi ;
+    [ cancel-operation ] [ call-next-method ] finally ;
 
 CONSTANT: share-mode
     flags{
@@ -79,21 +79,27 @@ SYMBOL: next-completion-key
 : eof? ( error -- ? )
     { [ ERROR_HANDLE_EOF = ] [ ERROR_BROKEN_PIPE = ] } 1|| ;
 
-: twiddle-thumbs ( overlapped port -- bytes-transferred )
-    [
+: (twiddle-thumbs) ( overlapped port allow-eof? -- bytes-transferred )
+    '[
         drop
         [ self ] dip >c-ptr pending-overlapped get-global set-at
         "I/O" suspend {
             { [ dup integer? ] [ ] }
             { [ dup array? ] [
-                first dup eof?
+                first dup _ [ eof? ] [ drop f ] if
                 [ drop 0 ] [ throw-windows-error ] if
             ] }
+            [ drop 0 ]
         } cond
     ] with-timeout ;
 
+: twiddle-thumbs ( overlapped port -- bytes-transferred )
+    t (twiddle-thumbs) ;
+
 :: wait-for-overlapped ( nanos -- bytes-transferred overlapped error? key )
-    nanos [ 1,000,000 /i ] [ INFINITE ] if* :> timeout
+    nanos [
+        dup 0 <= [ drop 0 ] [ 999999 + 1,000,000 /i 0xfffffffe min ] if
+    ] [ INFINITE ] if* :> timeout
     master-completion-port get-global
     { DWORD ULONG_PTR pointer: OVERLAPPED }
     [ timeout GetQueuedCompletionStatus zero? ] with-out-parameters
@@ -102,7 +108,8 @@ SYMBOL: next-completion-key
     bytes overlapped error? error? overlapped not and [ 0 ] [ key ] if ;
 
 : resume-callback ( result overlapped -- )
-    >c-ptr pending-overlapped get-global delete-at* drop resume-with ;
+    >c-ptr pending-overlapped get-global delete-at*
+    [ resume-with ] [ 2drop ] if ;
 
 : handle-overlapped ( nanos -- ? )
     wait-for-overlapped dup zero? [
@@ -121,8 +128,19 @@ SYMBOL: next-completion-key
 M: win32-handle cancel-operation
     [ handle>> CancelIo win32-error=0/f ] unless-disposed ;
 
+<PRIVATE
+
+CONSTANT: max-iocp-drain 256
+
+: (io-multiplex) ( nanos remaining -- )
+    swap handle-overlapped [
+        1 - dup 0 > [ 0 swap (io-multiplex) ] [ drop ] if
+    ] [ drop ] if ;
+
+PRIVATE>
+
 M: windows io-multiplex
-    handle-overlapped [ 0 io-multiplex ] when ;
+    max-iocp-drain (io-multiplex) ;
 
 M: windows init-io
     <master-completion-port> master-completion-port set-global
@@ -152,7 +170,7 @@ M: windows seek-handle
     swap {
         { seek-absolute [ set-seek-ptr ] }
         { seek-relative [ [ ptr>> + ] keep set-seek-ptr ] }
-        { seek-end [ [ handle>> handle>file-size + ] keep set-seek-ptr ] }
+        { seek-end [ [ handle>> handle>file-size [ win32-error ] unless* + ] keep set-seek-ptr ] }
         [ bad-seek-type ]
     } case ;
 
@@ -163,18 +181,28 @@ M: windows handle-length
     handle>> handle>file-size
     dup { 0 f } member? [ drop f ] when ;
 
-: file-error? ( n -- eof? )
-    zero? [
+: (file-error?) ( n allow-eof? -- eof? )
+    swap zero? [
         GetLastError {
-            { [ dup expected-io-error? ] [ drop f ] }
-            { [ dup eof? ] [ drop t ] }
-            [ throw-windows-error ]
+            { [ dup expected-io-error? ] [ 2drop f ] }
+            { [ over [ dup eof? ] [ f ] if ] [ 2drop t ] }
+            [ nip throw-windows-error ]
         } cond
-    ] [ f ] if ;
+    ] [ drop f ] if ;
+
+: file-error? ( n -- eof? )
+    t (file-error?) ;
+
+: wait-for-read ( FileArgs n port -- n )
+    swap t (file-error?)
+    [ 2drop 0 ] [ [ lpOverlapped>> ] dip t (twiddle-thumbs) ] if ;
+
+: wait-for-write ( FileArgs n port -- n )
+    swap f (file-error?)
+    [ 2drop 0 ] [ [ lpOverlapped>> ] dip f (twiddle-thumbs) ] if ;
 
 : wait-for-file ( FileArgs n port -- n )
-    swap file-error?
-    [ 2drop 0 ] [ [ lpOverlapped>> ] dip twiddle-thumbs ] if ;
+    wait-for-read ;
 
 : update-file-ptr ( n port -- )
     handle>> dup ptr>> [ rot + >>ptr drop ] [ 2drop ] if* ;
@@ -189,7 +217,7 @@ M: windows handle-length
 : make-FileArgs ( port handle -- <FileArgs> )
     [ nip check-disposed handle>> ]
     [
-        [ buffer>> dup buffer-length 0 DWORD <ref> ] dip make-overlapped
+        [ buffer>> dup buffer-length f ] dip make-overlapped
     ] 2bi <FileArgs> ;
 
 : setup-write ( <FileArgs> -- hFile lpBuffer nNumberOfBytesToWrite lpNumberOfBytesWritten lpOverlapped )
@@ -206,7 +234,7 @@ M: windows handle-length
 M: object drain
     [
         [ make-FileArgs dup setup-write WriteFile ]
-        [ drop [ wait-for-file ] [ finish-write ] bi ] 2bi f
+        [ drop [ wait-for-write ] [ finish-write ] bi ] 2bi f
     ] with-destructors ;
 
 : setup-read ( <FileArgs> -- hFile lpBuffer nNumberOfBytesToRead lpNumberOfBytesRead lpOverlapped )
@@ -223,7 +251,7 @@ M: object drain
 M: object refill
     [
         [ make-FileArgs dup setup-read ReadFile ]
-        [ drop [ wait-for-file ] [ finish-read ] bi ] 2bi f
+        [ drop [ wait-for-read ] [ finish-read ] bi ] 2bi f
     ] with-destructors ;
 
 M: windows (wait-to-write)
@@ -258,7 +286,7 @@ M: windows init-stdio init-c-stdio ;
 
 : open-r/w ( path -- win32-file )
     flags{ GENERIC_READ GENERIC_WRITE }
-    OPEN_EXISTING 0 open-file ;
+    OPEN_EXISTING 0 open-file 0 >>ptr ;
 
 : open-read ( path -- win32-file )
     GENERIC_READ OPEN_EXISTING 0 open-file 0 >>ptr ;
@@ -269,24 +297,19 @@ M: windows init-stdio init-c-stdio ;
 : open-secure-write ( path -- win32-file )
     GENERIC_WRITE CREATE_NEW FILE_ATTRIBUTE_TEMPORARY open-file 0 >>ptr ;
 
-<PRIVATE
-
-: windows-file-size ( path -- size )
-    normalize-path 0 WIN32_FILE_ATTRIBUTE_DATA new
-    [ GetFileAttributesEx win32-error=0/f ] keep
-    [ nFileSizeLow>> ] [ nFileSizeHigh>> ] bi >64bit ;
-
-PRIVATE>
-
 : open-append ( path -- win32-file )
-    [ dup windows-file-size ] [ drop 0 ] recover
-    [ GENERIC_WRITE OPEN_ALWAYS 0 open-file ] dip >>ptr ;
+    GENERIC_WRITE OPEN_ALWAYS 0 open-file
+    dup handle>> handle>file-size 0 or >>ptr ;
 
 : maybe-create-file ( path -- win32-file ? )
     ! return true if file was just created
-    flags{ GENERIC_READ GENERIC_WRITE }
-    OPEN_ALWAYS 0 open-file
-    GetLastError ERROR_ALREADY_EXISTS = not ;
+    [
+        flags{ GENERIC_READ GENERIC_WRITE }
+        share-mode default-security-attributes OPEN_ALWAYS
+        0 CreateFile-flags f CreateFileW
+        GetLastError ERROR_ALREADY_EXISTS = not
+        [ opened-file 0 >>ptr ] dip
+    ] with-destructors ;
 
 : set-file-pointer ( win32-file length method -- )
     [ [ handle>> ] dip d>w/w LONG <ref> ] dip SetFilePointer
@@ -342,7 +365,11 @@ SLOT: attributes
     } [ mask? and* ] with { } assoc>map sift ;
 
 : win32-file-type ( n -- symbol )
-    FILE_ATTRIBUTE_DIRECTORY mask? +directory+ +regular-file+ ? ;
+    {
+        { [ dup FILE_ATTRIBUTE_REPARSE_POINT mask? ] [ drop +symbolic-link+ ] }
+        { [ dup FILE_ATTRIBUTE_DIRECTORY mask? ] [ drop +directory+ ] }
+        [ drop +regular-file+ ]
+    } cond ;
 
 : (set-file-times) ( handle timestamp/f timestamp/f timestamp/f -- )
     [ timestamp>FILETIME ] tri@
@@ -402,7 +429,7 @@ M: windows normalize-path
         normalize-separators
     ] [
         absolute-path
-        [ normalize-separators prepend-unicode-prefix ] ?call
+        [ canonicalize-path normalize-separators prepend-unicode-prefix ] ?call
     ] if ;
 
 M: windows home

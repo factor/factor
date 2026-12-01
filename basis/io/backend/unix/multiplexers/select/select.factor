@@ -1,11 +1,13 @@
 ! Copyright (C) 2004, 2008 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien.data assocs bit-arrays io.backend.unix
+USING: accessors alien.data assocs bit-arrays destructors io.backend.unix
 io.backend.unix.multiplexers kernel layouts math math.order
 sequences unix.ffi unix.time ;
 IN: io.backend.unix.multiplexers.select
 
 TUPLE: select-mx < mx read-fdset write-fdset ;
+
+M: select-mx dispose* drop ;
 
 ! Factor's bit-arrays are an array of bytes, macOS expects
 ! FD_SET to be an array of cells, so we have to account for
@@ -17,8 +19,18 @@ TUPLE: select-mx < mx read-fdset write-fdset ;
 
 : <select-mx> ( -- mx )
     select-mx new-mx
-        FD_SETSIZE 8 * <bit-array> >>read-fdset
-        FD_SETSIZE 8 * <bit-array> >>write-fdset ;
+        FD_SETSIZE <bit-array> >>read-fdset
+        FD_SETSIZE <bit-array> >>write-fdset ;
+
+: check-select-fd ( fd -- )
+    dup 0 >= [ FD_SETSIZE < ] [ drop f ] if
+    [ "File descriptor out of FD_SETSIZE range for select()" throw ] unless ;
+
+M: select-mx add-input-callback
+    over check-select-fd call-next-method ;
+
+M: select-mx add-output-callback
+    over check-select-fd call-next-method ;
 
 : clear-nth ( n seq -- ? )
     [ nth ] [ [ f ] 2dip set-nth ] 2bi ;
@@ -30,6 +42,7 @@ TUPLE: select-mx < mx read-fdset write-fdset ;
     [ check-fd ] 3curry each ; inline
 
 : init-fdset ( fds fdset -- )
+    dup clear-bits
     '[ t swap munge _ set-nth ] each ;
 
 : read-fdset/tasks ( mx -- seq fdset )
@@ -50,9 +63,15 @@ TUPLE: select-mx < mx read-fdset write-fdset ;
     [ write-fdset/tasks [ init-fdset ] keep ] tri
     f ;
 
+: nanos>select-timeval ( nanos/f -- timeval/f )
+    [
+        dup 0 <= [ drop 0 ] [ 999 + 1000 /i ] if make-timeval
+    ] [ f ] if* ;
+
 M:: select-mx wait-for-events ( nanos mx -- )
-    mx
-    [ init-fdsets nanos dup [ 1000 /i make-timeval ] when select multiplexer-error drop ]
-    [ [ read-fdset/tasks ] keep [ input-available ] check-fdset ]
-    [ [ write-fdset/tasks ] keep [ output-available ] check-fdset ]
-    tri ;
+    mx init-fdsets nanos nanos>select-timeval select multiplexer-error 0 > [
+        mx
+        [ [ read-fdset/tasks ] keep [ input-available ] check-fdset ]
+        [ [ write-fdset/tasks ] keep [ output-available ] check-fdset ]
+        bi
+    ] when ;

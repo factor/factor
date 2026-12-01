@@ -51,7 +51,7 @@ M: win32-socket dispose*
 : open-socket ( addrspec type -- win32-socket )
     [ drop protocol-family ] [ swap protocol ] 2bi
     f 0 WSA_FLAG_OVERLAPPED WSASocket
-    dup socket-error
+    dup INVALID_SOCKET = [ maybe-winsock-exception throw ] when
     opened-socket ;
 
 M: object (get-local-address)
@@ -149,14 +149,16 @@ TUPLE: ConnectEx-args port
     s>> SOL_SOCKET SO_UPDATE_CONNECT_CONTEXT f 0 setsockopt socket-error ;
 
 M: object establish-connection
-    make-sockaddr/size-outgoing <ConnectEx-args>
-        swap >>port
-        dup port>> handle>> handle>> >>s
-        dup s>> get-ConnectEx-ptr >>ptr
-        dup call-ConnectEx
-        [ wait-for-socket drop ] [ update-connect-context ] bi ;
+    [
+        make-sockaddr/size-outgoing [ malloc-byte-array &free ] dip <ConnectEx-args>
+            swap >>port
+            dup port>> handle>> handle>> >>s
+            dup s>> get-ConnectEx-ptr >>ptr
+            dup call-ConnectEx
+            [ wait-for-socket drop ] [ update-connect-context ] bi
+    ] with-destructors ;
 
-TUPLE: AcceptEx-args port
+TUPLE: AcceptEx-args port accept-socket
     sListenSocket sAcceptSocket lpOutputBuffer dwReceiveDataLength
     dwLocalAddressLength dwRemoteAddressLength lpdwBytesReceived lpOverlapped ;
 
@@ -169,7 +171,7 @@ TUPLE: AcceptEx-args port
 : <AcceptEx-args> ( server addr -- AcceptEx )
     AcceptEx-args new
         2dup init-accept-buffer
-        swap SOCK_STREAM open-socket |dispose handle>> >>sAcceptSocket
+        swap SOCK_STREAM open-socket dup >>accept-socket handle>> >>sAcceptSocket
         over handle>> handle>> >>sListenSocket
         swap >>port
         0 >>dwReceiveDataLength
@@ -217,7 +219,7 @@ M: object (accept)
             [ call-AcceptEx ]
             [ wait-for-socket drop ]
             [ update-accept-context ]
-            [ sAcceptSocket>> <win32-socket> ]
+            [ accept-socket>> ]
             [ extract-remote-address ]
         } cleave
     ] with-destructors ;
@@ -228,7 +230,7 @@ TUPLE: WSARecvFrom-args port
 
 :: make-receive-buffer ( n buf -- buf' WSABUF )
     buf >c-ptr pinned-alien?
-    [ buf ] [ n malloc &free [ buf n memcpy ] keep ] if :> buf'
+    [ buf ] [ n malloc &free ] if :> buf'
     buf'
     WSABUF malloc-struct &free
         n >>len

@@ -68,11 +68,13 @@ M: sequence <pipes>
 PRIVATE>
 
 : run-pipeline ( seq -- results )
-    pipeline-args [ <pipes> ] keep
     [
-        [ [ first in>> ] [ second out>> ] bi ] dip
-        run-pipeline-element
-    ] 2parallel-map ;
+        pipeline-args [ <pipes> dup [ [ first |dispose drop ] [ second |dispose drop ] bi ] each ] keep
+        [
+            [ [ first in>> ] [ second out>> ] bi ] dip
+            run-pipeline-element
+        ] 2parallel-map
+    ] with-destructors ;
 
 {
     { [ os unix? ] [ "io.pipes.unix" require ] }

@@ -5,13 +5,12 @@ io.directories io.directories.unix kernel libc math sequences
 system unix.ffi ;
 IN: io.directories.unix.linux
 
-: next-dirent ( DIR* dirent* -- dirent* ? )
-    f void* <ref> [
-        readdir64_r [ (throw-errno) ] unless-zero
-    ] 2keep void* deref ; inline
+: next-dirent ( DIR* -- dirent*/f )
+    0 set-errno readdir64 [
+        errno [ (throw-errno) ] unless-zero f
+    ] unless* ; inline
 
 M: linux (directory-entries)
     [
-        dirent new
-        '[ _ _ next-dirent ] [ >directory-entry ] produce nip
+        '[ _ next-dirent dup ] [ >directory-entry ] produce nip
     ] with-unix-directory ;

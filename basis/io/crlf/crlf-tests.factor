@@ -20,6 +20,7 @@ USING: io.crlf tools.test io.streams.string io ;
 { CHAR: c } [ "\r\nc" [ read1-ignoring-crlf ] with-string-reader ] unit-test
 
 { f } [ "" [ 5 read-ignoring-crlf ] with-string-reader ] unit-test
+{ f } [ "\r\n" [ 5 read-ignoring-crlf ] with-string-reader ] unit-test
 { "a" } [ "a" [ 5 read-ignoring-crlf ] with-string-reader ] unit-test
 { "ab" } [ "a\nb" [ 5 read-ignoring-crlf ] with-string-reader ] unit-test
 { "abc" } [ "a\nb\r\nc" [ 5 read-ignoring-crlf ] with-string-reader ] unit-test

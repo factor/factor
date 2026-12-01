@@ -1,5 +1,5 @@
 USING: io.streams.duplex io io.streams.string
-kernel continuations tools.test destructors accessors ;
+kernel continuations tools.test destructors accessors io.ports ;
 IN: io.streams.duplex.tests
 
 ! Test duplex stream close behavior
@@ -39,3 +39,18 @@ M: unclosable-stream dispose
     "Hey\nThere" <string-reader> <string-writer> <duplex-stream>
     stream-readln
 ] unit-test
+
+TUPLE: fake-handle-stream handle ;
+M: fake-handle-stream underlying-handle handle>> ;
+
+{ "same-handle" } [
+    T{ fake-handle-stream { handle "same-handle" } }
+    T{ fake-handle-stream { handle "same-handle" } }
+    <duplex-stream> underlying-handle
+] unit-test
+
+[
+    T{ fake-handle-stream { handle "in-handle" } }
+    T{ fake-handle-stream { handle "out-handle" } }
+    <duplex-stream> underlying-handle
+] [ invalid-duplex-stream? ] must-fail-with
