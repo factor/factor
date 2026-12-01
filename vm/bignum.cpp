@@ -47,6 +47,7 @@
 // *  - Added bignum_gcd implementation
 
 #include "master.hpp"
+#include <memory>
 
 namespace factor {
 
