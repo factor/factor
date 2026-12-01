@@ -4,28 +4,30 @@ USING: accessors arrays assocs calendar combinators
 combinators.short-circuit concurrency.flags
 concurrency.mailboxes continuations destructors documents
 documents.elements fonts hashtables help help.markup help.tips
-io io.directories io.files.info io.pathnames io.styles kernel lexer
-listener literals math math.vectors models models.arrow models.delay
-namespaces parser prettyprint
-sequences source-files.errors splitting strings system threads
-ui ui.commands ui.gadgets ui.gadgets.editors ui.gadgets.glass
-ui.gadgets.labeled ui.gadgets.panes ui.gadgets.scrollers
-ui.gadgets.status-bar ui.gadgets.toolbar ui.gadgets.tracks
-ui.gestures ui.operations ui.pens.solid ui.theme
-ui.tools.browser ui.tools.common ui.tools.debugger
+io io.directories io.files.info io.pathnames io.streams.string
+io.styles kernel lexer listener literals locals math
+math.vectors models models.arrow models.delay namespaces parser
+prettyprint sbufs sequences source-files.errors strings system
+threads ui ui.commands ui.gadgets ui.gadgets.editors
+ui.gadgets.glass ui.gadgets.labeled ui.gadgets.panes
+ui.gadgets.scrollers ui.gadgets.status-bar ui.gadgets.toolbar
+ui.gadgets.tracks ui.gestures ui.operations ui.pens.solid
+ui.theme ui.tools.browser ui.tools.common ui.tools.debugger
 ui.tools.error-list ui.tools.listener.completion
 ui.tools.listener.history ui.tools.listener.popups vocabs
 vocabs.loader vocabs.parser vocabs.refresh words ;
 IN: ui.tools.listener
 
 TUPLE: interactor < source-editor
-    output history flag mailbox thread waiting token-model word-model popup ;
+    output history flag mailbox thread waiting token-model word-model popup buffer eof? ;
 
 INSTANCE: interactor input-stream
 
 : register-self ( interactor -- )
     <mailbox> >>mailbox
     self >>thread
+    f >>buffer
+    f >>eof?
     drop ;
 
 : interactor-continuation ( interactor -- continuation )
@@ -36,6 +38,18 @@ INSTANCE: interactor input-stream
         [ waiting>> ]
         [ thread>> dup [ thread-registered? ] when ]
     } 1&& not ;
+
+<PRIVATE
+
+SYMBOL: +stream+
+
+: interactor-waiting-quot? ( interactor -- ? )
+    {
+        [ waiting>> t eq? ]
+        [ thread>> dup [ thread-registered? ] when ]
+    } 1&& ;
+
+PRIVATE>
 
 SLOT: manifest
 
@@ -163,52 +177,117 @@ PRIVATE>
         [ control-value ] keep interactor-continue
     ] if ;
 
-: interactor-yield ( interactor -- obj )
-    dup thread>> self eq? [
+<PRIVATE
+
+: interactor-yield-as ( interactor mode -- obj )
+    over thread>> self eq? [
+        over waiting<<
         {
-            [ t >>waiting drop ]
             [ flag>> raise-flag ]
             [ mailbox>> mailbox-get ]
             [ f >>waiting drop ]
         } cleave
-    ] [ drop f ] if ;
+    ] [ 2drop f ] if ;
+
+PRIVATE>
+
+: interactor-yield ( interactor -- obj )
+    t interactor-yield-as ;
 
 : interactor-read ( interactor -- lines )
-    [ interactor-yield ] [ interactor-finish ] bi ;
+    dup +stream+ interactor-yield-as dup [ over interactor-finish ] when nip ;
+
+<PRIVATE
+
+: buffer-empty? ( reader/f -- ? )
+    [ [ i>> ] [ underlying>> length ] bi >= ] [ t ] if* ;
+
+: clear-empty-buffer ( interactor -- )
+    dup buffer>> buffer-empty? [ f >>buffer ] when drop ;
+
+: lines>string ( lines -- str )
+    dup [ length 1 + ] map-sum <sbuf>
+    [ '[ _ [ push-all ] [ CHAR: \n swap push ] bi ] each ] keep "" like ;
+
+: fill-buffer ( interactor -- reader/f )
+    dup buffer>> dup buffer-empty? [
+        drop dup eof?>> [
+            f >>eof? f >>buffer drop f
+        ] [
+            dup interactor-read [
+                dup string? [
+                    over t >>eof? drop
+                ] [
+                    lines>string
+                ] if <string-reader>
+                [ >>buffer drop ] keep
+            ] [
+                f >>buffer drop f
+            ] if*
+        ] if
+    ] [ nip ] if ;
+
+:: (interactor-read-unsafe) ( n buf offset interactor -- count )
+    offset n >= [ offset ] [
+        interactor fill-buffer [| reader |
+            n offset - buf offset tail-slice reader stream-read-unsafe
+            interactor clear-empty-buffer
+            offset + :> offset'
+            n buf offset' interactor (interactor-read-unsafe)
+        ] [ offset ] if*
+    ] if ;
+
+:: (interactor-read-until) ( seps interactor accum -- seq/f sep/f )
+    interactor fill-buffer [
+        seps swap stream-read-until
+        interactor clear-empty-buffer
+        [ [ accum push-all ] when* ] dip
+        [ accum "" like swap ]
+        [ seps interactor accum (interactor-read-until) ] if*
+    ] [
+        accum [ f ] [ "" like ] if-empty f
+    ] if* ;
+
+PRIVATE>
 
 M: interactor stream-readln
-    interactor-read ?first ;
+    dup fill-buffer [
+        stream-readln [ clear-empty-buffer ] dip
+    ] [ drop f ] if* ;
 
 : (call-listener) ( quot command listener -- )
-    input>> dup interactor-busy? [ 3drop ] [
+    input>> dup interactor-waiting-quot? [
         [ print-input drop ]
         [ nip interactor-continue ]
         3bi
-    ] if ;
+    ] [ 3drop ] if ;
 
-M:: interactor stream-read-unsafe ( n buf interactor -- count )
+M:: interactor stream-read-partial-unsafe ( n buf interactor -- count )
     n [ 0 ] [
         drop
-        interactor interactor-read dup [ join-lines ] when
-        n index-or-length [ head-slice 0 buf copy ] keep
+        interactor fill-buffer [
+            [ n buf ] dip stream-read-unsafe
+            interactor clear-empty-buffer
+        ] [ 0 ] if*
     ] if-zero ;
 
-M: interactor stream-read1
-    dup interactor-read {
-        { [ dup not ] [ 2drop f ] }
-        { [ dup empty? ] [ drop stream-read1 ] }
-        { [ dup first empty? ] [ 2drop CHAR: \n ] }
-        [ nip first first ]
-    } cond ;
+M: interactor stream-read-unsafe
+    [ 0 ] dip (interactor-read-unsafe) ;
 
-M: interactor stream-read-until
-    swap '[
-        _ interactor-read [
-            join-lines CHAR: \n suffix
-            [ _ member? ] dupd find
-            [ [ head ] when* ] dip dup not
-        ] [ f f f ] if*
-    ] [ drop ] produce swap [ concat "" prepend-as ] dip ;
+M: interactor stream-read1
+    dup fill-buffer [
+        stream-read1 [ clear-empty-buffer ] dip
+    ] [ drop f ] if* ;
+
+M:: interactor stream-read-until ( seps interactor -- seq/f sep/f )
+    interactor fill-buffer [
+        seps swap stream-read-until
+        interactor clear-empty-buffer
+        dup [ ] [
+            drop [ >sbuf ] [ SBUF" " clone ] if*
+            seps interactor rot (interactor-read-until)
+        ] if
+    ] [ f f ] if* ;
 
 M: interactor dispose drop ;
 
@@ -265,7 +344,7 @@ M: listener-gadget focusable-child*
     input>> flag>> 5 seconds wait-for-flag-timeout ;
 
 : listener-busy? ( listener -- ? )
-    input>> interactor-busy? ;
+    input>> interactor-waiting-quot? not ;
 
 : listener-window* ( -- listener )
     <listener-gadget>
@@ -401,10 +480,16 @@ M: object accept-completion-hook 2drop ;
     [ parse-lines-interactive ] [ nip '[ _ rethrow ] ] recover ;
 
 M: interactor stream-read-quot
-    dup interactor-yield dup array? [
-        over interactor-finish try-parse
-        or? [ stream-read-quot ] unless
-    ] [ nip ] if ;
+    f >>eof?
+    dup buffer>> buffer-empty? [
+        f >>buffer
+        dup interactor-yield dup array? [
+            over interactor-finish try-parse
+            or? [ stream-read-quot ] unless
+        ] [ nip ] if
+    ] [
+        call-next-method
+    ] if ;
 
 : interactor-operation ( gesture interactor -- ? )
     [ token-model>> value>> ] keep word-at-caret
@@ -422,9 +507,30 @@ M: interactor handle-gesture
         [ call-next-method ]
     } cond ;
 
+<PRIVATE
+
+: interactor-eof-input ( interactor -- )
+    dup interactor-busy? [ scroll>bottom ] [
+        [ editor-string ] keep interactor-continue
+    ] if ;
+
+: at-doc-end? ( editor -- ? )
+    {
+        [ gadget-selection? not ]
+        [ [ editor-caret ] [ model>> doc-end ] bi = ]
+    } 1&& ;
+
+PRIVATE>
+
 : delete-next-character/eof ( interactor -- )
-    dup model>> doc-string empty?
-    [ interactor-eof ] [ delete-next-character ] if ;
+    {
+        { [ dup model>> doc-string empty? ] [ interactor-eof ] }
+        {
+            [ dup { [ waiting>> +stream+ eq? ] [ at-doc-end? ] } 1&& ]
+            [ interactor-eof-input ]
+        }
+        [ delete-next-character ]
+    } cond ;
 
 interactor "interactor" f {
     { T{ key-down f f "RET" } evaluate-input }
