@@ -82,9 +82,9 @@ SYMBOL: caller-param-classes
         [ parameters length 1 - index - named >= ] [ f ] if
         varargs-parameter? [
             classes [ parameters length 1 - index - swap nth ] [ f ] if*
-            current-param-class [
-                index <ds-loc> peek-loc type base-type unbox-parameter
-            ] with-variable
+            current-param-class set
+            index <ds-loc> peek-loc type base-type unbox-parameter
+            f current-param-class set
             int-reg-reps get float-reg-reps get
         ] with-variable
         ! Keep register-bank counts across the per-parameter scope.
@@ -217,30 +217,30 @@ SYMBOL: caller-param-classes
 
 M:: #alien-invoke emit-node ( block node -- block' )
     node params>> :> params
-    node alien-node-input-classes caller-param-classes [
-        params params>alien-insn-params
-        params caller-linkage
-        <gc-map> ##alien-invoke,
-    ] with-variable
+    node alien-node-input-classes caller-param-classes set
+    params params>alien-insn-params
+    f caller-param-classes set
+    params caller-linkage
+    <gc-map> ##alien-invoke,
     block params caller-return ;
 
 M:: #alien-indirect emit-node ( block node -- block' )
     node params>> :> params
     node alien-node-input-classes :> classes
     ds-pop classes [ last ^^unbox-c-ptr ] [ ^^unbox-any-c-ptr ] if*
-    classes [ but-last ] [ f ] if* caller-param-classes [
-        params params>alien-insn-params
-        <gc-map> ##alien-indirect,
-    ] with-variable
+    classes [ but-last ] [ f ] if* caller-param-classes set
+    params params>alien-insn-params
+    f caller-param-classes set
+    <gc-map> ##alien-indirect,
     block params caller-return ;
 
 M:: #alien-assembly emit-node ( block node -- block' )
     node params>> :> params
-    node alien-node-input-classes caller-param-classes [
-        params params>alien-insn-params
-        params quot>>
-        ##alien-assembly,
-    ] with-variable
+    node alien-node-input-classes caller-param-classes set
+    params params>alien-insn-params
+    f caller-param-classes set
+    params quot>>
+    ##alien-assembly,
     block params caller-return ;
 
 : callee-parameter ( rep on-stack? odd-register? size -- dst )

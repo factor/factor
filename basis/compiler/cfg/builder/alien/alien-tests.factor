@@ -237,3 +237,18 @@ cpu arm.64? [
         half base-type flatten-windows-vararg-type
     ] cfg-unit-test
 ] when
+
+! Regression: large struct-by-value returns must preserve struct-return-area
+! between params>alien-insn-params and caller-return across all alien nodes.
+STRUCT: large-ret-struct { a longlong } { b longlong } { c longlong } { d longlong } ;
+
+: dummy-large-ret-invoke ( -- s )
+    large-ret-struct "test" "dummy_large_ret" { } cdecl alien-invoke ;
+
+: dummy-large-ret-indirect ( fn -- s )
+    large-ret-struct { } cdecl alien-indirect ;
+
+{ t t } [
+    \ dummy-large-ret-invoke word-optimized?
+    \ dummy-large-ret-indirect word-optimized?
+] unit-test
