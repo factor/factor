@@ -79,14 +79,14 @@ SYMBOL: next-completion-key
 : eof? ( error -- ? )
     { [ ERROR_HANDLE_EOF = ] [ ERROR_BROKEN_PIPE = ] } 1|| ;
 
-: (twiddle-thumbs) ( overlapped port allow-eof? -- bytes-transferred )
-    '[
+:: (twiddle-thumbs) ( overlapped port allow-eof? -- bytes-transferred )
+    port [
         drop
-        [ self ] dip >c-ptr pending-overlapped get-global set-at
+        self overlapped >c-ptr pending-overlapped get-global set-at
         "I/O" suspend {
             { [ dup integer? ] [ ] }
             { [ dup array? ] [
-                first dup _ [ eof? ] [ drop f ] if
+                first dup allow-eof? [ eof? ] [ drop f ] if
                 [ drop 0 ] [ throw-windows-error ] if
             ] }
             [ drop 0 ]
