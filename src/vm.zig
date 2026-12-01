@@ -855,34 +855,13 @@ pub const FactorVM = struct {
 
     pub fn allotBignumFromCell(self: *Self, value: Cell) Cell {
         const bignum_mod = @import("bignum.zig");
-        const num_digits: Cell = bignum_mod.countDigitsUnsigned(value);
-        const bn = bignum_mod.allocBignum(self, num_digits, false) catch {
-            self.memoryError();
-        };
-        var val = value;
-        var i: Cell = 0;
-        while (val != 0) : (i += 1) {
-            bn.setDigit(i, @intCast(val & bignum_mod.DIGIT_MASK));
-            val >>= bignum_mod.DIGIT_BITS;
-        }
-
+        const bn = bignum_mod.fromUint64(self, value) catch self.memoryError();
         return layouts.tagBignum(bn);
     }
 
     pub fn allotBignumFromSignedCell(self: *Self, value: i64) Cell {
         const bignum_mod = @import("bignum.zig");
-        const abs_value: u64 = @bitCast(-%value);
-        const num_digits: Cell = bignum_mod.countDigitsUnsigned(abs_value);
-        const bn = bignum_mod.allocBignum(self, num_digits, true) catch {
-            self.memoryError();
-        };
-        var val = abs_value;
-        var i: Cell = 0;
-        while (val != 0) : (i += 1) {
-            bn.setDigit(i, @intCast(val & bignum_mod.DIGIT_MASK));
-            val >>= bignum_mod.DIGIT_BITS;
-        }
-
+        const bn = bignum_mod.fromInt64(self, value) catch self.memoryError();
         return layouts.tagBignum(bn);
     }
 

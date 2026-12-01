@@ -430,7 +430,13 @@ pub export fn overflow_fixnum_multiply(x: Fixnum, y: Fixnum, vm_asm: *VMAssembly
         vm.replace(layouts.tagFixnum(0));
         return;
     }
-    const result = bignum.fromInt128(vm, product) catch vm.memoryError();
+    const negative = product < 0;
+    const mag: u128 = @abs(product);
+    const low: Cell = @truncate(mag & bignum.DIGIT_MASK);
+    const high: Cell = @intCast(mag >> bignum.DIGIT_BITS);
+    const result = bignum.allocBignum(vm, if (high != 0) 2 else 1, negative) catch vm.memoryError();
+    result.setDigit(0, low);
+    if (high != 0) result.setDigit(1, high);
     vm.replace(layouts.tagBignum(result));
 }
 
@@ -460,12 +466,46 @@ pub export fn from_unsigned_8(n: u64, vm_asm: *VMAssemblyFields) callconv(.c) Ce
 
 /// Convert signed 32-bit to Factor integer
 pub export fn from_signed_4(n: i32, vm_asm: *VMAssemblyFields) callconv(.c) Cell {
+    if (comptime @sizeOf(Cell) == 8) return layouts.tagFixnum(n);
     return fixnum.fromSignedCell(vm_asm.getVM(), n);
 }
 
 /// Convert unsigned 32-bit to Factor integer
 pub export fn from_unsigned_4(n: u32, vm_asm: *VMAssemblyFields) callconv(.c) Cell {
+    if (comptime @sizeOf(Cell) == 8) return layouts.tagFixnum(n);
     return fixnum.fromUnsignedCell(vm_asm.getVM(), n);
+}
+
+/// Convert Factor integer to signed Fixnum (truncating)
+pub export fn to_fixnum(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) Fixnum {
+    switch (layouts.typeTag(n)) {
+        .fixnum => return layouts.untagFixnum(n),
+        .bignum => {
+            const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
+            return bignum.toFixnum(bn);
+        },
+        else => vm_asm.getVM().typeError(.fixnum, n),
+    }
+}
+
+/// Convert Factor integer to signed Fixnum (strict range check)
+pub export fn to_fixnum_strict(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) Fixnum {
+    switch (layouts.typeTag(n)) {
+        .fixnum => return layouts.untagFixnum(n),
+        .bignum => {
+            const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
+            if (!bignum.fitsFixnum(bn)) {
+                vm_asm.getVM().fixnumRangeError(n);
+            }
+            return bignum.toFixnum(bn);
+        },
+        else => vm_asm.getVM().typeError(.fixnum, n),
+    }
+}
+
+/// Convert Factor integer to unsigned Cell (two's complement)
+pub export fn to_cell(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) Cell {
+    return fixnum.toUnsignedCell(vm_asm.getVM(), n);
 }
 
 /// Convert Factor integer to unsigned 64-bit
@@ -495,7 +535,7 @@ pub export fn to_signed_8(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) i64 {
 /// Convert Factor integer to unsigned 32-bit
 pub export fn to_unsigned_4(n: Cell, vm_asm: *VMAssemblyFields) callconv(.c) u32 {
     switch (layouts.typeTag(n)) {
-        .fixnum => return @truncate(layouts.untagFixnumUnsigned(n)),
+        .fixnum => return @truncate(@as(Cell, @bitCast(layouts.untagFixnum(n)))),
         .bignum => {
             const bn: *const bignum.Bignum = @ptrFromInt(layouts.UNTAG(n));
             return @truncate(bignum.toUint64(bn));

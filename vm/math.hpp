@@ -46,7 +46,15 @@ inline double factor_vm::untag_float_check(cell tagged) {
 }
 
 inline fixnum factor_vm::float_to_fixnum(cell tagged) {
-  return (fixnum)untag_float(tagged);
+  double a = untag_float(tagged);
+  if (std::isnan(a))
+    return 0;
+  double t = std::trunc(a);
+  if (t <= (double)fixnum_min)
+    return fixnum_min;
+  if (t >= (double)fixnum_max)
+    return fixnum_max;
+  return (fixnum)t;
 }
 
 inline double factor_vm::fixnum_to_float(cell tagged) {

@@ -7,3 +7,8 @@ int factor_windows_format_float(char *buffer, size_t length, const char *format,
                                 _locale_t locale, int precision, double value) {
     return _snprintf_l(buffer, length, format, locale, precision, value);
 }
+
+int factor_windows_format_float_len(const char *format, _locale_t locale,
+                                    int precision, double value) {
+    return _scprintf_l(format, locale, precision, value);
+}
