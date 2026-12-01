@@ -116,11 +116,12 @@ void data_heap::reset_tenured() {
 }
 
 bool data_heap::high_fragmentation_p() {
-  return tenured->largest_free_block() <= high_water_mark();
+  return !tenured->has_block_greater_than(high_water_mark());
 }
 
 bool data_heap::low_memory_p() {
-  return tenured->free_space <= high_water_mark();
+  return tenured->free_space <= high_water_mark() ||
+         tenured->free_space < tenured->size / 4;
 }
 
 void factor_vm::set_data_heap(data_heap* data_) {

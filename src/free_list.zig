@@ -377,6 +377,33 @@ pub const FreeListAllocator = struct {
         return 0;
     }
 
+    pub fn hasBlockGreaterThan(self: *const Self, min_size: Cell) bool {
+        if (self.fl_bitmap != 0) {
+            const top_fl: usize = 63 - @clz(self.fl_bitmap);
+            const top_sl: usize = 31 - @clz(self.sl_bitmap[top_fl]);
+            const fl_raw: layouts.CellShift = @intCast(top_fl + tlsf_fl_min);
+            const sl_shift: layouts.CellShift = @intCast(top_fl + tlsf_fl_min - tlsf_sl_bits);
+            const lower_bound: Cell = (@as(Cell, 1) << fl_raw) + (@as(Cell, top_sl) << sl_shift);
+            if (lower_bound > min_size) return true;
+            const upper_bound: Cell = lower_bound + ((@as(Cell, 1) << sl_shift) - 1);
+            if (upper_bound <= min_size) return false;
+            var cur = self.large_blocks[top_fl][top_sl];
+            while (cur != 0) {
+                const s = @as(*const FreeBlock, @ptrFromInt(cur)).size();
+                if (s > min_size) return true;
+                cur = FreeBlock.largeNextPtr(cur).*;
+            }
+            return false;
+        }
+
+        if (self.non_empty_mask != 0) {
+            const highest_bit: usize = 31 - @clz(self.non_empty_mask);
+            return (@as(Cell, highest_bit) + 1) * block_granularity > min_size;
+        }
+
+        return false;
+    }
+
     pub fn canAllot(self: *const Self, size: Cell) bool {
         const min_size = @max(size, allocation_page_size);
         return self.largestFreeBlock() >= min_size;

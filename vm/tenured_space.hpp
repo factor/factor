@@ -49,9 +49,9 @@ struct tenured_space : free_list_allocator<object> {
   }
 
   void sweep() {
-    ensure_starts_valid();
     free_list_allocator<object>::sweep();
-    starts.update_for_sweep(&this->state);
+    if (starts_valid)
+      starts.update_for_sweep(&this->state);
   }
 };
 

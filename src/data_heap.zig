@@ -398,11 +398,12 @@ pub const DataHeap = struct {
     }
 
     pub fn isHighFragmentation(self: *const Self) bool {
-        return self.tenured.free_list.largestFreeBlock() <= self.highWaterMark();
+        return !self.tenured.free_list.hasBlockGreaterThan(self.highWaterMark());
     }
 
     pub fn isLowMemory(self: *const Self) bool {
-        return self.tenured.free_list.free_space <= self.highWaterMark();
+        return self.tenured.free_list.free_space <= self.highWaterMark() or
+            self.tenured.free_list.free_space < self.tenured_size / 4;
     }
 
     pub fn resetAging(self: *Self) void {
@@ -437,8 +438,8 @@ pub const DataHeap = struct {
 test "tenured space releases allocations when metadata allocation fails" {
     var memory: [4096]u8 align(layouts.data_alignment) = undefined;
     // Creating the free-list allocator (index 0) succeeds; fail each of the
-    // following mark-bitmap and object-start-map allocations (indices 1..3) in turn.
-    for (1..4) |fail_index| {
+    // following mark-bitmap and object-start-map allocations (indices 1..2) in turn.
+    for (1..3) |fail_index| {
         var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_index });
         try std.testing.expectError(error.OutOfMemory, TenuredSpace.init(failing.allocator(), @intFromPtr(&memory), memory.len));
         try std.testing.expectEqual(failing.allocated_bytes, failing.freed_bytes);

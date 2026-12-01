@@ -116,6 +116,7 @@ template <typename Block> struct free_list_allocator {
   bool can_allot_p(cell requested_size);
   cell occupied_space();
   cell largest_free_block();
+  bool has_block_greater_than(cell min_size);
   allocator_room as_allocator_room();
 
   // Iteration
@@ -405,6 +406,33 @@ cell free_list_allocator<Block>::largest_free_block() {
     return (highest + 1) * data_alignment;
   }
   return 0;
+}
+
+template <typename Block>
+bool free_list_allocator<Block>::has_block_greater_than(cell min_size) {
+  if (fl_bitmap != 0) {
+    cell top_fl = log2(fl_bitmap);
+    cell top_sl = log2((cell)sl_bitmap[top_fl]);
+    cell fl_raw = top_fl + tlsf_fl_min;
+    cell sl_shift = fl_raw - tlsf_sl_bits;
+    cell lower_bound = ((cell)1 << fl_raw) + (top_sl << sl_shift);
+    if (lower_bound > min_size)
+      return true;
+    cell upper_bound = lower_bound + (((cell)1 << sl_shift) - 1);
+    if (upper_bound <= min_size)
+      return false;
+    for (free_heap_block* cur = large_blocks[top_fl][top_sl]; cur;
+         cur = cur->large_next()) {
+      if (cur->size() > min_size)
+        return true;
+    }
+    return false;
+  }
+  if (small_non_empty_mask != 0) {
+    cell highest = log2((cell)small_non_empty_mask);
+    return (highest + 1) * data_alignment > min_size;
+  }
+  return false;
 }
 
 template <typename Block>

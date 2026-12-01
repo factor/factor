@@ -19,7 +19,7 @@ pub fn sweepDataPhase(gc: *GC) void {
     if (gc.current_event) |event| event.resetTimer();
 
     const tenured = &gc.heap.tenured;
-    tenured.ensureStartsValid();
+    const update_osm = tenured.starts_valid;
     const marks = &tenured.marks;
     const osm = &tenured.object_start;
 
@@ -38,21 +38,23 @@ pub fn sweepDataPhase(gc: *GC) void {
         const base_addr = marks.start + index * @bitSizeOf(Cell) * layouts.data_alignment;
 
         // --- OSM update (from updateForSweep) ---
-        if (mask == 0) {
-            const first_card = index * cards_per_cell;
-            if (first_card < osm.entries.len) {
-                const last = @min(first_card + cards_per_cell, osm.entries.len);
-                @memset(osm.entries[first_card..last], object_start_map.invalid_offset);
-            }
-        } else {
-            if (is_64) {
-                osm.updateCardForSweep(index * 4, @intCast(mask & 0xFFFF));
-                osm.updateCardForSweep(index * 4 + 1, @intCast((mask >> 16) & 0xFFFF));
-                osm.updateCardForSweep(index * 4 + 2, @intCast((mask >> 32) & 0xFFFF));
-                osm.updateCardForSweep(index * 4 + 3, @intCast((mask >> 48) & 0xFFFF));
+        if (update_osm) {
+            if (mask == 0) {
+                const first_card = index * cards_per_cell;
+                if (first_card < osm.entries.len) {
+                    const last = @min(first_card + cards_per_cell, osm.entries.len);
+                    @memset(osm.entries[first_card..last], object_start_map.invalid_offset);
+                }
             } else {
-                osm.updateCardForSweep(index * 2, @intCast(mask & 0xFFFF));
-                osm.updateCardForSweep(index * 2 + 1, @intCast((mask >> 16) & 0xFFFF));
+                if (is_64) {
+                    osm.updateCardForSweep(index * 4, @intCast(mask & 0xFFFF));
+                    osm.updateCardForSweep(index * 4 + 1, @intCast((mask >> 16) & 0xFFFF));
+                    osm.updateCardForSweep(index * 4 + 2, @intCast((mask >> 32) & 0xFFFF));
+                    osm.updateCardForSweep(index * 4 + 3, @intCast((mask >> 48) & 0xFFFF));
+                } else {
+                    osm.updateCardForSweep(index * 2, @intCast(mask & 0xFFFF));
+                    osm.updateCardForSweep(index * 2 + 1, @intCast((mask >> 16) & 0xFFFF));
+                }
             }
         }
 
