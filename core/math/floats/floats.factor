@@ -4,7 +4,7 @@ USING: kernel math math.order math.private ;
 IN: math.floats
 
 <PRIVATE
-: float-unordered? ( x y -- ? ) [ fp-nan? ] either? ; inline
+: float-unordered? ( x y -- ? ) [ fp-nan? ] either? ;
 : float-min ( x y -- z ) [ float< ] most ; foldable
 : float-max ( x y -- z ) [ float> ] most ; foldable
 

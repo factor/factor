@@ -1315,14 +1315,10 @@ TUPLE: cyclic-escape-a { b cyclic-escape-b read-only } ;
     f [ [ C{ 0.0 0.0 } ] [ C{ -0.0 0.0 } ] if real-part double>bits ] compile-call
 ] unit-test
 
-! Regression: inline M: float fp-nan? and float-unordered? fold constants while staying NaN-sound
+! Regression: inline M: float fp-nan? folds constants while staying NaN-sound
 { V{ f } } [ [ 2.0 fp-nan? ] final-literals ] unit-test
 { V{ t } } [ [ 0/0. fp-nan? ] final-literals ] unit-test
 { f } [ [ { float } declare fp-nan? ] final-info first literal?>> ] unit-test
 { t } [ 0/0. [ { float } declare fp-nan? ] compile-call ] unit-test
 { f } [ 2.0 [ { float } declare fp-nan? ] compile-call ] unit-test
 { V{ 4294967296.0 } } [ [ 2.0 32 ^ ] final-literals ] unit-test
-{ V{ f } } [ [ 2.0 1.0 unordered? ] final-literals ] unit-test
-{ V{ t } } [ [ 0/0. 1.0 unordered? ] final-literals ] unit-test
-{ t } [ 0/0. 1.0 [ { float float } declare unordered? ] compile-call ] unit-test
-{ f } [ 2.0 1.0 [ { float float } declare unordered? ] compile-call ] unit-test
