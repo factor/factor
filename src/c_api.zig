@@ -408,8 +408,7 @@ pub export fn overflow_fixnum_add(x: Fixnum, y: Fixnum, vm_asm: *VMAssemblyField
     const ux = x >> @intCast(layouts.tag_bits);
     const uy = y >> @intCast(layouts.tag_bits);
     const sum = ux + uy;
-    const bn = fixnum.toBignum(vm, sum) catch
-        @panic("overflow_fixnum_add: out of memory");
+    const bn = fixnum.toBignum(vm, sum) catch vm.memoryError();
     vm.replace(layouts.tagBignum(bn));
 }
 
@@ -419,8 +418,7 @@ pub export fn overflow_fixnum_subtract(x: Fixnum, y: Fixnum, vm_asm: *VMAssembly
     const ux = x >> @intCast(layouts.tag_bits);
     const uy = y >> @intCast(layouts.tag_bits);
     const diff = ux - uy;
-    const bn = fixnum.toBignum(vm, diff) catch
-        @panic("overflow_fixnum_subtract: out of memory");
+    const bn = fixnum.toBignum(vm, diff) catch vm.memoryError();
     vm.replace(layouts.tagBignum(bn));
 }
 
@@ -428,8 +426,11 @@ pub export fn overflow_fixnum_subtract(x: Fixnum, y: Fixnum, vm_asm: *VMAssembly
 pub export fn overflow_fixnum_multiply(x: Fixnum, y: Fixnum, vm_asm: *VMAssemblyFields) callconv(.c) void {
     const vm = vm_asm.getVM();
     const product: i128 = @as(i128, x) * @as(i128, y);
-    const result = bignum.fromInt128(vm, product) catch
-        @panic("overflow_fixnum_multiply: out of memory");
+    if (product == 0) {
+        vm.replace(layouts.tagFixnum(0));
+        return;
+    }
+    const result = bignum.fromInt128(vm, product) catch vm.memoryError();
     vm.replace(layouts.tagBignum(result));
 }
 

@@ -17,7 +17,7 @@ void factor_vm::primitive_float_to_fixnum() {
   ctx->replace(tag_fixnum(float_to_fixnum(ctx->peek())));
 }
 
-// does not allocate, even though from_signed_cell can allocate
+// Allocates memory on fixnum_min / -1 overflow or divide-by-zero error.
 // Division can only overflow when we are dividing the most negative fixnum
 // by -1.
 void factor_vm::primitive_fixnum_divint() {
@@ -27,13 +27,12 @@ void factor_vm::primitive_fixnum_divint() {
     divide_by_zero_error();
   fixnum result = x / y;
   if (result == -fixnum_min)
-    // Does not allocate
     ctx->replace(from_signed_cell(-fixnum_min));
   else
     ctx->replace(tag_fixnum(result));
 }
 
-// does not allocate, even though from_signed_cell can allocate
+// Allocates memory on fixnum_min / -1 overflow or divide-by-zero error.
 void factor_vm::primitive_fixnum_divmod() {
   cell* s0 = (cell*)(ctx->datastack);
   cell* s1 = (cell*)(ctx->datastack - sizeof(cell));
@@ -42,7 +41,6 @@ void factor_vm::primitive_fixnum_divmod() {
   if (y == 0)
     divide_by_zero_error();
   if (y == -1 && x == fixnum_min) {
-    // Does not allocate
     *s1 = from_signed_cell(-fixnum_min);
     *s0 = tag_fixnum(0);
   } else {
@@ -85,7 +83,21 @@ void factor_vm::primitive_fixnum_shift() {
     }
   }
 
-  ctx->replace(tag<bignum>(bignum_arithmetic_shift(fixnum_to_bignum(x), y)));
+  // Construct shifted bignum directly without an intermediate fixnum_to_bignum allocation.
+  int neg = (x < 0);
+  cell mag = neg ? (cell)(-x) : (cell)x;
+  bignum_length_type digit_offset = (bignum_length_type)((cell)y / BIGNUM_DIGIT_LENGTH);
+  int bit_offset = (int)((cell)y % BIGNUM_DIGIT_LENGTH);
+  cell hi = (bit_offset == 0) ? 0 : (mag >> ((int)BIGNUM_DIGIT_LENGTH - bit_offset));
+  bignum_length_type out_len = digit_offset + (hi != 0 ? 2 : 1);
+  bignum* result = allot_bignum(out_len, neg);
+  bignum_digit_type* dst = BIGNUM_START_PTR(result);
+  if (digit_offset > 0)
+    memset(dst, 0, (size_t)digit_offset * sizeof(bignum_digit_type));
+  dst[digit_offset] = (bignum_digit_type)((mag << bit_offset) & (cell)BIGNUM_DIGIT_MASK);
+  if (hi != 0)
+    dst[digit_offset + 1] = (bignum_digit_type)hi;
+  ctx->replace(tag<bignum>(result));
 }
 
 // Allocates memory
@@ -194,6 +206,33 @@ void factor_vm::primitive_bignum_divmod() {
 
 void factor_vm::primitive_bignum_mod() {
   POP_BIGNUMS(x, y);
+  // Zero-alloc fast path for single-limb divisors (e.g. big 10 mod).
+  if (BIGNUM_LENGTH(y) == 1) {
+    bignum_digit_type d = BIGNUM_REF(y, 0);
+    if (d == 1 || BIGNUM_ZERO_P(x)) {
+      ctx->replace(tag_fixnum(0));
+      return;
+    }
+    bignum_digit_type rem = bignum_mod_digit(x, d);
+    if (rem == 0) {
+      ctx->replace(tag_fixnum(0));
+      return;
+    }
+    if (BIGNUM_NEGATIVE_P(x)) {
+      if (rem <= -fixnum_min) {
+        ctx->replace(tag_fixnum(-rem));
+        return;
+      }
+      ctx->replace(tag<bignum>(bignum_digit_to_bignum(rem, 1)));
+      return;
+    }
+    if (rem <= fixnum_max) {
+      ctx->replace(tag_fixnum(rem));
+      return;
+    }
+    ctx->replace(tag<bignum>(bignum_digit_to_bignum(rem, 0)));
+    return;
+  }
   cell val = bignum_maybe_to_fixnum(bignum_remainder(x, y));
   ctx->replace(val);
 }
@@ -205,6 +244,35 @@ void factor_vm::primitive_bignum_gcd() {
 
 void factor_vm::primitive_bignum_and() {
   POP_BIGNUMS(x, y);
+  // Zero-alloc fast path when either operand is a 1-limb non-negative mask
+  // (e.g., big 0xff bitand). For a negative operand, digit 0 of two's complement
+  // -|v| is (0 - digit0) & DIGIT_MASK (exact because low limb borrows only from higher limbs).
+  bignum* mask_bn = NULL;
+  bignum* other = NULL;
+  if (!BIGNUM_NEGATIVE_P(y) && BIGNUM_LENGTH(y) <= 1) {
+    mask_bn = y;
+    other = x;
+  } else if (!BIGNUM_NEGATIVE_P(x) && BIGNUM_LENGTH(x) <= 1) {
+    mask_bn = x;
+    other = y;
+  }
+  if (mask_bn != NULL) {
+    if (BIGNUM_ZERO_P(mask_bn) || BIGNUM_ZERO_P(other)) {
+      ctx->replace(tag_fixnum(0));
+      return;
+    }
+    cell mask = (cell)BIGNUM_REF(mask_bn, 0);
+    cell low = (cell)BIGNUM_REF(other, 0);
+    if (BIGNUM_NEGATIVE_P(other))
+      low = (0 - low) & (cell)BIGNUM_DIGIT_MASK;
+    cell res = low & mask;
+    if (res <= (cell)fixnum_max) {
+      ctx->replace(tag_fixnum((fixnum)res));
+      return;
+    }
+    ctx->replace(tag<bignum>(bignum_digit_to_bignum((bignum_digit_type)res, 0)));
+    return;
+  }
   ctx->replace(bignum_maybe_to_fixnum(bignum_bitwise_and(x, y)));
 }
 
@@ -250,9 +318,34 @@ void factor_vm::primitive_bignum_not() {
 }
 
 void factor_vm::primitive_bignum_bitp() {
-  fixnum bit = to_fixnum(ctx->pop());
+  cell bit_obj = ctx->pop();
   bignum* x = untag<bignum>(ctx->peek());
-  ctx->replace(tag_boolean(bignum_logbitp(bit, x)));
+  if (TAG(bit_obj) == FIXNUM_TYPE) {
+    ctx->replace(tag_boolean(bignum_logbitp(untag_fixnum(bit_obj), x)));
+    return;
+  }
+  bignum* b = untag_check<bignum>(bit_obj);
+  if (BIGNUM_NEGATIVE_P(b)) {
+    ctx->replace(tag_boolean(BIGNUM_NEGATIVE_P(x)));
+  } else if (BIGNUM_ZERO_P(b)) {
+    ctx->replace(tag_boolean(bignum_logbitp(0, x)));
+  } else if (BIGNUM_LENGTH(b) == 1) {
+    cell bit = (cell)BIGNUM_REF(b, 0);
+    ctx->replace(tag_boolean(bignum_logbitp((fixnum)bit, x)));
+  } else {
+    // On 32-bit, a 2-limb bignum in [2^30, 2^31) can still index into a huge bignum.
+#ifndef FACTOR_64
+    if (BIGNUM_LENGTH(b) == 2 && (cell)BIGNUM_REF(b, 1) <= 1) {
+      cell bit = ((cell)BIGNUM_REF(b, 1) << BIGNUM_DIGIT_LENGTH) |
+                 (cell)BIGNUM_REF(b, 0);
+      if (bit <= (cell)INTPTR_MAX) {
+        ctx->replace(tag_boolean(bignum_logbitp((fixnum)bit, x)));
+        return;
+      }
+    }
+#endif
+    ctx->replace(tag_boolean(BIGNUM_NEGATIVE_P(x)));
+  }
 }
 
 void factor_vm::primitive_bignum_log2() {
@@ -264,6 +357,8 @@ void factor_vm::primitive_bignum_log2() {
   }
   bignum_length_type index = len - 1;
   bignum_digit_type top = BIGNUM_REF(x, index);
+  // index < array_size_max - 1 (< 2^26 on 32-bit), so index * DIGIT_LENGTH
+  // fits comfortably in cell on both 32-bit and 64-bit.
   cell bits = (cell)index * BIGNUM_DIGIT_LENGTH + log2((cell)top);
   ctx->replace(from_unsigned_cell(bits));
 }
@@ -582,7 +677,7 @@ VM_C_API void overflow_fixnum_subtract(fixnum x, fixnum y, factor_vm* parent) {
 
 // Allocates memory
 inline void factor_vm::overflow_fixnum_multiply(fixnum x, fixnum y) {
-#ifndef _WIN64
+#ifdef BIGNUM_HAVE_TWODIGIT
   bignum_twodigit_type prod = (bignum_twodigit_type)x * (bignum_twodigit_type)y;
   if (prod == 0) {
     ctx->replace(tag_fixnum(0));

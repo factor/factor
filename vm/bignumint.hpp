@@ -36,36 +36,28 @@
 namespace factor {
 
 // Internal Interface to Bignum Code
-#undef BIGNUM_ZERO_P
-#undef BIGNUM_NEGATIVE_P
-
-// The memory model is based on the following definitions, and on the
-// definition of the type `bignum_type'.  The only other special
-// definition is `CHAR_BIT', which is defined in the Ansi C header
-// file "limits.h".
-
 typedef fixnum bignum_digit_type;
 typedef fixnum bignum_length_type;
 
-#ifndef _WIN64
-#ifdef FACTOR_64
-typedef __int128_t bignum_twodigit_type;
-typedef __uint128_t bignum_utwodigit_type;
-#else
+#if !defined(FACTOR_64)
+#define BIGNUM_HAVE_TWODIGIT 1
 typedef int64_t bignum_twodigit_type;
 typedef uint64_t bignum_utwodigit_type;
-#endif
+#elif defined(__SIZEOF_INT128__)
+#define BIGNUM_HAVE_TWODIGIT 1
+typedef __int128_t bignum_twodigit_type;
+typedef __uint128_t bignum_utwodigit_type;
 #endif
 
 // BIGNUM_TO_POINTER casts a bignum object to a digit array pointer.
-#define BIGNUM_TO_POINTER(bignum) ((bignum_digit_type*)(bignum->data()))
+#define BIGNUM_TO_POINTER(bignum) ((bignum_digit_type*)((bignum)->data()))
 
 // BIGNUM_EXCEPTION is invoked to handle assertion violations.
 #define BIGNUM_EXCEPTION abort
 
 #define BIGNUM_DIGIT_LENGTH (((sizeof(bignum_digit_type)) * CHAR_BIT) - 2)
 #define BIGNUM_HALF_DIGIT_LENGTH (BIGNUM_DIGIT_LENGTH / 2)
-#define BIGNUM_RADIX (bignum_digit_type)(((cell)1) << BIGNUM_DIGIT_LENGTH)
+#define BIGNUM_RADIX ((bignum_digit_type)(((cell)1) << BIGNUM_DIGIT_LENGTH))
 #define BIGNUM_RADIX_ROOT (((bignum_digit_type) 1) << BIGNUM_HALF_DIGIT_LENGTH)
 #define BIGNUM_DIGIT_MASK (BIGNUM_RADIX - 1)
 #define BIGNUM_HALF_DIGIT_MASK (BIGNUM_RADIX_ROOT - 1)
@@ -74,8 +66,8 @@ typedef uint64_t bignum_utwodigit_type;
 
 #define BIGNUM_LENGTH(bignum) (untag_fixnum((bignum)->capacity) - 1)
 
-#define BIGNUM_NEGATIVE_P(bignum) (bignum->data()[0] != 0)
-#define BIGNUM_SET_NEGATIVE_P(bignum, neg) (bignum->data()[0] = neg)
+#define BIGNUM_NEGATIVE_P(bignum) ((bignum)->data()[0] != 0)
+#define BIGNUM_SET_NEGATIVE_P(bignum, neg) ((bignum)->data()[0] = (neg))
 
 #define BIGNUM_ZERO_P(bignum) ((BIGNUM_LENGTH(bignum)) == 0)
 
@@ -85,7 +77,7 @@ typedef uint64_t bignum_utwodigit_type;
 // 0, 1, and -1.
 #define BIGNUM_ZERO() untag<bignum>(special_objects[OBJ_BIGNUM_ZERO])
 #define BIGNUM_ONE(neg_p) untag<bignum>(        \
-            special_objects[neg_p ? OBJ_BIGNUM_NEG_ONE : OBJ_BIGNUM_POS_ONE])
+            special_objects[(neg_p) ? OBJ_BIGNUM_NEG_ONE : OBJ_BIGNUM_POS_ONE])
 
 #define HD_LOW(digit) ((digit) & BIGNUM_HALF_DIGIT_MASK)
 #define HD_HIGH(digit) ((digit) >> BIGNUM_HALF_DIGIT_LENGTH)
@@ -100,11 +92,13 @@ typedef uint64_t bignum_utwodigit_type;
 #ifndef BIGNUM_DISABLE_ASSERTION_CHECKS
 
 #define BIGNUM_ASSERT(expression) \
-  {                               \
+  do {                            \
     if (!(expression))            \
       BIGNUM_EXCEPTION();         \
-  }
+  } while (0)
 
+#else
+#define BIGNUM_ASSERT(expression) ((void)0)
 #endif // not BIGNUM_DISABLE_ASSERTION_CHECKS
 
 }
