@@ -2,8 +2,8 @@
 ! Copyright (C) 2006, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien alien.accessors alien.data byte-arrays
-combinators destructors kernel libc math math.order math.private
-sequences sequences.private typed ;
+combinators destructors kernel libc locals math math.order
+math.private sequences sequences.private typed ;
 IN: io.buffers
 
 TUPLE: buffer
@@ -76,14 +76,50 @@ TYPED: buffer-write1 ( byte: fixnum buffer: buffer -- )
     [ [ ptr>> ] [ fill>> ] bi set-alien-unsigned-1 ]
     [ 1 swap buffer+ ] bi ; inline
 
-TYPED: buffer-find ( seps buffer: buffer -- n/f )
+<PRIVATE
+
+:: buffer-find-1 ( sep buffer -- n/f )
+    sep fixnum? [ sep 0 fixnum>= [ sep 255 fixnum<= ] [ f ] if ] [ f ] if [
+        buffer buffer-length :> len
+        len 0 fixnum> [
+            buffer buffer@ :> start
+            start sep len memchr [
+                alien-address start alien-address - >fixnum
+            ] [ f ] if*
+        ] [ f ] if
+    ] [ f ] if ; inline
+
+:: (buffer-find-2) ( sep0 sep1 ptr pos fill -- n/f )
+    pos fill fixnum< [
+        ptr pos alien-unsigned-1 :> b
+        b sep0 eq? b sep1 eq? or [ pos ] [
+            sep0 sep1 ptr pos 1 fixnum+fast fill (buffer-find-2)
+        ] if
+    ] [ f ] if ; inline recursive
+
+:: buffer-find-2 ( sep0 sep1 buffer -- n/f )
+    buffer pos>> :> pos
+    sep0 sep1 buffer ptr>> pos buffer fill>> (buffer-find-2)
+    [ pos fixnum-fast ] [ f ] if* ; inline
+
+: buffer-find-n ( seps buffer -- n/f )
     [
         swap [ [ pos>> ] [ fill>> ] [ ptr>> ] tri ] dip
         [ swap alien-unsigned-1 ] [ member-eq? ] bi-curry*
         compose find-integer-from
     ] [
-        [ pos>> - ] curry [ f ] if*
+        [ pos>> fixnum-fast ] curry [ f ] if*
     ] bi ; inline
+
+PRIVATE>
+
+TYPED: buffer-find ( seps buffer: buffer -- n/f )
+    over length {
+        { 0 [ 2drop f ] }
+        { 1 [ [ first-unsafe ] dip buffer-find-1 ] }
+        { 2 [ [ first2-unsafe ] dip buffer-find-2 ] }
+        [ drop buffer-find-n ]
+    } case ;
 
 <PRIVATE
 
@@ -92,11 +128,15 @@ TYPED: buffer-find ( seps buffer: buffer -- n/f )
 
 : finish-buffer-until ( buffer n -- byte-array sep/f )
     [
-        over buffer-read
+        dup 0 fixnum>
+        [ over buffer-read ]
+        [ drop B{ } ] if
         swap buffer-pop
     ] [
         [ buffer-length ] keep
-        buffer-read f
+        over 0 fixnum>
+        [ buffer-read ] [ 2drop B{ } ] if
+        f
     ] if* ; inline
 
 PRIVATE>
