@@ -561,7 +561,8 @@ void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
     } else {
       object* obj = (object*)ptr;
       visit_object(obj);
-      visit_object_code_block(obj);
+      if (Fixup::visits_code_blocks)
+        visit_object_code_block(obj);
     }
   }
 }
@@ -643,6 +644,8 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
   bool cached_is_callstack = false;
 
   const uint64_t mask_word = (uint64_t)mask * 0x0101010101010101ULL;
+  const uint64_t aging_mask_word =
+      (uint64_t)card_points_to_aging * 0x0101010101010101ULL;
 
   cell di = first_deck;
   while (di < last_deck) {
@@ -672,18 +675,25 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
 
       cell first_card = cards_per_deck * di;
       cell last_card = first_card + cards_per_deck;
+      bool deck_has_aging = false;
 
       // cards_per_deck (1024) is a multiple of 8; skip clean 8-card chunks.
       for (cell ci = first_card; ci < last_card; ci += 8) {
         uint64_t word;
         memcpy(&word, &cards[ci], sizeof(word));
-        if ((word & mask_word) == 0)
+        if ((word & mask_word) == 0) {
+          if (PreciseAging && (word & aging_mask_word) != 0)
+            deck_has_aging = true;
           continue;
+        }
 
         for (cell j = 0; j < 8; j++) {
           cell idx = ci + j;
-          if (!(cards[idx] & mask))
+          if (!(cards[idx] & mask)) {
+            if (PreciseAging && (cards[idx] & card_points_to_aging))
+              deck_has_aging = true;
             continue;
+          }
 
           if (!PreciseAging)
             cards[idx] &= ~unmask;
@@ -711,8 +721,14 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
                 visit_object_array(scan_start, scan_end);
               }
             }
-            if (PreciseAging)
-              cards[idx] = has_aging_ref ? card_points_to_aging : 0;
+            if (PreciseAging) {
+              if (has_aging_ref) {
+                cards[idx] = card_points_to_aging;
+                deck_has_aging = true;
+              } else {
+                cards[idx] = 0;
+              }
+            }
             continue;
           }
 
@@ -728,8 +744,11 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
           }
 
           if (!start) {
-            if (PreciseAging)
+            if (PreciseAging) {
               cards[idx] = 0;
+              if (!deck_has_aging)
+                decks[di] &= ~card_points_to_aging;
+            }
             // At end of generation, no need to scan more cards.
             return;
           }
@@ -780,15 +799,26 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
             start = gen->next_object_after(start);
           }
 
-          if (PreciseAging)
-            cards[idx] = has_aging_ref ? card_points_to_aging : 0;
+          if (PreciseAging) {
+            if (has_aging_ref) {
+              cards[idx] = card_points_to_aging;
+              deck_has_aging = true;
+            } else {
+              cards[idx] = 0;
+            }
+          }
 
           if (!start) {
+            if (PreciseAging && !deck_has_aging)
+              decks[di] &= ~card_points_to_aging;
             // At end of generation, no need to scan more cards.
             return;
           }
         }
       }
+
+      if (PreciseAging && !deck_has_aging)
+        decks[di] &= ~card_points_to_aging;
     }
     di++;
   }

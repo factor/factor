@@ -3,6 +3,8 @@
 namespace factor {
 
 struct full_collection_copier : no_fixup {
+  static const bool visits_code_blocks = true;
+
   tenured_space* tenured;
   code_heap* code;
   std::vector<cell> *mark_stack;

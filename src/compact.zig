@@ -654,7 +654,9 @@ pub fn compactPhase(gc: *GC) void {
     // Update code roots after code compaction (inline cache call sites)
     if (code_marks) |marks| {
         updateCodeRootsForCompaction(gc, marks);
+        marks.freeForwarding();
     }
+    tenured.marks.freeForwarding();
 
     // Update callback stubs after code compaction
     if (gc.vm.callbacks) |callback_heap| {

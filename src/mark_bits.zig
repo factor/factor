@@ -25,10 +25,6 @@ pub const MarkBits = struct {
         errdefer allocator.free(marked);
         @memset(marked, 0);
 
-        // Forwarding offsets are written sequentially in computeForwarding before
-        // any read, so skip eager zeroing here to avoid faulting pages at startup.
-        const forwarding = try allocator.alloc(Cell, cells_needed);
-
         return Self{
             .allocator = allocator,
             .start = start,
@@ -36,15 +32,21 @@ pub const MarkBits = struct {
             .end = start + size,
             .bits_size = cells_needed,
             .marked = marked,
-            .forwarding = forwarding,
+            .forwarding = &[_]Cell{},
         };
+    }
+
+    pub fn freeForwarding(self: *Self) void {
+        if (self.forwarding.len > 0) {
+            self.allocator.free(self.forwarding);
+            self.forwarding = &[_]Cell{};
+        }
     }
 
     pub fn deinit(self: *Self) void {
         self.allocator.free(self.marked);
-        self.allocator.free(self.forwarding);
+        self.freeForwarding();
         self.marked = &[_]Cell{};
-        self.forwarding = &[_]Cell{};
     }
 
     pub fn clearMarks(self: *Self) void {
@@ -175,6 +177,9 @@ pub const MarkBits = struct {
 
     // Must be called after marking phase and before compaction
     pub fn computeForwarding(self: *Self) void {
+        if (self.forwarding.len == 0) {
+            self.forwarding = self.allocator.alloc(Cell, self.bits_size) catch @panic("Out of memory in mark_bits");
+        }
         var accum: Cell = 0;
         for (0..self.bits_size) |index| {
             self.forwarding[index] = accum;
@@ -256,10 +261,16 @@ pub const MarkBits = struct {
     }
 };
 
-test "mark bits releases bitmap when forwarding allocation fails" {
-    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 1 });
-    try std.testing.expectError(error.OutOfMemory, MarkBits.init(failing.allocator(), 0x1000, 4096));
-    try std.testing.expectEqual(failing.allocated_bytes, failing.freed_bytes);
+test "mark bits allocates forwarding lazily and frees it" {
+    var mb = try MarkBits.init(std.testing.allocator, 0x1000, 4096);
+    defer mb.deinit();
+    try std.testing.expectEqual(@as(usize, 0), mb.forwarding.len);
+
+    mb.computeForwarding();
+    try std.testing.expectEqual(mb.bits_size, mb.forwarding.len);
+
+    mb.freeForwarding();
+    try std.testing.expectEqual(@as(usize, 0), mb.forwarding.len);
 }
 
 // Tests

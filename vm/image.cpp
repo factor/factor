@@ -26,8 +26,13 @@ vm_parameters::vm_parameters() {
 #endif
 
   code_size = 128;
-  young_size = sizeof(cell) / 4;
-  aging_size = sizeof(cell) / 2;
+#ifdef FACTOR_64
+  young_size = 4;
+  aging_size = 4;
+#else
+  young_size = 1;
+  aging_size = 2;
+#endif
   tenured_size = 24 * sizeof(cell);
 
   max_pic_size = 3;
@@ -109,7 +114,11 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
 
   if (h->data_size > std::numeric_limits<cell>::max() - h->data_size / 2)
     fatal_error("Data heap size overflow", h->data_size);
-  p->tenured_size = std::max(h->data_size + h->data_size / 2, p->tenured_size);
+  cell min_tenured = h->data_size + h->data_size / 2;
+  cell headroom = p->young_size + p->aging_size + deck_size;
+  if (h->data_size <= std::numeric_limits<cell>::max() - headroom)
+    min_tenured = std::max(min_tenured, h->data_size + headroom);
+  p->tenured_size = std::max(min_tenured, p->tenured_size);
 
   data_heap* d = new data_heap(&nursery, p->young_size, p->aging_size,
                                p->tenured_size, preferred_tenured_start,

@@ -17,9 +17,14 @@ struct mark_bits {
         start(start),
         bits_size(size / data_alignment / mark_bits_granularity),
         marked((cell*)calloc(bits_size, sizeof(cell))),
-        forwarding((cell*)calloc(bits_size, sizeof(cell))) {
-    if (!marked || !forwarding)
+        forwarding(NULL) {
+    if (!marked)
       fatal_error("Out of memory in mark_bits", bits_size * sizeof(cell));
+  }
+
+  void free_forwarding() {
+    free(forwarding);
+    forwarding = NULL;
   }
 
   ~mark_bits() {
@@ -90,6 +95,11 @@ struct mark_bits {
   // The eventual destination of a block after compaction is just the number
   // of marked blocks before it. Live blocks must be marked on entry.
   void compute_forwarding() {
+    if (!forwarding) {
+      forwarding = (cell*)malloc(bits_size * sizeof(cell));
+      if (!forwarding)
+        fatal_error("Out of memory in mark_bits", bits_size * sizeof(cell));
+    }
     cell accum = 0;
     for (cell index = 0; index < bits_size; index++) {
       forwarding[index] = accum;

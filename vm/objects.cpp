@@ -43,7 +43,8 @@ void factor_vm::primitive_set_slot() {
 
   cell* slot_ptr = &obj->slots()[slot];
   *slot_ptr = value;
-  write_barrier(slot_ptr);
+  if (!immediate_p(value))
+    write_barrier(slot_ptr);
 }
 
 // Allocates memory

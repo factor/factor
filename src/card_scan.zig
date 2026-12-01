@@ -88,6 +88,7 @@ pub fn scanCardsGenerationBounded(
     var last_obj_end: Cell = 0;
     var last_obj_slots_end: Cell = 0;
     const mask_word: u64 = @as(u64, mask) * 0x0101010101010101;
+    const aging_mask_word: u64 = @as(u64, write_barrier.card_points_to_aging) * 0x0101010101010101;
     const cards_ptr = cards.ptr;
     const decks_ptr = decks.ptr;
 
@@ -128,17 +129,24 @@ pub fn scanCardsGenerationBounded(
         const card_range_end = @min(deck_addr + vm_mod.deck_size, gen_end);
         const first_card = (card_range_start - heap_base) / vm_mod.card_size;
         const last_card = @min((card_range_end - heap_base + vm_mod.card_size - 1) / vm_mod.card_size, cards.len);
+        var deck_has_aging = false;
 
         var ci = first_card;
         while (ci < last_card) {
             if (ci + 8 <= last_card) {
                 const word = std.mem.readInt(u64, cards_ptr[ci..][0..8], .little);
                 if ((word & mask_word) == 0) {
+                    if (comptime precise_aging) {
+                        if ((word & aging_mask_word) != 0) deck_has_aging = true;
+                    }
                     ci += 8;
                     continue;
                 }
             }
             if ((cards_ptr[ci] & mask) == 0) {
+                if (comptime precise_aging) {
+                    if ((cards_ptr[ci] & write_barrier.card_points_to_aging) != 0) deck_has_aging = true;
+                }
                 ci += 1;
                 continue;
             }
@@ -180,7 +188,12 @@ pub fn scanCardsGenerationBounded(
                     break;
                 }
                 if (comptime precise_aging) {
-                    cards_ptr[ci] = if (has_aging_ref) write_barrier.card_points_to_aging else 0;
+                    if (has_aging_ref) {
+                        cards_ptr[ci] = write_barrier.card_points_to_aging;
+                        deck_has_aging = true;
+                    } else {
+                        cards_ptr[ci] = 0;
+                    }
                 }
                 ci += 1;
                 continue;
@@ -210,7 +223,12 @@ pub fn scanCardsGenerationBounded(
             }
 
             if (comptime precise_aging) {
-                cards_ptr[ci] = if (result.has_aging_ref) write_barrier.card_points_to_aging else 0;
+                if (result.has_aging_ref) {
+                    cards_ptr[ci] = write_barrier.card_points_to_aging;
+                    deck_has_aging = true;
+                } else {
+                    cards_ptr[ci] = 0;
+                }
             }
             ci += 1;
         }
@@ -218,6 +236,11 @@ pub fn scanCardsGenerationBounded(
         if (destination.allocation_failed) {
             deck_byte_ptr.* = saved_deck;
             break;
+        }
+        if (comptime precise_aging) {
+            if (deck_fully_inside and !deck_has_aging) {
+                deck_byte_ptr.* &= ~write_barrier.card_points_to_aging;
+            }
         }
         di += 1;
     }

@@ -151,6 +151,9 @@ void factor_vm::collect_compact_impl() {
 
   update_code_roots_for_compaction();
 
+  data_forwarding_map->free_forwarding();
+  code_forwarding_map->free_forwarding();
+
   // Each callback has a relocation with a pointer to a code block in
   // the code heap. Since the code heap has now been compacted, those
   // pointers are invalid and we need to update them.
