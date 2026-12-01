@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors alien byte-arrays kernel math parser
+USING: accessors alien byte-arrays kernel kernel.private math parser
 prettyprint.custom sequences sequences.private ;
 IN: nibble-arrays
 
@@ -26,23 +26,23 @@ CONSTANT: nibble 0b1111
     bitor ; inline
 
 : nibble@ ( n nibble-array -- shift n' byte-array )
-    [ >fixnum byte/nibble ] [ underlying>> ] bi* ; inline
+    [ { integer-array-capacity } declare integer>fixnum byte/nibble ] [ underlying>> ] bi* ; inline
 
 PRIVATE>
 
 ERROR: bad-array-length n ;
 
 : <nibble-array> ( n -- nibble-array )
-    dup 0 < [ bad-array-length ] when
+    dup integer-array-capacity? [ bad-array-length ] unless
     dup nibbles>bytes <byte-array> nibble-array boa ; inline
 
-M: nibble-array length length>> ;
+M: nibble-array length length>> ; inline
 
 M: nibble-array nth-unsafe
-    nibble@ nth-unsafe get-nibble ;
+    nibble@ nth-unsafe get-nibble ; inline
 
 M: nibble-array set-nth-unsafe
-    nibble@ [ nth-unsafe set-nibble ] 2keep set-nth-unsafe ;
+    nibble@ [ nth-unsafe set-nibble ] 2keep set-nth-unsafe ; inline
 
 M: nibble-array clone
     [ length>> ] [ underlying>> clone ] bi nibble-array boa ;
