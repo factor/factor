@@ -36,8 +36,10 @@ M: secure (accept)
     [ dupd wait-for-fd (shutdown) ] [ drop ] if* ;
 
 M: ssl-handle shutdown
-    dup connected>> [
-        f >>connected [ (shutdown) ] with-timeout
-    ] [ drop ] if ;
+    [
+        dup connected>> [
+            f >>connected [ (shutdown) ] with-timeout
+        ] [ drop ] if
+    ] unless-disposed ;
 
 M: unix non-ssl-socket? fd? ;

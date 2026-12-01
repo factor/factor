@@ -1,6 +1,6 @@
-USING: arrays combinators destructors grouping io io.directories
+USING: arrays combinators continuations destructors grouping io io.directories
 io.encodings.ascii io.encodings.binary io.encodings.utf8
-io.files io.files.info io.files.unique io.launcher io.pathnames
+io.files io.files.info io.files.links io.files.unique io.launcher io.pathnames
 kernel math namespaces sequences sorting splitting
 splitting.monotonic strings system tools.test ;
 
@@ -323,3 +323,36 @@ splitting.monotonic strings system tools.test ;
         } cleave
     ] with-test-file
 ] unit-test
+
+! copy-file to same path must not truncate; missing source must not clobber destination
+{ "keep-me" "existing" } [
+    [
+        "keep-me" "same.txt" utf8 set-file-contents
+        "same.txt" "same.txt" copy-file
+        "same.txt" utf8 file-contents
+        "existing" "dest.txt" utf8 set-file-contents
+        [ "does-not-exist.txt" "dest.txt" copy-file ] [ drop ] recover
+        "dest.txt" utf8 file-contents
+    ] with-test-directory
+] unit-test
+
+! copy-tree must preserve empty subdirectories
+{ t } [
+    [
+        "src-empty/sub/empty" make-directories
+        "src-empty" "dst-empty" copy-tree
+        "dst-empty/sub/empty" file-exists?
+    ] with-test-directory
+] unit-test
+
+os unix? [
+    ! ?link-info and ?delete-tree must handle dangling symlinks
+    { t f } [
+        [
+            "no-such-target" "dangling-link" make-link
+            "dangling-link" ?link-info symbolic-link?
+            "dangling-link" ?delete-tree
+            "dangling-link" ?link-info >boolean
+        ] with-test-directory
+    ] unit-test
+] when

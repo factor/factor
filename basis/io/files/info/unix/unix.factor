@@ -107,7 +107,7 @@ M: unix stat>type
     normalize-path file-status st_mode>> ;
 
 : chmod-set-bit ( path mask ? -- )
-    [ dup stat-mode ] 2dip
+    [ normalize-path dup stat-mode ] 2dip
     [ bitor ] [ unmask ] if [ chmod ] unix-system-call drop ;
 
 GENERIC#: file-mode? 1 ( obj mask -- ? )
@@ -287,7 +287,7 @@ PRIVATE>
 
 : access? ( path mode -- ? )
     [ normalize-path ] [ access ] bi* 0 < [
-        errno EACCES = [ f ] [ throw-errno ] if
+        errno { EACCES EROFS ETXTBSY } member? [ f ] [ throw-errno ] if
     ] [ t ] if ;
 
 PRIVATE>

@@ -91,7 +91,7 @@ M: secure (client)
     [
         [ call-next-method [ [ |dispose ] bi@ ] dip ] keep
         secure-hostname
-        dup [ pick handle>> check-certificate ] [ drop ] if
+        pick handle>> check-certificate
     ] with-destructors ;
 
 PRIVATE>
@@ -120,8 +120,7 @@ ERROR: upgrade-on-non-socket ;
 
 M: upgrade-on-non-socket summary
     drop
-    "send-secure-handshake can only be used if input-stream and" print
-    "output-stream are a socket" ;
+    "send-secure-handshake can only be used if input-stream and output-stream are a socket" ;
 
 ERROR: upgrade-buffers-full ;
 

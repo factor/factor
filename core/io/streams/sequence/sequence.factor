@@ -13,7 +13,7 @@ SLOT: i
     [ i>> ] [ underlying>> ] bi ; inline
 
 : sequence-read1 ( stream -- elt/f )
-    dup >sequence-stream< dupd ?nth [ 1 + swap i<< ] dip ; inline
+    dup >sequence-stream< dupd ?nth dup [ [ 1 + swap i<< ] dip ] [ 2nip ] if ; inline
 
 <PRIVATE
 

@@ -1,8 +1,8 @@
 ! Copyright (C) 2008 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.c-types alien.data combinators
-destructors io.backend.unix libc kernel locals math.bitwise sequences
-specialized-arrays unix unix.kqueue unix.time assocs
+destructors io.backend.unix libc kernel locals math math.bitwise sequences
+specialized-arrays unix unix.ffi unix.kqueue unix.time assocs
 io.backend.unix.multiplexers classes.struct literals ;
 SPECIALIZED-ARRAY: kevent
 IN: io.backend.unix.multiplexers.kqueue
@@ -14,12 +14,15 @@ TUPLE: kqueue-mx < mx events signals ;
 CONSTANT: max-events 256
 
 : <kqueue-mx> ( -- mx )
-    kqueue-mx new-mx
-        kqueue dup io-error >>fd
-        H{ } clone >>signals
-        max-events \ kevent <c-array> >>events ;
+    [
+        kqueue-mx new-mx |dispose
+            kqueue dup io-error
+            dup F_SETFD FD_CLOEXEC [ fcntl ] unix-system-call drop >>fd
+            H{ } clone >>signals
+            max-events \ kevent <c-array> >>events
+    ] with-destructors ;
 
-M: kqueue-mx dispose* fd>> close-file ;
+M: kqueue-mx dispose* fd>> [ close-file ] when* ;
 
 : make-kevent ( fd filter flags -- event )
     \ kevent new
@@ -30,6 +33,11 @@ M: kqueue-mx dispose* fd>> close-file ;
 : register-kevent ( kevent mx -- )
     ! The changelist has already been applied if kevent returns EINTR (#505).
     fd>> swap 1 f 0 f [ kevent-func ] unix-system-call-allow-eintr drop ;
+
+: unregister-kevent ( kevent mx -- )
+    fd>> swap 1 f 0 f kevent-func 0 < [
+        errno { EINTR ENOENT EBADF } member? [ throw-errno ] unless
+    ] when ;
 
 M:: kqueue-mx add-signal-callback ( quot signal mx -- supported? )
     mx signals>> [ ] [ H{ } clone dup mx signals<< ] if* :> callbacks
@@ -58,7 +66,7 @@ M: kqueue-mx remove-input-callbacks
     2dup reads>> key? [
         [ call-next-method ] [
             [ EVFILT_READ EV_DELETE make-kevent ] dip
-            register-kevent
+            unregister-kevent
         ] 2bi
     ] [ 2drop f ] if ;
 
@@ -66,7 +74,7 @@ M: kqueue-mx remove-output-callbacks
     2dup writes>> key? [
         [ call-next-method ] [
             [ EVFILT_WRITE EV_DELETE make-kevent ] dip
-            register-kevent
+            unregister-kevent
         ] 2bi
     ] [ 2drop f ] if ;
 

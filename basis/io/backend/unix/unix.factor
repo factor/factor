@@ -22,6 +22,12 @@ TUPLE: fd < disposable fd ;
         dup fd>> F_SETFD FD_CLOEXEC [ fcntl ] unix-system-call drop
     ] with-destructors ;
 
+: init-nonblocking-fd ( fd -- fd )
+    [
+        |dispose
+        dup fd>> F_SETFD FD_CLOEXEC [ fcntl ] unix-system-call drop
+    ] with-destructors ;
+
 : <fd> ( n -- fd )
     fd new-disposable swap >>fd ;
 
@@ -57,11 +63,14 @@ M: unix seek-handle
     [ fd>> swap ] dip [ lseek ] unix-system-call drop ;
 
 M: unix can-seek-handle?
-    fd>> 0 SEEK_CUR lseek -1 = not ;
+    handle-fd 0 SEEK_CUR lseek -1 = not ;
 
 M: unix handle-length
-    fd>> \ stat new [ fstat -1 = not ] keep
-    swap [ st_size>> ] [ drop f ] if ;
+    handle-fd \ stat new [ fstat -1 = not ] keep
+    swap [
+        dup st_mode>> S_IFMT bitand S_IFREG =
+        [ st_size>> ] [ drop f ] if
+    ] [ drop f ] if ;
 
 ERROR: io-timeout ;
 
@@ -93,8 +102,11 @@ M: fd refill
 
 M: unix (wait-to-read)
     dup
-    dup handle>> check-disposed refill dup
-    [ dupd wait-for-port (wait-to-read) ] [ 2drop ] if ;
+    dup handle>> check-disposed refill dup [
+        dup +retry+ eq?
+        [ drop (wait-to-read) ]
+        [ dupd wait-for-port (wait-to-read) ] if
+    ] [ 2drop ] if ;
 
 ! Writers
 M: fd drain
@@ -102,7 +114,7 @@ M: fd drain
     over [ buffer@ ] [ buffer-length ] bi write
     { fixnum } declare dup 0 >= [
         over buffer-consume
-        buffer-empty? f +output+ ?
+        buffer-empty? f +retry+ ?
     ] [
         errno {
             { EINTR [ 2drop +retry+ ] }
@@ -114,8 +126,9 @@ M: fd drain
 
 M: unix (wait-to-write)
     dup
-    dup handle>> check-disposed drain
-    [ wait-for-port ] [ drop ] if* ;
+    dup handle>> check-disposed drain [
+        dup +retry+ eq? [ 2drop ] [ wait-for-port ] if
+    ] [ drop ] if* ;
 
 M: unix io-multiplex
     mx get-global wait-for-events ;
@@ -141,22 +154,31 @@ M: stdin dispose*
 
 : wait-for-stdin ( stdin -- size )
     [ control>> CHAR: X over io:stream-write1 io:stream-flush ]
-    [ size>> ssize_t swap stream-read-c-ptr ]
+    [ size>> ssize_t heap-size swap io:stream-read dup [ ssize_t deref ] [ drop 0 ] if ]
     bi ;
 
 :: refill-stdin ( buffer stdin size -- )
-    stdin data>> handle-fd buffer buffer-end size read
-    dup 0 < [
-        drop
-        errno EINTR = [
-            buffer stdin size refill-stdin
+    size 0 > [
+        size buffer buffer-capacity > [ "Error reading stdin pipe" throw ] when
+        stdin data>> handle-fd buffer buffer-end size read
+        dup 0 < [
+            drop
+            errno EINTR = [
+                buffer stdin size refill-stdin
+            ] [
+                throw-errno
+            ] if
         ] [
-            throw-errno
+            dup zero? [
+                drop "Error reading stdin pipe" throw
+            ] [
+                dup buffer buffer+
+                size swap - dup 0 > [
+                    buffer stdin rot refill-stdin
+                ] [ drop ] if
+            ] if
         ] if
-    ] [
-        size = [ "Error reading stdin pipe" throw ] unless
-        size buffer buffer+
-    ] if ;
+    ] when ;
 
 M: stdin refill
     '[
@@ -166,11 +188,11 @@ M: stdin refill
 M: stdin cancel-operation
     [ size>> ] [ control>> ] bi [ cancel-operation ] bi@ ;
 
-: control-write-fd ( -- fd ) &: control_write uint deref ;
+: control-write-fd ( -- fd ) &: control_write int deref ;
 
-: size-read-fd ( -- fd ) &: size_read uint deref ;
+: size-read-fd ( -- fd ) &: size_read int deref ;
 
-: data-read-fd ( -- fd ) &: stdin_read uint deref ;
+: data-read-fd ( -- fd ) &: stdin_read int deref ;
 
 : <stdin> ( -- stdin )
     stdin new-disposable

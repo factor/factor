@@ -62,15 +62,23 @@ PRIVATE>
     prefix suffixes unique-files :> paths
     [ paths quot call ] [ paths [ ?delete-file ] each ] finally ; inline
 
-: safe-overwrite-file ( ..a original-path quot: ( ..a empty-path -- ..b ) -- ..b )
-    [ "" "" ] dip '[
-        [ nip @ ] [ swap move-file-atomically ] 2bi
-    ] cleanup-unique-file ; inline
+:: safe-overwrite-file ( ..a original-path quot: ( ..a empty-path -- ..b ) -- ..b )
+    original-path normalize-path :> target
+    target parent-directory [
+        "" "" [
+            [ quot call ] [ target move-file-atomically ] bi
+        ] cleanup-unique-file
+    ] with-directory ; inline
 
-: safe-replace-file ( ..a original-path quot: ( ..a copy-path -- ..b ) -- ..b )
-    [ "" "" ] dip '[
-        [ copy-file ] [ nip @ ] [ swap move-file-atomically ] 2tri
-    ] cleanup-unique-file ; inline
+:: safe-replace-file ( ..a original-path quot: ( ..a copy-path -- ..b ) -- ..b )
+    original-path normalize-path :> target
+    target parent-directory [
+        "" "" [
+            [ target swap copy-file ]
+            [ quot call ]
+            [ target move-file-atomically ] tri
+        ] cleanup-unique-file
+    ] with-directory ; inline
 
 : unique-directory ( -- path )
     [

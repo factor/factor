@@ -1,7 +1,7 @@
 ! Copyright (C) 2008 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.c-types alien.syntax classes.struct kernel
-math sequences system unix.types vocabs ;
+math math.order sequences system unix.types vocabs ;
 IN: unix.time
 
 ! Platform typedefs may be pending refresh while unix.types is already loaded.
@@ -21,13 +21,13 @@ STRUCT: timespec
         swap >>sec ; inline
 
 : make-timeval ( us -- timeval )
-    [ timeval new ] dip [
-        1000000 /mod [ >>sec ] [ >>usec ] bi*
+    [ timeval new ] dip 0 max [
+        1000000 /mod [ 0x7fffffff min >>sec ] [ >>usec ] bi*
     ] unless-zero ;
 
 : make-timespec ( nanos -- timespec )
-    [ timespec new ] dip [
-        1000000000 /mod [ >>sec ] [ >>nsec ] bi*
+    [ timespec new ] dip 0 max [
+        1000000000 /mod [ 0x7fffffff min >>sec ] [ >>nsec ] bi*
     ] unless-zero ;
 
 STRUCT: timezone

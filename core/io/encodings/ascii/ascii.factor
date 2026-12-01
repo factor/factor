@@ -1,6 +1,6 @@
 ! Copyright (C) 2008 Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors io io.encodings io.encodings.private kernel
+USING: accessors byte-arrays io io.encodings io.encodings.private kernel
 math sequences strings ;
 IN: io.encodings.ascii
 
@@ -34,4 +34,13 @@ M: ascii decode-char
         dup 127 <= [ >fixnum ] [ drop replacement-char ] if
     ] when ; inline
 
-M: ascii decode-until (decode-until) ;
+M: ascii decode-until
+    pick all-ascii-seps? [
+        drop stream-read-until
+        [ dup [ B{ } like byte-array>string-fast ] when ] dip
+    ] [
+        (decode-until)
+    ] if ;
+
+M: ascii decode-contents
+    drop stream-contents* dup [ B{ } like byte-array>string-fast ] [ drop "" ] if ;

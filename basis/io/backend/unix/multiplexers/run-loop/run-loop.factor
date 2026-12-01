@@ -31,5 +31,16 @@ M: run-loop-mx add-signal-callback kqueue-mx>> add-signal-callback ;
 M: run-loop-mx remove-input-callbacks kqueue-mx>> remove-input-callbacks ;
 M: run-loop-mx remove-output-callbacks kqueue-mx>> remove-output-callbacks ;
 
+<PRIVATE
+
+CONSTANT: max-run-loop-drain 64
+
+: (wait-for-events) ( nanos remaining -- )
+    swap run-one-iteration [
+        1 - dup 0 > [ 0 swap (wait-for-events) ] [ drop ] if
+    ] [ drop ] if ;
+
+PRIVATE>
+
 M: run-loop-mx wait-for-events
-    swap run-one-iteration [ 0 swap wait-for-events ] [ drop ] if ;
+    drop max-run-loop-drain (wait-for-events) ;

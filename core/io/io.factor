@@ -194,7 +194,7 @@ CONSTANT: default-block-size 65536
     input-stream get stream-contents ; inline
 
 : stream-copy* ( in out -- )
-    '[ _ stream-write ] each-stream-block ; inline
+    '[ _ stream-write ] each-stream-block-slice ; inline
 
 : stream-copy ( in out -- )
     '[ _ [ stream-copy* ] with-disposal ] with-disposal ; inline

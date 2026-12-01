@@ -10,6 +10,8 @@ os unix? [
 
 { T{ inet4 f f 0 } } [ f 0 <inet4> ] unit-test
 { T{ inet6 f f 0 1 } } [ f 1 <inet6> ] unit-test
+[ "" 0 <inet4> make-sockaddr drop ] must-not-fail
+[ "" 0 <inet4> make-sockaddr-outgoing drop ] must-not-fail
 
 { T{ inet f "google.com" f } } [ "google.com" f <inet> ] unit-test
 

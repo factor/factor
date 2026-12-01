@@ -3,7 +3,7 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: alien alien.c-types alien.destructors alien.libraries
 alien.parser alien.syntax classes.struct
-combinators kernel layouts literals namespaces openssl.libcrypto
+combinators kernel layouts literals memoize namespaces openssl.libcrypto
 sequences system words ;
 IN: openssl.libssl
 
@@ -99,6 +99,7 @@ CONSTANT: SSL_CTRL_SET_TLSEXT_TICKET_KEY_CB               72
 CONSTANT: SSL_CTRL_SET_TLS_EXT_SRP_USERNAME_CB            75
 CONSTANT: SSL_CTRL_SET_SRP_VERIFY_PARAM_CB                76
 CONSTANT: SSL_CTRL_SET_SRP_GIVE_CLIENT_PWD_CB             77
+CONSTANT: SSL_CTRL_CLEAR_OPTIONS                          77
 CONSTANT: SSL_CTRL_SET_SRP_ARG                            78
 CONSTANT: SSL_CTRL_SET_TLS_EXT_SRP_USERNAME               79
 CONSTANT: SSL_CTRL_SET_TLS_EXT_SRP_STRENGTH               80
@@ -589,11 +590,18 @@ FUNCTION: X509* SSL_get_peer_certificate ( SSL* ssl )
 FUNCTION: X509* SSL_get0_peer_certificate ( SSL* ssl )
 FUNCTION: X509* SSL_get1_peer_certificate ( SSL* ssl )
 
+CONSTANT: SSL_MODE_ENABLE_PARTIAL_WRITE        0x00000001
+CONSTANT: SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER  0x00000002
+
+MEMO: has-get1-peer-certificate? ( -- ? )
+    "SSL_get1_peer_certificate" "libssl" dlsym? ;
+
 : get-ssl-peer-certificate ( ssl -- x509 )
-    "SSL_get1_peer_certificate" "libssl" library-dll dlsym
+    has-get1-peer-certificate?
     [ SSL_get1_peer_certificate ] [ SSL_get_peer_certificate ] if ; inline
 
 FUNCTION: int SSL_set_cipher_list ( SSL* ssl, c-string str )
+FUNCTION: int SSL_CTX_set_cipher_list ( SSL_CTX* ctx, c-string str )
 FUNCTION: int SSL_use_RSAPrivateKey_file ( SSL* ssl, c-string str, int type )
 FUNCTION: int SSL_use_certificate_file ( SSL* ssl, c-string str, int type )
 
@@ -724,6 +732,25 @@ void** data, uint* len )
 : SSL_CTX_set_session_cache_mode ( ctx mode -- n )
     [ SSL_CTRL_SET_SESS_CACHE_MODE ] dip f SSL_CTX_ctrl ;
 
+: SSL_CTX_set_mode ( ctx mode -- mode' )
+    [ SSL_CTRL_MODE ] dip f SSL_CTX_ctrl ;
+
+MEMO: has-ctx-set-options? ( -- ? )
+    "SSL_CTX_set_options" "libssl" dlsym? ;
+
+MEMO: has-ctx-clear-options? ( -- ? )
+    "SSL_CTX_clear_options" "libssl" dlsym? ;
+
+: ctx-set-options ( ctx options -- options' )
+    has-ctx-set-options?
+    [ SSL_CTX_set_options ]
+    [ [ SSL_CTRL_OPTIONS ] dip f SSL_CTX_ctrl ] if ;
+
+: ctx-clear-options ( ctx options -- options' )
+    has-ctx-clear-options?
+    [ SSL_CTX_clear_options ]
+    [ [ SSL_CTRL_CLEAR_OPTIONS ] dip f SSL_CTX_ctrl ] if ;
+
 ! ===============================================
 ! x509_vfy.h
 ! ===============================================
@@ -823,6 +850,9 @@ FUNCTION: void* OPENSSL_sk_value ( _STACK* s, int v )
 ! ------------------------------------------------------------------------------
 FUNCTION: int sk_num ( _STACK* s )
 FUNCTION: void* sk_value ( _STACK* s, int v )
+
+MEMO: has-openssl-sk? ( -- ? )
+    "OPENSSL_sk_num" "libcrypto" dlsym? ;
 
 ! ------------------------------------------------------------------------------
 

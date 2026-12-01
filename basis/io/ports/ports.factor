@@ -73,11 +73,11 @@ M: input-port stream-read1
 PRIVATE>
 
 M: input-port stream-read-partial-unsafe
-    [ c-ptr check-instance swap ] dip prepare-read read-step
+    [ >c-ptr swap ] dip prepare-read read-step
     [ swap [ memcpy ] keep ] [ 2drop 0 ] if* ;
 
 M: input-port stream-read-unsafe
-    [ c-ptr check-instance swap ] dip prepare-read 0 read-loop ;
+    [ >c-ptr swap ] dip prepare-read 0 read-loop ;
 
 <PRIVATE
 
@@ -201,8 +201,8 @@ PRIVATE>
 M: input-port stream-seek
     check-disposed
     do-seek-relative
-    [ buffer>> 0 swap buffer-reset ]
-    [ handle>> seek-handle ] bi ;
+    [ handle>> seek-handle ]
+    [ buffer>> 0 swap buffer-reset ] bi ;
 
 M: output-port stream-seek
     check-disposed
@@ -211,10 +211,10 @@ M: output-port stream-seek
     [ handle>> seek-handle ] bi ;
 
 M: buffered-port stream-seekable?
-    handle>> can-seek-handle? ;
+    check-disposed handle>> can-seek-handle? ;
 
 M: buffered-port stream-length
-    handle>> handle-length [ f ] when-zero ;
+    check-disposed handle>> handle-length [ f ] when-zero ;
 
 GENERIC: shutdown ( handle -- )
 

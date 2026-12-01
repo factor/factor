@@ -1,7 +1,8 @@
 ! Copyright (C) 2006, 2008 Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors combinators io io.encodings
-io.encodings.private kernel math math.order sequences strings ;
+USING: accessors byte-arrays combinators io io.encodings
+io.encodings.private kernel kernel.private math math.order math.private
+sequences sequences.private strings strings.private ;
 IN: io.encodings.utf8
 
 ! Decoding UTF-8
@@ -14,9 +15,11 @@ SINGLETON: utf8
     dup [ -6 shift 0b10 number= ] when ; inline
 
 : append-nums ( stream byte -- stream char )
-    over stream-read1 dup starts-2?
-    [ [ 6 shift ] dip 0b111111 bitand bitor ]
-    [ 2drop replacement-char ] if ; inline
+    dup replacement-char eq? [
+        over stream-read1 dup starts-2?
+        [ [ 6 shift ] dip 0b111111 bitand bitor ]
+        [ 2drop replacement-char ] if
+    ] unless ; inline
 
 : minimum-code-point ( char minimum -- char )
     over > [ drop replacement-char ] when ; inline
@@ -24,13 +27,17 @@ SINGLETON: utf8
 : maximum-code-point ( char maximum -- char )
     over < [ drop replacement-char ] when ; inline
 
+: reject-surrogates ( char -- char )
+    dup 0xD800 0xDFFF between? [ drop replacement-char ] when ; inline
+
 : double ( stream byte -- stream char )
     0b11111 bitand append-nums
     0x80 minimum-code-point ; inline
 
 : triple ( stream byte -- stream char )
     0b1111 bitand append-nums append-nums
-    0x800 minimum-code-point ; inline
+    0x800 minimum-code-point
+    reject-surrogates ; inline
 
 : quadruple ( stream byte -- stream char )
     0b111 bitand append-nums append-nums append-nums
@@ -50,10 +57,82 @@ SINGLETON: utf8
 : decode-utf8 ( stream -- char/f )
     dup stream-read1 dup [ begin-utf8 ] when nip ; inline
 
+: next-utf8-byte ( i ba -- i' byte/f )
+    2dup length fixnum< [
+        [ drop 1 fixnum+fast ] [ nth-unsafe ] 2bi
+    ] [
+        drop f
+    ] if ; inline
+
+: append-utf8-byte ( ba i char -- ba i' char' )
+    dup replacement-char eq? [
+        [ over next-utf8-byte ] dip swap
+        dup starts-2? [
+            [ 6 fixnum-shift-fast ] dip 0b111111 fixnum-bitand fixnum-bitor
+        ] [
+            2drop replacement-char
+        ] if
+    ] unless ; inline
+
+: utf8-bytes-double ( ba i byte -- ba i' char )
+    0b11111 fixnum-bitand append-utf8-byte
+    0x80 minimum-code-point ; inline
+
+: utf8-bytes-triple ( ba i byte -- ba i' char )
+    0b1111 fixnum-bitand append-utf8-byte append-utf8-byte
+    0x800 minimum-code-point
+    reject-surrogates ; inline
+
+: utf8-bytes-quadruple ( ba i byte -- ba i' char )
+    0b111 fixnum-bitand append-utf8-byte append-utf8-byte append-utf8-byte
+    0x10000 minimum-code-point
+    0x10FFFF maximum-code-point ; inline
+
+: utf8-bytes-char ( ba i byte -- ba i' char )
+    dup 127 fixnum> [
+        {
+            { [ dup -5 fixnum-shift-fast 0b110 eq? ] [ utf8-bytes-double ] }
+            { [ dup -4 fixnum-shift-fast 0b1110 eq? ] [ utf8-bytes-triple ] }
+            { [ dup -3 fixnum-shift-fast 0b11110 eq? ] [ utf8-bytes-quadruple ] }
+            [ drop replacement-char ]
+        } cond
+    ] when ; inline
+
+: (utf8-decode-tail) ( str j ba i -- j' )
+    over next-utf8-byte [
+        utf8-bytes-char -rot
+        [ rot swapd [ set-string-nth ] 2keep swap 1 fixnum+fast ] 2dip
+        (utf8-decode-tail)
+    ] [ 2drop nip ] if* ; inline recursive
+
+: utf8-ascii-prefix ( n ba str -- i/f )
+    '[
+        dup _ nth-unsafe dup 127 fixnum<=
+        [ swap _ set-string-nth-fast f ]
+        [ 2drop t ] if
+    ] find-integer ; inline
+
+: utf8-bytes>string ( byte-array -- string )
+    { byte-array } declare
+    dup length 0 <string>
+    2dup [ dup length swap ] dip utf8-ascii-prefix [
+        over [ [ swap ] dip dup -rot (utf8-decode-tail) ] dip resize-string
+    ] [ nip ] if*
+    dup reset-string-hashcode ;
+
 M: utf8 decode-char
     drop decode-utf8 ; inline
 
-M: utf8 decode-until (decode-until) ;
+M: utf8 decode-until
+    pick all-ascii-seps? [
+        drop stream-read-until
+        [ dup [ B{ } like utf8-bytes>string ] when ] dip
+    ] [
+        (decode-until)
+    ] if ;
+
+M: utf8 decode-contents
+    drop stream-contents* dup [ B{ } like utf8-bytes>string ] [ drop "" ] if ;
 
 ! Encoding UTF-8
 
@@ -120,6 +199,9 @@ PRIVATE>
 TUPLE: utf8-bom bom? ;
 
 : utf8-bom ( -- utf8-bom ) f \ utf8-bom boa ;
+
+M: utf8-bom <decoder>
+    clone f decoder boa ;
 
 M:: utf8-bom decode-char ( stream encoding -- char/f )
     stream utf8 decode-char encoding bom?>> [

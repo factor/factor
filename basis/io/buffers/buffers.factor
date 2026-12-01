@@ -45,7 +45,7 @@ TYPED: buffer@ ( buffer: buffer -- alien )
     [ pos>> ] [ ptr>> ] bi <displaced-alien> ; inline
 
 TYPED: buffer-read-unsafe ( n: fixnum buffer: buffer -- n ptr )
-    [ buffer-length min ] keep
+    [ 0 max ] dip [ buffer-length min ] keep
     [ buffer@ ] [ buffer-consume ] 2bi ; inline
 
 TYPED: buffer-read ( n: fixnum buffer: buffer -- byte-array )

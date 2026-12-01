@@ -2,8 +2,8 @@
 ! Copyright (C) 2009 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors combinators destructors io io.encodings
-io.files io.files.info kernel math math.order namespaces
-sequences ;
+io.files io.files.info io.private io.timeouts kernel locals math
+math.order namespaces sbufs sequences ;
 IN: io.streams.limited
 
 TUPLE: limited-stream stream count limit current start stop ;
@@ -16,9 +16,11 @@ INSTANCE: limited-stream input-stream
         0 >>count ;
 
 : <limited-file-reader> ( path encoding -- stream' )
-    [ <file-reader> ]
-    [ drop file-info size>> ] 2bi
-    <limited-stream> ;
+    [
+        [ <file-reader> |dispose ]
+        [ drop file-info size>> ] 2bi
+        <limited-stream>
+    ] with-destructors ;
 
 GENERIC#: limit-stream 1 ( stream limit -- stream' )
 
@@ -43,23 +45,6 @@ ERROR: limit-exceeded n stream ;
 
 <PRIVATE
 
-: adjust-current-limit ( n stream -- n' stream )
-    2dup [ + ] change-current
-    [ current>> ] [ stop>> ] bi >
-    [
-        dup [ current>> ] [ stop>> ] bi -
-        '[ _ - ] dip
-    ] when ; inline
-
-: adjust-count-limit ( n stream -- n' stream )
-    2dup [ + ] change-count
-    [ count>> ] [ limit>> ] bi >
-    [
-        dup [ count>> ] [ limit>> ] bi -
-        '[ _ - ] dip
-        dup limit>> >>count
-    ] when ; inline
-
 : check-count-bounds ( n stream -- n stream )
     dup [ count>> ] [ limit>> ] bi >
     [ limit-exceeded ] when ;
@@ -68,26 +53,39 @@ ERROR: limit-exceeded n stream ;
     dup [ current>> ] [ start>> ] bi <
     [ limit-exceeded ] when ;
 
-: adjust-limited-read ( n stream -- n stream )
-    dup start>> [
-        check-current-bounds adjust-current-limit
+:: limited-read-budget ( n stream -- n' stream )
+    n stream dup start>> [
+        check-current-bounds
+        [ stop>> ] [ current>> ] bi -
     ] [
-        check-count-bounds adjust-count-limit
-    ] if ;
+        check-count-bounds
+        [ limit>> ] [ count>> ] bi -
+    ] if 0 max [ 0 max ] dip min stream ; inline
 
-: maybe-read ( n limited-stream quot: ( n stream -- seq/f ) -- seq/f )
-    [ adjust-limited-read ] dip
-    pick 0 <= [ 3drop f ] [ [ stream>> ] dip call ] if ; inline
+:: advance-limited-read ( actual stream -- )
+    actual 0 > [
+        stream start>> [
+            stream [ actual + ] change-current drop
+        ] [
+            stream [ actual + ] change-count drop
+        ] if
+    ] when ; inline
 
 :: maybe-read-unsafe ( n buf limited-stream quot: ( n buf stream -- count ) -- count )
-    n limited-stream adjust-limited-read :> ( n' lstream' )
-    n' 0 <= [ 0 ] [ n' buf lstream' stream>> quot call ] if ; inline
+    n limited-stream limited-read-budget :> ( n' lstream' )
+    n' 0 <= [ 0 ] [
+        n' buf lstream' stream>> quot call
+        dup lstream' advance-limited-read
+    ] if ; inline
 
 PRIVATE>
 
-M: limited-stream stream-read1
-    1 swap
-    [ nip stream-read1 ] maybe-read ;
+M:: limited-stream stream-read1 ( stream -- elt/f )
+    1 stream limited-read-budget :> ( n' lstream' )
+    n' 0 <= [ f ] [
+        lstream' stream>> stream-read1
+        dup [ 1 lstream' advance-limited-read ] when
+    ] if ;
 
 M: limited-stream stream-read-unsafe
     [ stream-read-unsafe ] maybe-read-unsafe ;
@@ -105,11 +103,11 @@ M: limited-stream stream-read-partial-unsafe
         over [ push (read-until) ] [ drop ] if
     ] if ;
 
-:: limited-stream-seek ( n seek-type stream -- )
+:: (limited-seek-target) ( n seek-type stream -- target )
     seek-type {
-        { seek-absolute [ n stream current<< ] }
-        { seek-relative [ stream [ n + ] change-current drop ] }
-        { seek-end [ stream stop>> n - stream current<< ] }
+        { seek-absolute [ n ] }
+        { seek-relative [ stream current>> n + ] }
+        { seek-end [ stream stop>> n + ] }
         [ bad-seek-type ]
     } case ;
 
@@ -122,16 +120,22 @@ M: limited-stream stream-read-partial-unsafe
 
 PRIVATE>
 
-M: limited-stream stream-read-until
-    swap BV{ } clone (read-until) [ 2nip B{ } like ] dip ;
+M:: limited-stream stream-read-until ( seps stream -- seq/f sep/f )
+    stream seps
+    stream stream-element-type +byte+ eq? [ BV{ } clone ] [ SBUF" " clone ] if
+    (read-until) :> ( _ _ buf sep )
+    buf empty? sep not and
+    [ f f ]
+    [ buf stream stream-exemplar like sep ] if ;
 
 M: limited-stream stream-tell
     stream>> stream-tell ;
 
-M: limited-stream stream-seek
-    >limited-seek
-    [ stream>> stream-seek ]
-    [ limited-stream-seek ] 3bi ;
+M:: limited-stream stream-seek ( n seek-type stream -- )
+    stream >limited-seek drop
+    n seek-type stream (limited-seek-target) :> target
+    target seek-absolute stream stream>> stream-seek
+    target stream current<< ;
 
 M: limited-stream stream-seekable?
     stream>> stream-seekable? ; inline
@@ -145,10 +149,13 @@ M: limited-stream dispose stream>> dispose ;
 M: limited-stream stream-element-type
     stream>> stream-element-type ;
 
+M: limited-stream set-timeout
+    [ stream>> ] dip set-timeout ;
+
 GENERIC: unlimit-stream ( stream -- stream' )
 
 M: decoder unlimit-stream
-    [ stream>> stream>> ] [ code>> ] [ cr>> ] tri decoder boa ;
+    [ stream>> unlimit-stream ] [ code>> ] [ cr>> ] tri decoder boa ;
 
 M: limited-stream unlimit-stream stream>> ;
 

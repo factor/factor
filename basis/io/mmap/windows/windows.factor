@@ -1,4 +1,4 @@
-USING: accessors destructors
+USING: accessors continuations destructors
 io.files.windows io.mmap io.mmap.private kernel literals
 math math.bitwise system windows.errors windows.handles
 windows.kernel32 ;
@@ -22,14 +22,14 @@ IN: io.mmap.windows
 TUPLE: win32-mapped-file file mapping ;
 
 M: win32-mapped-file dispose
-    [ file>> dispose ] [ mapping>> dispose ] bi ;
+    [ file>> dispose ] [ mapping>> dispose ] finally ;
 
 C: <win32-mapped-file> win32-mapped-file
 
 M: windows (mapped-file-r/w)
     [
         flags{ GENERIC_WRITE GENERIC_READ }
-        OPEN_ALWAYS
+        OPEN_EXISTING
         flags{ PAGE_READWRITE SEC_COMMIT }
         FILE_MAP_ALL_ACCESS mmap-open
         -rot <win32-mapped-file>
@@ -38,7 +38,7 @@ M: windows (mapped-file-r/w)
 M: windows (mapped-file-reader)
     [
         GENERIC_READ
-        OPEN_ALWAYS
+        OPEN_EXISTING
         flags{ PAGE_READONLY SEC_COMMIT }
         FILE_MAP_READ mmap-open
         -rot <win32-mapped-file>

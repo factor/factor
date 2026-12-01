@@ -24,7 +24,7 @@ CONSTANT: read-flags flags{ O_RDONLY }
 : open-read ( path -- fd ) read-flags O_NONBLOCK bitor file-mode open-file ;
 
 M: unix (file-reader)
-    open-read <fd> init-fd <input-port> ;
+    open-read <fd> init-nonblocking-fd <input-port> ;
 
 CONSTANT: write-flags flags{ O_WRONLY O_CREAT O_TRUNC }
 
@@ -32,15 +32,17 @@ CONSTANT: write-flags flags{ O_WRONLY O_CREAT O_TRUNC }
     write-flags O_NONBLOCK bitor file-mode open-file ;
 
 M: unix (file-writer)
-    open-write <fd> init-fd <output-port> ;
+    open-write <fd> init-nonblocking-fd <output-port> ;
 
 CONSTANT: secure-write-flags flags{ O_WRONLY O_CREAT O_TRUNC O_EXCL }
 
+CONSTANT: secure-file-mode 0o0600
+
 : open-secure-write ( path -- fd )
-    secure-write-flags O_NONBLOCK bitor file-mode open-file ;
+    secure-write-flags O_NONBLOCK bitor secure-file-mode open-file ;
 
 M: unix (file-writer-secure)
-    open-secure-write <fd> init-fd <output-port> ;
+    open-secure-write <fd> init-nonblocking-fd <output-port> ;
 
 CONSTANT: append-flags flags{ O_WRONLY O_APPEND O_CREAT }
 
@@ -55,6 +57,6 @@ DESTRUCTOR: close-file
     ] with-destructors ;
 
 M: unix (file-appender)
-    open-append <fd> init-fd <output-port> ;
+    open-append <fd> init-nonblocking-fd <output-port> ;
 
 M: unix home "HOME" os-env ;

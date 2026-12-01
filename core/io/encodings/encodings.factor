@@ -20,6 +20,8 @@ GENERIC: decode-char ( stream encoding -- char/f )
 
 GENERIC: decode-until ( seps stream encoding -- string/f sep/f )
 
+GENERIC: decode-contents ( stream encoding -- string )
+
 <PRIVATE
 
 ! If the stop? branch is taken convert the sbuf to a string
@@ -51,6 +53,9 @@ CONSTANT: replacement-char 0xfffd
             [ set-nth-unsafe ] bi*
         ] 2curry each-integer
     ] keep ; inline
+
+: all-ascii-seps? ( seps -- ? )
+    [ dup fixnum? [ dup 0 >= [ 127 <= ] [ drop f ] if ] [ drop f ] if ] all? ; inline
 
 : byte-array>string-fast ( byte-array -- string )
     { byte-array } declare
@@ -142,7 +147,11 @@ M: decoder stream-read-unsafe
         ] [ 4drop 0 ] if*
     ] if ; inline
 
-M: decoder stream-contents* stream-contents-by-element ; inline
+M: object decode-contents
+    f decoder boa stream-contents-by-element ;
+
+M: decoder stream-contents*
+    dup cr>> [ stream-contents-by-element ] [ >decoder< decode-contents ] if ; inline
 
 : line-ends/eof ( stream str -- str/f ) f like swap cr- ; inline
 
@@ -172,6 +181,7 @@ M: decoder stream-read-until
             ] if
         ] [
             first-unsafe CHAR: \n = [ [ rest ] dip ] when
+            over empty? over not and [ 2drop f f ] when
             2nipd
         ] if-empty
     ] [

@@ -82,17 +82,25 @@ PRIVATE>
     f BN_bin2bn ; inline
 
 : add-ctx-flag ( ctx flag -- )
-    [ handle>> ] dip
-    over SSL_CTX_get_options bitor
-    SSL_CTX_set_options ssl-error ;
+    [ handle>> ] dip ctx-set-options drop ;
 
 : clear-ctx-flag ( ctx flag -- )
-    [ handle>> ] dip
-    over SSL_CTX_get_options bitnot bitand
-    SSL_CTX_set_options ssl-error ;
+    [ handle>> ] dip ctx-clear-options drop ;
 
 : disable-old-tls ( ctx -- )
-    SSL_OP_NO_TLSv1 SSL_OP_NO_TLSv1_1 bitor add-ctx-flag ;
+    ssl-new-api? get-global [
+        handle>> TLS1_2_VERSION SSL_CTX_set_min_proto_version ssl-error
+    ] [
+        SSL_OP_NO_TLSv1 SSL_OP_NO_TLSv1_1 bitor add-ctx-flag
+    ] if ;
+
+: set-ctx-cipher-list ( ctx -- )
+    handle>> make-cipher-list SSL_CTX_set_cipher_list ssl-error ;
+
+: set-ctx-write-modes ( ctx -- )
+    handle>>
+    SSL_MODE_ENABLE_PARTIAL_WRITE SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER bitor
+    SSL_CTX_set_mode drop ;
 
 : ignore-unexpected-eof ( ctx -- )
     SSL_OP_IGNORE_UNEXPECTED_EOF add-ctx-flag ;
@@ -207,6 +215,9 @@ M: openssl <secure-context>
         dup ssl-error <openssl-context> |dispose
         {
             [ set-session-cache ]
+            [ set-ctx-cipher-list ]
+            [ set-ctx-write-modes ]
+            [ dup config>> method>> TLS eq? [ disable-old-tls ] [ drop ] if ]
             [ load-certificate-chain ]
             [ set-default-password ]
             [ use-private-key-file ]
@@ -259,7 +270,8 @@ CONSTANT: max-cached-sessions 256
     session [
         ! Bound the cache and release the reference replaced by a racing connect.
         sessions assoc-size max-cached-sessions >= [
-            sessions keys first sessions delete-at* drop SSL_SESSION_free
+            sessions [ 2drop t ] assoc-find drop drop
+            sessions delete-at* drop SSL_SESSION_free
         ] when
         session addrspec sessions set-at
     ] when ;
@@ -273,7 +285,6 @@ CONSTANT: max-cached-sessions 256
         current-secure-context check-disposed [ 1 + ] change-users
         >>context dup context>> handle>> SSL_new
         dup ssl-error >>handle
-        set-secure-cipher-list-only
     ] with-destructors ;
 
 <PRIVATE
@@ -361,6 +372,10 @@ DEFER: ip-host?
         { SSL_ERROR_ZERO_RETURN [ f ] }
         { SSL_ERROR_WANT_ACCEPT [ +input+ ] }
         { SSL_ERROR_WANT_CONNECT [ +output+ ] }
+        [
+            drop ssl-handle f >>connected t >>terminated drop
+            throw-ssl-error
+        ]
     } case ;
 
 ! Accept
@@ -376,7 +391,7 @@ DEFER: ip-host?
 
 : do-ssl-accept ( ssl-handle -- )
     dup do-ssl-accept-once
-    [ [ dup file>> ] dip wait-for-fd do-ssl-accept ] [ drop ] if* ;
+    [ dupd wait-for-fd do-ssl-accept ] [ drop ] if* ;
 
 : maybe-handshake ( ssl-handle -- ssl-handle )
     dup [ connected>> ] [ terminated>> ] bi or [
@@ -443,6 +458,7 @@ M: ssl-handle cancel-operation
     file>> cancel-operation ;
 
 M: ssl-handle dispose*
+    f >>connected
     [
         ! Free file>> after SSL_free
         [ file>> &dispose drop ]
@@ -472,10 +488,10 @@ M: ssl-handle dispose*
     X509_get_issuer_name x509name>string ;
 
 : sk-value ( stack v -- obj )
-    ssl-new-api? get-global [ OPENSSL_sk_value ] [ sk_value ] if ;
+    has-openssl-sk? [ OPENSSL_sk_value ] [ sk_value ] if ;
 
 : sk-num ( stack -- num )
-    ssl-new-api? get-global [ OPENSSL_sk_num ] [ sk_num ] if ;
+    has-openssl-sk? [ OPENSSL_sk_num ] [ sk_num ] if ;
 
 : name-stack>sequence ( name-stack -- seq )
     dup sk-num <iota> [
@@ -558,7 +574,7 @@ M: openssl check-certificate
     dup context>> config>> verify>> [
         handle>>
         [ nip check-verify-result ]
-        [ check-subject-name ]
+        [ over [ check-subject-name ] [ 2drop ] if ]
         2bi
     ] [ 2drop ] if ;
 
@@ -584,15 +600,12 @@ M: openssl check-certificate
     remote-address get [ upgrade-on-non-socket ] unless*
     secure-connection ;
 
-M: openssl send-secure-handshake
+M:: openssl send-secure-handshake ( -- )
+    remote-address get [ upgrade-on-non-socket ] unless* :> addr
     input/output-ports
-    [ remote-address get secure-hostname (make-input/output-secure) ]
-    [ nip (send-secure-handshake) ]
-    [
-        nip remote-address get secure-hostname dup [
-            swap handle>> check-certificate
-        ] [ 2drop ] if
-    ] 2tri ;
+    [ addr secure-hostname (make-input/output-secure) ]
+    [ nip addr secure-connection ]
+    [ nip addr secure-hostname swap handle>> check-certificate ] 2tri ;
 
 M: openssl accept-secure-handshake
     input/output-ports

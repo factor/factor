@@ -113,12 +113,12 @@ M: ipv4 empty-sockaddr drop sockaddr-in new ;
 
 M: ipv4 make-sockaddr
     [ make-sockaddr-part ]
-    [ host>> "0.0.0.0" or ]
+    [ host>> [ "0.0.0.0" ] when-empty ]
     [ inet-pton uint deref >>addr ] tri ;
 
 M: ipv4 make-sockaddr-outgoing
     [ make-sockaddr-part ]
-    [ host>> dup { f "0.0.0.0" } member? [ drop "127.0.0.1" ] when ]
+    [ host>> dup { f "" "0.0.0.0" } member? [ drop "127.0.0.1" ] when ]
     [ inet-pton uint deref >>addr ] tri ;
 
 M: ipv4 parse-sockaddr

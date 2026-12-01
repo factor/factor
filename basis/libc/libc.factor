@@ -109,11 +109,11 @@ PRIVATE>
 
 FUNCTION: void memset ( void* buf, int char, size_t size )
 
-FUNCTION: void memcpy ( void* dst, void* src, ulong size )
+FUNCTION: void memcpy ( void* dst, void* src, size_t size )
 
-FUNCTION: void memmove ( void* dst, void* src, ulong size )
+FUNCTION: void memmove ( void* dst, void* src, size_t size )
 
-FUNCTION: int memcmp ( void* a, void* b, ulong size )
+FUNCTION: int memcmp ( void* a, void* b, size_t size )
 
 FUNCTION: void* memchr ( void* buf, int char, size_t size )
 

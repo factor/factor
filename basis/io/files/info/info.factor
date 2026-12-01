@@ -1,8 +1,8 @@
 ! Copyright (C) 2008 Doug Coleman, Eduardo Cavazos.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors assocs combinators combinators.short-circuit
-io.files io.files.types io.pathnames kernel math strings system
-vocabs ;
+continuations io.files io.files.types io.pathnames kernel math
+strings system vocabs ;
 IN: io.files.info
 
 ! File info
@@ -17,7 +17,7 @@ HOOK: file-info os ( path -- info )
 HOOK: link-info os ( path -- info )
 
 : ?link-info ( path -- info/f )
-    dup file-exists? [ link-info ] [ drop f ] if ;
+    [ link-info ] [ 2drop f ] recover ;
 
 <PRIVATE
 
@@ -68,7 +68,11 @@ M: object mount-points
     2dup at* [
         2nip
     ] [
-        drop [ parent-directory ] dip (find-mount-point)
+        drop over dup parent-directory = [
+            2drop f
+        ] [
+            [ parent-directory ] dip (find-mount-point)
+        ] if
     ] if ;
 
 : find-mount-point ( path -- object )
