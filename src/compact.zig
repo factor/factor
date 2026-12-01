@@ -420,6 +420,10 @@ fn updateInstructionOperandsForCompaction(gc: *GC, block: *code_blocks.CodeBlock
                 const old_offset = old_entry_point + @as(Cell, entry_ptr.getOffset());
                 break :blk @bitCast(op.loadValueRelative(old_offset));
             },
+            .dlsym => blk: {
+                const old_offset = old_entry_point + @as(Cell, entry_ptr.getOffset());
+                break :blk @bitCast(op.loadValueRelative(old_offset));
+            },
             else => computeExternalRelocationValue(gc, block, rel_type, param_index),
         };
 
@@ -615,6 +619,12 @@ pub fn compactPhase(gc: *GC) void {
         const ctx = gc.vm.vm_asm.ctx;
         if (!ctx.isActive()) {
             fixupContextRoots(gc, ctx, &fixup);
+        }
+    }
+
+    for (gc.vm.unused_contexts.items) |ctx| {
+        for (&ctx.context_objects) |*slot| {
+            fixupSlot(&fixup, slot);
         }
     }
 

@@ -707,6 +707,10 @@ void factor_vm::primitive_save_image() {
     // dont trace objects only reachable from context stacks so we don't
     // get volatile data saved in the image.
     clear_active_contexts();
+    FACTOR_FOR_EACH(unused_contexts) {
+      for (cell i = 0; i < context_object_count; i++)
+        (*iter)->context_objects[i] = false_object;
+    }
     code->uninitialized_blocks.clear();
 
     // Clearing the callback heap writes a free-list header into MAP_JIT memory,

@@ -3,9 +3,10 @@
 USING: accessors alien.c-types alien.libraries alien.strings arrays
 assocs classes.struct combinators compiler.cfg compiler.cfg.builder
 compiler.cfg.builder.alien.boxing compiler.cfg.builder.alien.params
-compiler.cfg.hats compiler.cfg.instructions compiler.cfg.registers
-compiler.cfg.stacks compiler.cfg.stacks.local compiler.errors
-compiler.tree cpu.architecture kernel layouts locals make math math.order namespaces
+compiler.cfg.hats compiler.cfg.instructions compiler.cfg.intrinsics.alien
+compiler.cfg.registers compiler.cfg.stacks compiler.cfg.stacks.local
+compiler.errors compiler.tree compiler.tree.propagation.info
+cpu.architecture kernel layouts locals make math math.order namespaces
 sequences sequences.generalizations stack-checker.alien system
 words ;
 IN: compiler.cfg.builder.alien
@@ -30,6 +31,7 @@ IN: compiler.cfg.builder.alien
     stack-params set ; inline
 
 SYMBOL: varargs-named-count
+SYMBOL: caller-param-classes
 
 :: mark-vararg-group ( reps alignment -- reps' )
     reps [| rep i |
@@ -72,13 +74,17 @@ SYMBOL: varargs-named-count
     [ windows-vararg-payload ] 2 2 mnmap [ concat ] bi@ ;
 
 :: unbox-parameters ( parameters -- vregs reps )
+    caller-param-classes get :> classes
     parameters length <iota> <reversed> parameters
     [| index type |
         varargs-named-count get :> named
         named integer?
         [ parameters length 1 - index - named >= ] [ f ] if
         varargs-parameter? [
-            index <ds-loc> peek-loc type base-type unbox-parameter
+            classes [ parameters length 1 - index - swap nth ] [ f ] if*
+            current-param-class [
+                index <ds-loc> peek-loc type base-type unbox-parameter
+            ] with-variable
             int-reg-reps get float-reg-reps get
         ] with-variable
         ! Keep register-bank counts across the per-parameter scope.
@@ -172,13 +178,24 @@ SYMBOL: varargs-named-count
     [ function>> ] [ library>> lookup-library ] bi
     2dup check-dlsym library-dll ;
 
-: caller-return ( params -- )
-    return>> [ ] [
-        [
-            building get last reg-outputs>>
-            flip [ { } { } ] [ first2 ] if-empty
-        ] dip
-        base-type box-return ds-push
+: fast-int64-boxer ( c-type -- boxer/f )
+    cell 8 = [
+        dup c-type? [
+            boxer>> dup { "from_signed_8" "from_unsigned_8" } member? [ drop f ] unless
+        ] [ drop f ] if
+    ] [ drop f ] if ;
+
+:: caller-return ( block params -- block' )
+    params return>> [ block ] [
+        base-type :> c-type
+        building get last reg-outputs>>
+        flip [ { } { } ] [ first2 ] if-empty :> ( vregs reps )
+        c-type fast-int64-boxer [| boxer |
+            block vregs first boxer "from_signed_8" = emit-box-int64
+        ] [
+            vregs reps c-type box-return ds-push
+            block
+        ] if*
     ] if-void ;
 
 : ?insert-trampoline ( stack-size -- stack-size' )
@@ -195,32 +212,36 @@ SYMBOL: varargs-named-count
         [ stack-params get ?insert-trampoline [ caller-stack-cleanup ] keep ]
     } cleave ;
 
-M: #alien-invoke emit-node
-    params>>
-    [
-        [ params>alien-insn-params ]
-        [ caller-linkage ] bi
+: alien-node-input-classes ( node -- classes/f )
+    dup info>> [ node-input-infos [ class>> ] map ] [ drop f ] if ;
+
+M:: #alien-invoke emit-node ( block node -- block' )
+    node params>> :> params
+    node alien-node-input-classes caller-param-classes [
+        params params>alien-insn-params
+        params caller-linkage
         <gc-map> ##alien-invoke,
-    ]
-    [ caller-return ] bi ;
+    ] with-variable
+    block params caller-return ;
 
-M: #alien-indirect emit-node
-    params>>
-    [
-        [ ds-pop ^^unbox-any-c-ptr ] dip
-        params>alien-insn-params
+M:: #alien-indirect emit-node ( block node -- block' )
+    node params>> :> params
+    node alien-node-input-classes :> classes
+    ds-pop classes [ last ^^unbox-c-ptr ] [ ^^unbox-any-c-ptr ] if*
+    classes [ but-last ] [ f ] if* caller-param-classes [
+        params params>alien-insn-params
         <gc-map> ##alien-indirect,
-    ]
-    [ caller-return ] bi ;
+    ] with-variable
+    block params caller-return ;
 
-M: #alien-assembly emit-node
-    params>>
-    [
-        [ params>alien-insn-params ]
-        [ quot>> ] bi
+M:: #alien-assembly emit-node ( block node -- block' )
+    node params>> :> params
+    node alien-node-input-classes caller-param-classes [
+        params params>alien-insn-params
+        params quot>>
         ##alien-assembly,
-    ]
-    [ caller-return ] bi ;
+    ] with-variable
+    block params caller-return ;
 
 : callee-parameter ( rep on-stack? odd-register? size -- dst )
     [ next-vreg dup ] 4dip next-parameter ;

@@ -459,6 +459,12 @@ pub export fn primitive_become(vm_asm: *VMAssemblyFields) callconv(.c) void {
         }
     }
 
+    for (vm.unused_contexts.items) |ctx| {
+        for (&ctx.context_objects) |*slot| {
+            become_fixup.visitSlot(slot);
+        }
+    }
+
     // Recorded samples are malloc-side GC roots, just as in normal collection.
     for (vm.profiling_samples.items) |*sample| {
         become_fixup.visitSlot(&sample.thread);
@@ -575,19 +581,14 @@ pub export fn primitive_resize_array(vm_asm: *VMAssemblyFields) callconv(.c) voi
     const arr = vm.pop();
     const capacity_cell = vm.pop();
 
+    if (!layouts.hasTag(arr, .array)) {
+        vm.typeError(.array, arr);
+    }
+
     const new_capacity = unboxArraySize(vm, capacity_cell);
 
-    if (!layouts.hasTag(arr, .array)) {
-        vm.push(layouts.false_object);
-        return;
-    }
-
     // reallotArray handles GC rooting internally
-    if (vm.reallotArray(arr, new_capacity)) |new_arr| {
-        vm.push(new_arr);
-    } else {
-        vm.push(layouts.false_object);
-    }
+    vm.push(vm.reallotArray(arr, new_capacity) orelse vm.memoryError());
 }
 
 // --- Byte Array Primitives ---
@@ -617,8 +618,7 @@ pub export fn primitive_resize_byte_array(vm_asm: *VMAssemblyFields) callconv(.c
     const size_cell = vm.pop();
 
     if (!layouts.hasTag(ba_cell, .byte_array)) {
-        vm.push(layouts.false_object);
-        return;
+        vm.typeError(.byte_array, ba_cell);
     }
     const new_size = unboxArraySize(vm, size_cell);
 

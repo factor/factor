@@ -156,7 +156,7 @@ pub const CallbackHeap = struct {
         }
 
         if (stub.owner != layouts.false_object and layouts.hasTag(stub.owner, .word)) {
-            self.update(stub, vm);
+            self.updateUnlocked(stub, vm);
         } else {
             icache.flushICache(stub.entryPoint(), stub.codeSize());
         }
@@ -164,10 +164,7 @@ pub const CallbackHeap = struct {
         return stub;
     }
 
-    pub fn update(_: *Self, stub: *code_blocks.CodeBlock, vm: *const @import("vm.zig").FactorVM) void {
-        var jit_scope = jit_protect.Scope.init();
-        defer jit_scope.deinit();
-
+    fn updateUnlocked(_: *Self, stub: *code_blocks.CodeBlock, vm: *const @import("vm.zig").FactorVM) void {
         if (stub.owner == layouts.false_object) return;
         if (!layouts.hasTag(stub.owner, .word)) return;
 
@@ -183,6 +180,12 @@ pub const CallbackHeap = struct {
         icache.flushICache(stub.entryPoint(), stub.codeSize());
     }
 
+    pub fn update(self: *Self, stub: *code_blocks.CodeBlock, vm: *const @import("vm.zig").FactorVM) void {
+        var jit_scope = jit_protect.Scope.init();
+        defer jit_scope.deinit();
+        self.updateUnlocked(stub, vm);
+    }
+
     pub fn updateAll(self: *Self, vm: *const @import("vm.zig").FactorVM) void {
         const seg = self.segment orelse return;
         var jit_scope = jit_protect.Scope.init();
@@ -194,7 +197,7 @@ pub const CallbackHeap = struct {
             const block_size = block.size();
             if (block_size == 0) break;
             if (!block.isFree()) {
-                self.update(block, vm);
+                self.updateUnlocked(block, vm);
             }
             current += block_size;
         }

@@ -80,29 +80,29 @@ inline object* factor_vm::allot_object(cell type, cell size) {
   FACTOR_ASSERT(!current_gc);
   FACTOR_ASSERT(!gc_off);
 
-  bump_allocator* data_nursery = data->nursery;
+  FACTOR_ASSERT(data->nursery == &nursery);
   cell aligned_size = align(size, data_alignment);
-  cell here = data_nursery->here;
+  cell here = nursery.here;
 
   // Single-check fast path: aligned_size < (end - here) implies both
-  // aligned_size < nursery->size and here + aligned_size <= end without
+  // aligned_size < nursery.size and here + aligned_size <= end without
   // overflow.
-  if (aligned_size < (data_nursery->end - here)) {
-    data_nursery->here = here + aligned_size;
+  if (aligned_size < (nursery.end - here)) {
+    nursery.here = here + aligned_size;
     object* obj = (object*)here;
     obj->initialize(type);
     return obj;
   }
 
   // If the object is bigger than or equal to the nursery, allocate in tenured.
-  if (size >= data_nursery->size)
+  if (size >= nursery.size)
     return allot_large_object(type, size);
 
   // Allocate in the nursery after a minor GC.
-  if (data_nursery->here + aligned_size > data_nursery->end)
+  if (nursery.here + aligned_size > nursery.end)
     primitive_minor_gc();
 
-  object* obj = data_nursery->allot(aligned_size);
+  object* obj = nursery.allot(aligned_size);
   obj->initialize(type);
 
   return obj;

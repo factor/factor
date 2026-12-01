@@ -122,7 +122,7 @@ TUPLE: #copy < #renaming in-d out-d ;
         swap >>out-d
         swap >>in-d ;
 
-TUPLE: #alien-node < node params in-d out-d ;
+TUPLE: #alien-node < node params in-d out-d info ;
 
 TUPLE: #alien-invoke < #alien-node ;
 
@@ -161,7 +161,7 @@ M: vector #dispatch, <#dispatch> node, ;
 M: vector #phi, <#phi> node, ;
 M: vector #declare, <#declare> node, ;
 M: vector #recursive, <#recursive> node, ;
-M: vector #alien-invoke, #alien-invoke boa node, ;
-M: vector #alien-indirect, #alien-indirect boa node, ;
-M: vector #alien-assembly, #alien-assembly boa node, ;
+M: vector #alien-invoke, f #alien-invoke boa node, ;
+M: vector #alien-indirect, f #alien-indirect boa node, ;
+M: vector #alien-assembly, f #alien-assembly boa node, ;
 M: vector #alien-callback, #alien-callback boa node, ;

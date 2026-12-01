@@ -4,7 +4,7 @@
 USING: accessors alien.private arrays assocs boxes combinators
 continuations continuations.private deques dlists hashtables
 heaps kernel kernel.private math math.order namespaces
-quotations sequences strings system ;
+quotations sequences strings system vectors ;
 IN: threads
 
 <PRIVATE
@@ -32,10 +32,12 @@ PRIMITIVE: context-object-for ( n context -- obj )
 
 ! Context introspection
 : namestack-for ( context -- namestack )
-    [ CONTEXT-OBJ-NAMESTACK ] dip context-object-for ;
+    [ CONTEXT-OBJ-NAMESTACK ] dip context-object-for
+    [ global 1vector ] unless* ;
 
 : catchstack-for ( context -- catchstack )
-    [ CONTEXT-OBJ-CATCHSTACK ] dip context-object-for ;
+    [ CONTEXT-OBJ-CATCHSTACK ] dip context-object-for
+    [ V{ } clone ] unless* ;
 
 : continuation-for ( context -- continuation )
     {

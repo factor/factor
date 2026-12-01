@@ -36,10 +36,51 @@ IN: compiler.cfg.finalization
 : dec-spill-count ( slot counts -- n )
     [ n>> ] dip [ [ 1 - ] change-at ] 2keep at ;
 
-: contiguous-spills-start ( out -- idx )
-    dup length
-    [ dup 0 > [ 2dup 1 - swap nth ##spill? ] [ f ] if ]
-    [ 1 - ] while nip ;
+! Instructions that never implicitly clobber allocatable registers outside
+! defs-vregs / temp-vregs and never overwrite spill slots (other than ##spill).
+UNION: spill-scan-safe-insn
+    ##spill ##save-context ##peek ##replace ##inc ##copy ##reload
+    ##sar-imm ##shl-imm ##shr-imm ##add-imm ##sub-imm ##and-imm ##or-imm ##xor-imm
+    ##load-integer ##load-reference ##load-tagged ##convert-integer
+    ##unbox-any-c-ptr ##unbox-alien
+    ##tagged>integer ##integer>scalar ##scalar>integer
+    ##single>double-float ##double>single-float
+    ##load-memory-imm ##store-memory-imm ##local-allot ;
+
+: save-context-clobbers? ( reg save-ctx -- ? )
+    cpu arm.64? [ 2drop f ] [
+        [ temp1>> = ] [ temp2>> = ] 2bi or
+    ] if ;
+
+: record-insn-clobbers ( insn clobbered -- )
+    over ##save-context? cpu arm.64? and [ 2drop ] [
+        [ [ defs-vregs ] [ temp-vregs ] bi ] dip
+        [ '[ t swap _ set-at ] each ] curry bi@
+    ] if ;
+
+:: scan-call-spills ( out -- spill-map spill-indices )
+    H{ } clone :> clobbered
+    H{ } clone :> seen-slots
+    H{ } clone :> spill-map
+    H{ } clone :> spill-indices
+    out length 1 - :> k!
+    [ k 0 >= [ k out nth spill-scan-safe-insn? ] [ f ] if ] [
+        k out nth :> cur
+        cur ##spill? [
+            cur dst>> n>> :> slot
+            slot seen-slots key? [
+                t slot seen-slots set-at
+                cur src>> clobbered key? [
+                    cur [ src>> ] [ rep>> ] bi 2array slot spill-map set-at
+                    k slot spill-indices set-at
+                ] unless
+            ] unless
+        ] [
+            cur clobbered record-insn-clobbers
+        ] if
+        k 1 - k!
+    ] while
+    spill-map spill-indices ;
 
 :: forward-input-list ( inputs spill-map counts -- inputs' )
     inputs [| item |
@@ -54,45 +95,59 @@ IN: compiler.cfg.finalization
         ] [ item ] if
     ] map ;
 
+:: remove-dead-spills ( out spill-indices counts -- )
+    H{ } clone :> dead-idx
+    spill-indices [| slot idx |
+        slot counts at 1 <= [
+            t idx dead-idx set-at
+            0 slot counts set-at
+        ] when
+    ] assoc-each
+    dead-idx assoc-empty? [
+        0 :> write!
+        out length <iota> [| read |
+            read dead-idx key? [
+                read out nth write out set-nth
+                write 1 + write!
+            ] unless
+        ] each
+        write out set-length
+    ] unless ;
+
 :: forward-call-inputs ( insn out counts -- )
-    cpu arm.64? :> allow-multi?
+    cpu arm.64? :> allow-stack?
+    cpu arm.64?
+    cpu x86.64? insn stack-inputs>> empty? and or :> allow-multi?
     insn ##alien-invoke?
+    insn ##alien-assembly? or
     insn ##alien-indirect? [ insn src>> spill-slot? ] [ f ] if or
     allow-multi? insn [ reg-inputs>> length 1 <= ] [ stack-inputs>> empty? ] bi and or and [
-        out contiguous-spills-start :> start
-        start out length < [
-            H{ } clone :> spill-map
-            start out length [a..b) [| k |
-                k out nth :> sp
-                sp [ src>> ] [ rep>> ] bi 2array
-                sp dst>> n>> spill-map set-at
-            ] each
+        out scan-call-spills :> ( spill-map spill-indices )
+        spill-map assoc-empty? [
             insn [ spill-map counts forward-input-list ] change-reg-inputs drop
-            allow-multi? [
+            allow-stack? [
                 insn [ spill-map counts forward-input-list ] change-stack-inputs drop
             ] when
-            ! Remove any contiguous ##spill whose slot has no remaining readers.
-            out length start - V{ } new-resizable :> kept
-            start out length [a..b) [| k |
-                k out nth :> sp
-                sp dst>> n>> counts at 1 >
-                [ sp kept push ]
-                [ 0 sp dst>> n>> counts set-at ] if
-            ] each
-            start out set-length
-            kept out push-all
-        ] when
+            out spill-indices counts remove-dead-spills
+        ] unless
     ] when ;
 
 :: forward-box/unbox-input ( insn out counts -- )
-    out empty? not [
-        out last :> prev
-        prev ##spill? insn src>> spill-slot? and [
+    out empty? not insn src>> spill-slot? and [
+        out length 1 - :> idx!
+        f :> save-ctx!
+        idx out nth ##save-context? idx 0 > and [
+            idx out nth save-ctx!
+            idx 1 - idx!
+        ] when
+        idx out nth :> prev
+        prev ##spill? [
             prev dst>> insn src>> =
-            prev rep>> insn ##unbox? [ tagged-rep ] [ insn rep>> ] if = and [
+            prev rep>> insn ##unbox? [ tagged-rep ] [ insn rep>> ] if = and
+            save-ctx [ prev src>> swap save-context-clobbers? not ] [ t ] if* and [
                 prev src>> insn src<<
                 prev dst>> counts dec-spill-count 1 <= [
-                    out pop*
+                    idx out remove-nth! drop
                     0 prev dst>> n>> counts set-at
                 ] when
             ] when
@@ -124,7 +179,7 @@ IN: compiler.cfg.finalization
     [ i len < ] [
         i insns nth :> insn
         {
-            { [ insn ##alien-invoke? insn ##alien-indirect? or ] [
+            { [ insn ##alien-invoke? insn ##alien-indirect? insn ##alien-assembly? or or ] [
                 insn out counts forward-call-inputs
             ] }
             { [ insn ##box? insn ##unbox? or ] [

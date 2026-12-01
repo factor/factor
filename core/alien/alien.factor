@@ -114,11 +114,19 @@ SYMBOL: callbacks
 
 STARTUP-HOOK: [ H{ } clone callbacks set-global ]
 
-! Used by compiler.codegen to wrap callback bodies
+! Used by compiler.codegen to wrap callback bodies.
+! Pooled contexts retain clean namestack/catchstack vectors across callback
+! reuse, so (init-callback-stacks) only runs on freshly allocated contexts or
+! after a callback leaves non-default stacks.
+: (init-callback-stacks) ( -- )
+    CONTEXT-OBJ-NAMESTACK context-object [ init-namestack ] unless
+    CONTEXT-OBJ-CATCHSTACK context-object [ init-catchstack ] unless ;
+
 : do-callback ( callback-quot wait-quot: ( callback -- ) -- )
     t CONTEXT-OBJ-IN-CALLBACK-P set-context-object
-    init-namestack
-    init-catchstack
+    CONTEXT-OBJ-NAMESTACK context-object
+    CONTEXT-OBJ-CATCHSTACK context-object and
+    [ (init-callback-stacks) ] unless
     current-callback
     [ 2drop call ] [ swap call( callback -- ) drop ] 3bi ; inline
 

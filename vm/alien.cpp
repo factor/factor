@@ -27,6 +27,8 @@ char* factor_vm::pinned_alien_offset(cell obj) {
 cell factor_vm::allot_alien(cell delegate_, cell displacement) {
   if (displacement == 0)
     return delegate_;
+  if (delegate_ == false_object)
+    return allot_alien(displacement);
 
   data_root<object> delegate(delegate_, this);
   alien* new_alien = allot<alien>(sizeof(alien));
@@ -131,14 +133,12 @@ void factor_vm::primitive_dlopen() {
 // look up a symbol in a native library
 // Allocates memory
 void factor_vm::primitive_dlsym() {
-  data_root<object> library(ctx->pop(), this);
-  data_root<byte_array> name(ctx->peek(), this);
-  check_tagged(name);
-
+  cell library = ctx->pop();
+  byte_array* name = untag_check<byte_array>(ctx->peek());
   symbol_char* sym = name->data<symbol_char>();
 
-  if (to_boolean(library.value())) {
-    dll* d = untag_check<dll>(library.value());
+  if (to_boolean(library)) {
+    dll* d = untag_check<dll>(library);
     ensure_dll_open(d);
 
     if (d->handle == NULL)

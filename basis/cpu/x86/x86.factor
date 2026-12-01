@@ -3,7 +3,7 @@
 USING: accessors alien arrays assocs byte-arrays classes.algebra
 classes.struct combinators compiler compiler.cfg
 compiler.cfg.comparisons compiler.cfg.instructions
-compiler.cfg.intrinsics compiler.cfg.registers
+compiler.cfg.intrinsics compiler.cfg.parallel-copy compiler.cfg.registers
 compiler.cfg.stack-frame compiler.codegen.gc-maps
 compiler.codegen.labels compiler.codegen.relocation compiler.constants
 compiler.units cpu.architecture cpu.x86.assembler
@@ -652,12 +652,31 @@ HOOK: %prepare-var-args cpu ( reg-inputs -- )
 
 HOOK: %cleanup cpu ( n -- )
 
+: %store-reg-param-class ( inputs temp-reg copy-rep -- )
+    [ [ [ third ] [ first ] bi 2array ] map [ first2 eq? ] reject ] 2dip
+    pick empty? [ 3drop ] [
+        [ '[ drop _ ] ] [ '[ _ %copy ] ] bi* parallel-mapping
+    ] if ;
+
+: %store-reg-params ( reg-inputs -- )
+    cell 8 = [
+        [ first register? ] partition [
+            [ second reg-class-of int-regs eq? ] partition
+            [ R11 int-rep %store-reg-param-class ]
+            [ os windows? XMM5 XMM15 ? char-16-rep %store-reg-param-class ] bi*
+        ] [
+            [ first3 %store-reg-param ] each
+        ] bi*
+    ] [
+        [ first3 %store-reg-param ] each
+    ] if ;
+
 M:: x86 %alien-assembly ( varargs? reg-inputs stack-inputs
                           reg-outputs dead-outputs
                           cleanup stack-size
                           quot -- )
     stack-inputs [ first3 %store-stack-param ] each
-    reg-inputs [ first3 %store-reg-param ] each
+    reg-inputs %store-reg-params
     varargs? [ reg-inputs %prepare-var-args ] when
     quot call( -- )
     cleanup %cleanup

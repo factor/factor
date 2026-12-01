@@ -262,6 +262,14 @@ template <typename Fixup> void slot_visitor<Fixup>::visit_all_roots() {
   FACTOR_FOR_EACH(parent->active_contexts) {
     visit_context(*iter);
   }
+
+  // Keep cached context objects (OBJ_NAMESTACK, OBJ_CATCHSTACK, OBJ_CONTEXT)
+  // on pooled unused contexts up to date across GC without touching their
+  // stale stacks.
+  FACTOR_FOR_EACH(parent->unused_contexts) {
+    visit_object_array((*iter)->context_objects,
+                       (*iter)->context_objects + context_object_count);
+  }
 }
 
 // primitive_minor_gc() is invoked by inline GC checks, and it needs to
