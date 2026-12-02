@@ -3,7 +3,13 @@ IN: json
 
 HELP: json>
 { $values { "string" "a string in JSON format" } { "object" "a deserialized object" } }
-{ $description "Deserializes the JSON formatted string into a Factor object. JSON objects are converted to Factor linked-hashtables. All other JSON objects convert to their obvious Factor equivalents." }
+{ $description "Deserializes the JSON formatted string into a Factor object. JSON objects are converted to Factor linked-hashtables. All other JSON objects convert to their obvious Factor equivalents."
+$nl
+"Some options can control parsing:"
+{ $table
+    { { $link json-allow-non-string-keys? } "Allow non-string object keys (such as numbers) when parsing JSON objects (enabled by default)" }
+}
+}
 { $notes "The full name of this word could be " { $snippet "json-string>object" } "." } ;
 
 HELP: read-json
