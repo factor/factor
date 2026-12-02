@@ -4,7 +4,7 @@
 USING: accessors alien.c-types byte-arrays checksums
 checksums.common combinators.smart kernel kernel.private locals
 math math.bitwise ranges sequences sequences.private
-specialized-arrays ;
+specialized-arrays typed ;
 SPECIALIZED-ARRAY: uint
 SPECIALIZED-ARRAY: ulong
 IN: checksums.sha
@@ -37,9 +37,16 @@ INSTANCE: sha-512/256 sha
     off 2 + bytes nth-unsafe 8 shift bitor
     off 3 + bytes nth-unsafe bitor ; inline
 
-:: be64-at ( bytes off -- n )
-    bytes off be32-at 32 shift
-    bytes off 4 + be32-at bitor ; inline
+: rotr32 ( x n -- y )
+    { fixnum fixnum } declare
+    [ neg shift ] [ 32 swap - shift 32 bits ] 2bi bitor ; inline
+
+: rotl32 ( x n -- y )
+    { fixnum fixnum } declare
+    [ shift 32 bits ] [ 32 - shift ] 2bi bitor ; inline
+
+: add32 ( a b -- c )
+    { fixnum fixnum } declare + 32 bits ; inline
 
 :: write-uints-be ( uints count -- bytes )
     count 4 * <byte-array> :> out
@@ -53,6 +60,10 @@ INSTANCE: sha-512/256 sha
     ] each
     out ;
 
+:: be64-at ( bytes off -- n )
+    bytes off be32-at 32 shift
+    bytes off 4 + be32-at bitor ; inline
+
 :: write-ulongs-be ( ulongs nbytes -- bytes )
     nbytes <byte-array> :> out
     nbytes <iota> [| i |
@@ -62,25 +73,11 @@ INSTANCE: sha-512/256 sha
     ] each
     out ;
 
-:: load-be32-16 ( bytes W -- )
-    W { uint-array } declare drop
-    16 <iota> [| i |
-        bytes i 4 * be32-at i W set-nth-unsafe
-    ] each ; inline
-
 :: load-be64-16 ( bytes W -- )
     W { ulong-array } declare drop
     16 <iota> [| i |
         bytes i 8 * be64-at i W set-nth-unsafe
     ] each ; inline
-
-:: copy-uints ( src dst n -- )
-    src dst { uint-array uint-array } declare 2drop
-    n <iota> [| i | i src nth-unsafe i dst set-nth-unsafe ] each ; inline
-
-:: add-uints ( src dst n -- )
-    src dst { uint-array uint-array } declare 2drop
-    n <iota> [| i | i dst nth-unsafe i src nth-unsafe w+ i dst set-nth-unsafe ] each ; inline
 
 :: copy-ulongs ( src dst n -- )
     src dst { ulong-array ulong-array } declare 2drop
@@ -89,6 +86,50 @@ INSTANCE: sha-512/256 sha
 :: add-ulongs ( src dst n -- )
     src dst { ulong-array ulong-array } declare 2drop
     n <iota> [| i | i dst nth-unsafe i src nth-unsafe W+ i dst set-nth-unsafe ] each ; inline
+
+: ch ( x y z -- x' )
+    [ bitxor bitand ] keep bitxor ; inline
+
+: maj ( x y z -- x' )
+    [ [ bitand ] [ bitor ] 2bi ] dip bitand bitor ; inline
+
+TYPED:: load-be32-16-ba ( ba: byte-array base: fixnum W: uint-array -- )
+    0 [ dup 16 < ] [
+        dup :> i
+        base i 2 shift + :> off
+        off     ba nth-unsafe 24 shift
+        off 1 + ba nth-unsafe 16 shift bitor
+        off 2 + ba nth-unsafe 8 shift bitor
+        off 3 + ba nth-unsafe bitor
+        i W set-nth-unsafe
+        1 +
+    ] while drop ;
+
+:: load-be32-16 ( bytes W -- )
+    bytes slice? [ bytes [ seq>> ] [ from>> ] bi ] [ bytes 0 ] if :> ( seq base )
+    seq byte-array? [
+        seq base W load-be32-16-ba
+    ] [
+        0 [ dup 16 < ] [
+            dup :> i
+            bytes i 2 shift be32-at i W set-nth-unsafe
+            1 +
+        ] while drop
+    ] if ; inline
+
+:: copy-uints ( src dst n -- )
+    0 [ dup n < ] [
+        dup :> i
+        i src nth-unsafe i dst set-nth-unsafe
+        1 +
+    ] while drop ; inline
+
+:: add-uints ( src dst n -- )
+    0 [ dup n < ] [
+        dup :> i
+        i dst nth-unsafe i src nth-unsafe add32 i dst set-nth-unsafe
+        1 +
+    ] while drop ; inline
 
 ! ======================================================================
 ! SHA-1
@@ -123,66 +164,69 @@ CONSTANT: initial-H-sha1
 
 M: sha1 initialize-checksum-state drop <sha1-state> ;
 
-:: sha1-expand-W ( W -- )
-    W { uint-array } declare drop
-    16 80 [a..b) [| i |
+:: sha1-step ( V temp -- )
+    3 V nth-unsafe 4 V set-nth-unsafe
+    2 V nth-unsafe 3 V set-nth-unsafe
+    1 V nth-unsafe 30 rotl32 2 V set-nth-unsafe
+    0 V nth-unsafe 1 V set-nth-unsafe
+    temp 0 V set-nth-unsafe ; inline
+
+TYPED:: sha1-compress-block ( W: uint-array V: uint-array H: uint-array -- )
+    16 [ dup 80 < ] [
+        dup :> i
         i 3 - W nth-unsafe
         i 8 - W nth-unsafe bitxor
         i 14 - W nth-unsafe bitxor
         i 16 - W nth-unsafe bitxor
-        1 bitroll-32 i W set-nth-unsafe
-    ] each ; inline
+        1 rotl32 i W set-nth-unsafe
+        1 +
+    ] while drop
 
-:: sha1-step ( V temp -- )
-    V { uint-array } declare drop
-    3 V nth-unsafe 4 V set-nth-unsafe
-    2 V nth-unsafe 3 V set-nth-unsafe
-    1 V nth-unsafe 30 bitroll-32 2 V set-nth-unsafe
-    0 V nth-unsafe 1 V set-nth-unsafe
-    temp 0 V set-nth-unsafe ; inline
-
-:: sha1-compress ( bytes state -- )
-    state W>> :> W
-    state V>> :> V
-    state H>> :> H
-    W V H { uint-array uint-array uint-array } declare 3drop
-    bytes W load-be32-16
-    W sha1-expand-W
     H V 5 copy-uints
 
-    20 <iota> [| i |
-        0 V nth-unsafe 5 bitroll-32
+    0 [ dup 20 < ] [
+        dup :> i
+        0 V nth-unsafe 5 rotl32
         1 V nth-unsafe :> b
-        b 2 V nth-unsafe bitand b bitnot 3 V nth-unsafe bitand bitor w+
-        4 V nth-unsafe w+ 0x5a827999 w+ i W nth-unsafe w+
+        b 2 V nth-unsafe bitand b bitnot 32 bits 3 V nth-unsafe bitand bitor +
+        4 V nth-unsafe + 0x5a827999 + i W nth-unsafe + 32 bits
         V swap sha1-step
-    ] each
-    20 40 [a..b) [| i |
-        0 V nth-unsafe 5 bitroll-32
-        1 V nth-unsafe 2 V nth-unsafe bitxor 3 V nth-unsafe bitxor w+
-        4 V nth-unsafe w+ 0x6ed9eba1 w+ i W nth-unsafe w+
+        1 +
+    ] while drop
+    20 [ dup 40 < ] [
+        dup :> i
+        0 V nth-unsafe 5 rotl32
+        1 V nth-unsafe 2 V nth-unsafe bitxor 3 V nth-unsafe bitxor +
+        4 V nth-unsafe + 0x6ed9eba1 + i W nth-unsafe + 32 bits
         V swap sha1-step
-    ] each
-    40 60 [a..b) [| i |
-        0 V nth-unsafe 5 bitroll-32
+        1 +
+    ] while drop
+    40 [ dup 60 < ] [
+        dup :> i
+        0 V nth-unsafe 5 rotl32
         1 V nth-unsafe :> b
         2 V nth-unsafe :> c
         3 V nth-unsafe :> d
-        b c bitand b d bitand bitor c d bitand bitor w+
-        4 V nth-unsafe w+ 0x8f1bbcdc w+ i W nth-unsafe w+
+        b c bitand b d bitand bitor c d bitand bitor +
+        4 V nth-unsafe + 0x8f1bbcdc + i W nth-unsafe + 32 bits
         V swap sha1-step
-    ] each
-    60 80 [a..b) [| i |
-        0 V nth-unsafe 5 bitroll-32
-        1 V nth-unsafe 2 V nth-unsafe bitxor 3 V nth-unsafe bitxor w+
-        4 V nth-unsafe w+ 0xca62c1d6 w+ i W nth-unsafe w+
+        1 +
+    ] while drop
+    60 [ dup 80 < ] [
+        dup :> i
+        0 V nth-unsafe 5 rotl32
+        1 V nth-unsafe 2 V nth-unsafe bitxor 3 V nth-unsafe bitxor +
+        4 V nth-unsafe + 0xca62c1d6 + i W nth-unsafe + 32 bits
         V swap sha1-step
-    ] each
+        1 +
+    ] while drop
 
     V H 5 add-uints ;
 
-M: sha1-state checksum-block
-    sha1-compress ;
+M:: sha1-state checksum-block ( bytes state -- )
+    state W>> :> W
+    bytes W load-be32-16
+    W state V>> state H>> sha1-compress-block ;
 
 : checksum-last-block-64 ( state -- )
     [ bytes>> t ] [ bytes-read>> pad-last-block ] [ ] tri
@@ -259,67 +303,71 @@ M: sha-224 initialize-checksum-state drop <sha-224-state> ;
 M: sha-256 initialize-checksum-state drop <sha-256-state> ;
 
 : s0-256 ( x -- x' )
-    [ [ -7 bitroll-32 ] [ -18 bitroll-32 ] [ -3 shift ] tri ]
-    [ bitxor ] reduce-outputs ; inline
+    { fixnum } declare
+    [ 7 rotr32 ] [ 18 rotr32 ] [ -3 shift ] tri bitxor bitxor ; inline
 
 : s1-256 ( x -- x' )
-    [ [ -17 bitroll-32 ] [ -19 bitroll-32 ] [ -10 shift ] tri ]
-    [ bitxor ] reduce-outputs ; inline
+    { fixnum } declare
+    [ 17 rotr32 ] [ 19 rotr32 ] [ -10 shift ] tri bitxor bitxor ; inline
 
 : S0-256 ( x -- x' )
-    [ [ -2 bitroll-32 ] [ -13 bitroll-32 ] [ -22 bitroll-32 ] tri ]
-    [ bitxor ] reduce-outputs ; inline
+    { fixnum } declare
+    [ 2 rotr32 ] [ 13 rotr32 ] [ 22 rotr32 ] tri bitxor bitxor ; inline
 
 : S1-256 ( x -- x' )
-    [ [ -6 bitroll-32 ] [ -11 bitroll-32 ] [ -25 bitroll-32 ] tri ]
-    [ bitxor ] reduce-outputs ; inline
+    { fixnum } declare
+    [ 6 rotr32 ] [ 11 rotr32 ] [ 25 rotr32 ] tri bitxor bitxor ; inline
 
-: ch ( x y z -- x' )
+: ch32 ( x y z -- x' )
+    { fixnum fixnum fixnum } declare
     [ bitxor bitand ] keep bitxor ; inline
 
-: maj ( x y z -- x' )
+: maj32 ( x y z -- x' )
+    { fixnum fixnum fixnum } declare
     [ [ bitand ] [ bitor ] 2bi ] dip bitand bitor ; inline
 
-:: sha256-round ( i V W -- )
-    V W { uint-array uint-array } declare 2drop
-    0 V nth-unsafe :> a
-    1 V nth-unsafe :> b
-    2 V nth-unsafe :> c
-    3 V nth-unsafe :> d
-    4 V nth-unsafe :> e
-    5 V nth-unsafe :> f
-    6 V nth-unsafe :> g
-    7 V nth-unsafe :> h
-    h e S1-256 w+ e f g ch w+ i K-256 nth-unsafe w+ i W nth-unsafe w+ :> t1
-    a S0-256 a b c maj w+ :> t2
-    g 7 V set-nth-unsafe
-    f 6 V set-nth-unsafe
-    e 5 V set-nth-unsafe
-    d t1 w+ 4 V set-nth-unsafe
-    c 3 V set-nth-unsafe
-    b 2 V set-nth-unsafe
-    a 1 V set-nth-unsafe
-    t1 t2 w+ 0 V set-nth-unsafe ; inline
-
-:: sha256-compress ( bytes state -- )
-    state W>> :> W
-    state V>> :> V
-    state H>> :> H
-    W V H { uint-array uint-array uint-array } declare 3drop
-    bytes W load-be32-16
-    16 64 [a..b) [| i |
+TYPED:: sha256-compress-block ( W: uint-array V: uint-array H: uint-array -- )
+    16 [ dup 64 < ] [
+        dup :> i
         i 16 - W nth-unsafe
-        i 15 - W nth-unsafe s0-256 w+
-        i 7 - W nth-unsafe w+
-        i 2 - W nth-unsafe s1-256 w+
+        i 15 - W nth-unsafe s0-256 +
+        i 7 - W nth-unsafe +
+        i 2 - W nth-unsafe s1-256 + 32 bits
         i W set-nth-unsafe
-    ] each
+        1 +
+    ] while drop
+
     H V 8 copy-uints
-    64 <iota> [| i | i V W sha256-round ] each
+
+    0 [ dup 64 < ] [
+        dup :> i
+        0 V nth-unsafe :> a
+        1 V nth-unsafe :> b
+        2 V nth-unsafe :> c
+        3 V nth-unsafe :> d
+        4 V nth-unsafe :> e
+        5 V nth-unsafe :> f
+        6 V nth-unsafe :> g
+        7 V nth-unsafe :> h
+        h e S1-256 + e f g ch32 + i K-256 nth-unsafe + i W nth-unsafe + 32 bits :> t1
+        a S0-256 a b c maj32 + 32 bits :> t2
+        g 7 V set-nth-unsafe
+        f 6 V set-nth-unsafe
+        e 5 V set-nth-unsafe
+        d t1 add32 4 V set-nth-unsafe
+        c 3 V set-nth-unsafe
+        b 2 V set-nth-unsafe
+        a 1 V set-nth-unsafe
+        t1 t2 add32 0 V set-nth-unsafe
+        1 +
+    ] while drop
+
     V H 8 add-uints ;
 
-M: sha2-short checksum-block
-    sha256-compress ;
+M:: sha2-short checksum-block ( bytes state -- )
+    state W>> :> W
+    bytes W load-be32-16
+    W state V>> state H>> sha256-compress-block ;
 
 M: sha-224-state get-checksum
     clone [ checksum-last-block-64 ] [ H>> 7 write-uints-be ] bi ;

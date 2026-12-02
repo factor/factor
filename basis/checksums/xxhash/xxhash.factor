@@ -1,8 +1,11 @@
 ! Copyright (C) 2014 John Benediktsson.
 ! See https://factorcode.org/license.txt for BSD license.
 
-USING: accessors byte-arrays checksums combinators kernel locals
-math math.bitwise math.order ranges sequences sequences.private ;
+USING: accessors alien.accessors alien.c-types alien.data
+byte-arrays checksums combinators kernel kernel.private locals
+math math.bitwise math.order ranges sequences sequences.private
+specialized-arrays ;
+SPECIALIZED-ARRAY: uint
 
 IN: checksums.xxhash
 
@@ -51,15 +54,22 @@ CONSTANT: xxh3-ksecret B{
     0x45 0xcb 0x3a 0x8f 0x95 0x16 0x04 0x28 0xaf 0xd7 0xfb 0xca 0xbb 0x4b 0x40 0x7e
 }
 
-:: rd32 ( bytes offset -- n )
+:: rd32-slow ( bytes offset -- n )
     offset     bytes nth
     offset 1 + bytes nth 8 shift bitor
     offset 2 + bytes nth 16 shift bitor
     offset 3 + bytes nth 24 shift bitor ; inline
 
-:: rd64 ( bytes offset -- n )
-    bytes offset rd32
-    bytes offset 4 + rd32 32 shift bitor ; inline
+: rd32 ( bytes offset -- n )
+    over byte-array? alien.data:little-endian? and
+    [ alien-unsigned-4 ] [ rd32-slow ] if ; inline
+
+: rd64 ( bytes offset -- n )
+    over byte-array? alien.data:little-endian? and [
+        alien-unsigned-8
+    ] [
+        [ rd32-slow ] [ 4 + rd32-slow 32 shift ] 2bi bitor
+    ] if ; inline
 
 : swap32 ( n -- n' )
     {
@@ -101,7 +111,32 @@ CONSTANT: xxh3-ksecret B{
     acc xxh32-avalanche ;
 
 TUPLE: xxhash-state < checksum-state
-    seed v1 v2 v3 v4 total-len ;
+    { seed fixnum }
+    { v1 fixnum }
+    { v2 fixnum }
+    { v3 fixnum }
+    { v4 fixnum }
+    { total-len integer } ;
+
+: xxh32-round-fix ( acc lane -- acc' )
+    { fixnum fixnum } declare
+    prime32-2 w* w+ 13 bitroll-32 prime32-1 w* ; inline
+
+:: xxh32-stripes-ba ( v1 v2 v3 v4 data pos end -- v1' v2' v3' v4' )
+    4 <uint-array> :> v
+    v1 0 v set-nth-unsafe
+    v2 1 v set-nth-unsafe
+    v3 2 v set-nth-unsafe
+    v4 3 v set-nth-unsafe
+    pos [ dup end < ] [
+        dup :> off
+        0 v nth-unsafe data off      alien-unsigned-4 xxh32-round-fix 0 v set-nth-unsafe
+        1 v nth-unsafe data off 4 +  alien-unsigned-4 xxh32-round-fix 1 v set-nth-unsafe
+        2 v nth-unsafe data off 8 +  alien-unsigned-4 xxh32-round-fix 2 v set-nth-unsafe
+        3 v nth-unsafe data off 12 + alien-unsigned-4 xxh32-round-fix 3 v set-nth-unsafe
+        16 +
+    ] while drop
+    0 v nth-unsafe 1 v nth-unsafe 2 v nth-unsafe 3 v nth-unsafe ;
 
 :: xxh32-process-stripe ( state seq offset -- )
     state v1>> seq offset      rd32 xxh32-round state v1<<
@@ -124,10 +159,20 @@ TUPLE: xxhash-state < checksum-state
                 buf delete-all
             ] when
         ] when
-        [ pos 16 + len <= ] [
-            state data pos xxh32-process-stripe
-            pos 16 + pos!
-        ] while
+        len pos - dup 16 mod - pos + :> end
+        end pos > [
+            data byte-array? alien.data:little-endian? and [
+                state v1>> state v2>> state v3>> state v4>>
+                data pos end xxh32-stripes-ba
+                state v4<< state v3<< state v2<< state v1<<
+                end pos!
+            ] [
+                [ pos end < ] [
+                    state data pos xxh32-process-stripe
+                    pos 16 + pos!
+                ] while
+            ] if
+        ] when
         pos len < [
             pos len data <slice> buf push-all
         ] when

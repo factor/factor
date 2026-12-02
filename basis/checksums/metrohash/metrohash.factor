@@ -1,7 +1,7 @@
 ! Copyright (C) 2018 John Benediktsson.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors checksums kernel locals math math.bitwise
-math.order sequences ;
+USING: accessors alien.accessors alien.data byte-arrays checksums
+kernel locals math math.bitwise math.order sequences ;
 IN: checksums.metrohash
 
 TUPLE: metrohash-64 seed ;
@@ -13,18 +13,30 @@ C: <metrohash-128> metrohash-128
 <PRIVATE
 
 :: rd16 ( bytes offset -- n )
-    offset     bytes nth
-    offset 1 + bytes nth 8 shift bitor ; inline
+    bytes byte-array? alien.data:little-endian? and [
+        bytes offset alien-unsigned-2
+    ] [
+        offset     bytes nth
+        offset 1 + bytes nth 8 shift bitor
+    ] if ; inline
 
 :: rd32 ( bytes offset -- n )
-    offset     bytes nth
-    offset 1 + bytes nth 8 shift bitor
-    offset 2 + bytes nth 16 shift bitor
-    offset 3 + bytes nth 24 shift bitor ; inline
+    bytes byte-array? alien.data:little-endian? and [
+        bytes offset alien-unsigned-4
+    ] [
+        offset     bytes nth
+        offset 1 + bytes nth 8 shift bitor
+        offset 2 + bytes nth 16 shift bitor
+        offset 3 + bytes nth 24 shift bitor
+    ] if ; inline
 
 :: rd64 ( bytes offset -- n )
-    bytes offset rd32
-    bytes offset 4 + rd32 32 shift bitor ; inline
+    bytes byte-array? alien.data:little-endian? and [
+        bytes offset alien-unsigned-8
+    ] [
+        bytes offset rd32
+        bytes offset 4 + rd32 32 shift bitor
+    ] if ; inline
 
 ! MetroHash64 constants
 CONSTANT: m64-k0 0xD6D018F5
@@ -49,6 +61,20 @@ TUPLE: metrohash-64-state < checksum-state
     v2 state v2<<
     v3 state v3<< ; inline
 
+:: m64-blocks-ba ( v0 v1 v2 v3 data pos end -- v0' v1' v2' v3' )
+    v0 v1 v2 v3 pos [ dup end < ] [
+        dup :> off
+        [
+            :> ( a b c d )
+            data off      alien-unsigned-8 m64-k0 W* a W+ -29 bitroll-64 c W+ :> a'
+            data off 8 +  alien-unsigned-8 m64-k1 W* b W+ -29 bitroll-64 d W+ :> b'
+            data off 16 + alien-unsigned-8 m64-k2 W* c W+ -29 bitroll-64 a' W+ :> c'
+            data off 24 + alien-unsigned-8 m64-k3 W* d W+ -29 bitroll-64 b' W+ :> d'
+            a' b' c' d'
+        ] dip
+        32 +
+    ] while drop ;
+
 :: m64-consume ( state data -- state )
     data length :> len
     len 0 > [
@@ -64,10 +90,20 @@ TUPLE: metrohash-64-state < checksum-state
                 buf delete-all
             ] when
         ] when
-        [ pos 32 + len <= ] [
-            state data pos m64-process-block
-            pos 32 + pos!
-        ] while
+        len pos - dup 32 mod - pos + :> end
+        end pos > [
+            data byte-array? alien.data:little-endian? and [
+                state v0>> state v1>> state v2>> state v3>>
+                data pos end m64-blocks-ba
+                state v3<< state v2<< state v1<< state v0<<
+                end pos!
+            ] [
+                [ pos end < ] [
+                    state data pos m64-process-block
+                    pos 32 + pos!
+                ] while
+            ] if
+        ] when
         pos len < [
             pos len data <slice> buf push-all
         ] when

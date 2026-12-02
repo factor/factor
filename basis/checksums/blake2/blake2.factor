@@ -1,9 +1,10 @@
 ! Copyright (C) 2026 John Benediktsson
 ! See https://factorcode.org/license.txt for BSD license.
 
-USING: accessors alien.c-types byte-arrays checksums kernel
-locals math math.bitwise math.order sequences sequences.private
-specialized-arrays ;
+USING: accessors alien.accessors alien.c-types alien.data
+byte-arrays checksums kernel kernel.private locals math
+math.bitwise math.order sequences sequences.private
+specialized-arrays typed ;
 SPECIALIZED-ARRAY: uint
 SPECIALIZED-ARRAY: ulong
 IN: checksums.blake2
@@ -39,23 +40,36 @@ CONSTANT: blake2-sigma {
     [ neg shift ] [ 64 swap - shift 64 bits ] 2bi bitor ; inline
 
 : rotr32 ( x n -- y )
+    { fixnum fixnum } declare
     [ neg shift ] [ 32 swap - shift 32 bits ] 2bi bitor ; inline
 
-:: read-u64-le ( buf offset -- n )
-    offset     buf nth-unsafe
-    offset 1 + buf nth-unsafe 8 shift bitor
-    offset 2 + buf nth-unsafe 16 shift bitor
-    offset 3 + buf nth-unsafe 24 shift bitor
-    offset 4 + buf nth-unsafe 32 shift bitor
-    offset 5 + buf nth-unsafe 40 shift bitor
-    offset 6 + buf nth-unsafe 48 shift bitor
-    offset 7 + buf nth-unsafe 56 shift bitor ; inline
+: b2s-add3 ( a b c -- d )
+    { fixnum fixnum fixnum } declare + + 32 bits ; inline
 
-:: read-u32-le ( buf offset -- n )
-    offset     buf nth-unsafe
-    offset 1 + buf nth-unsafe 8 shift bitor
-    offset 2 + buf nth-unsafe 16 shift bitor
-    offset 3 + buf nth-unsafe 24 shift bitor ; inline
+: b2s-add2 ( a b -- c )
+    { fixnum fixnum } declare + 32 bits ; inline
+
+: b2s-xor-rotr ( a b n -- c )
+    { fixnum fixnum fixnum } declare [ bitxor ] dip rotr32 ; inline
+
+: read-u32-le ( buf offset -- n )
+    { byte-array fixnum } declare
+    alien.data:little-endian? [
+        alien-unsigned-4
+    ] [
+        over over nth-unsafe
+        pick pick 1 + swap nth-unsafe 8 shift bitor
+        pick pick 2 + swap nth-unsafe 16 shift bitor
+        -rot 3 + swap nth-unsafe 24 shift bitor
+    ] if ; inline
+
+: read-u64-le ( buf offset -- n )
+    { byte-array fixnum } declare
+    alien.data:little-endian? [
+        alien-unsigned-8
+    ] [
+        [ read-u32-le ] [ 4 + read-u32-le 32 shift ] 2bi bitor
+    ] if ; inline
 
 ! ======================== BLAKE2b ========================
 
@@ -177,43 +191,83 @@ TUPLE: blake2b-state < checksum-state
 ! ======================== BLAKE2s ========================
 
 :: blake2s-g ( v a b c d x y -- )
-    a v nth-unsafe b v nth-unsafe + x + 32 bits a v set-nth-unsafe
-    d v nth-unsafe a v nth-unsafe bitxor 16 rotr32 d v set-nth-unsafe
-    c v nth-unsafe d v nth-unsafe + 32 bits c v set-nth-unsafe
-    b v nth-unsafe c v nth-unsafe bitxor 12 rotr32 b v set-nth-unsafe
-    a v nth-unsafe b v nth-unsafe + y + 32 bits a v set-nth-unsafe
-    d v nth-unsafe a v nth-unsafe bitxor 8 rotr32 d v set-nth-unsafe
-    c v nth-unsafe d v nth-unsafe + 32 bits c v set-nth-unsafe
-    b v nth-unsafe c v nth-unsafe bitxor 7 rotr32 b v set-nth-unsafe ; inline
+    a v nth-unsafe b v nth-unsafe x b2s-add3 :> a1
+    d v nth-unsafe a1 16 b2s-xor-rotr :> d1
+    c v nth-unsafe d1 b2s-add2 :> c1
+    b v nth-unsafe c1 12 b2s-xor-rotr :> b1
+    a1 b1 y b2s-add3 :> a2
+    d1 a2 8 b2s-xor-rotr :> d2
+    c1 d2 b2s-add2 :> c2
+    b1 c2 7 b2s-xor-rotr :> b2
+    a2 a v set-nth-unsafe
+    b2 b v set-nth-unsafe
+    c2 c v set-nth-unsafe
+    d2 d v set-nth-unsafe ; inline
 
-:: blake2s-compress ( h v m buf t last? -- )
-    16 <iota> [| i |
-        buf i 2 shift read-u32-le i m set-nth-unsafe
-    ] each
-    8 <iota> [| i |
-        i h nth-unsafe i v set-nth-unsafe
-        i blake2s-iv nth-unsafe i 8 + v set-nth-unsafe
-    ] each
-    12 v nth-unsafe t 32 bits bitxor 12 v set-nth-unsafe
-    13 v nth-unsafe t -32 shift 32 bits bitxor 13 v set-nth-unsafe
-    last? [
-        14 v nth-unsafe 0xffffffff bitxor 14 v set-nth-unsafe
-    ] when
-    10 <iota> [| r |
-        r blake2-sigma nth-unsafe :> s
-        v 0 4  8 12  0 s nth-unsafe m nth-unsafe  1 s nth-unsafe m nth-unsafe blake2s-g
-        v 1 5  9 13  2 s nth-unsafe m nth-unsafe  3 s nth-unsafe m nth-unsafe blake2s-g
-        v 2 6 10 14  4 s nth-unsafe m nth-unsafe  5 s nth-unsafe m nth-unsafe blake2s-g
-        v 3 7 11 15  6 s nth-unsafe m nth-unsafe  7 s nth-unsafe m nth-unsafe blake2s-g
-        v 0 5 10 15  8 s nth-unsafe m nth-unsafe  9 s nth-unsafe m nth-unsafe blake2s-g
-        v 1 6 11 12 10 s nth-unsafe m nth-unsafe 11 s nth-unsafe m nth-unsafe blake2s-g
-        v 2 7  8 13 12 s nth-unsafe m nth-unsafe 13 s nth-unsafe m nth-unsafe blake2s-g
-        v 3 4  9 14 14 s nth-unsafe m nth-unsafe 15 s nth-unsafe m nth-unsafe blake2s-g
-    ] each
-    8 <iota> [| i |
-        i h nth-unsafe i v nth-unsafe bitxor i 8 + v nth-unsafe bitxor
-        i h set-nth-unsafe
-    ] each ;
+:: blake2s-round ( v m s -- )
+    v 0 4  8 12  0 s nth-unsafe m nth-unsafe  1 s nth-unsafe m nth-unsafe blake2s-g
+    v 1 5  9 13  2 s nth-unsafe m nth-unsafe  3 s nth-unsafe m nth-unsafe blake2s-g
+    v 2 6 10 14  4 s nth-unsafe m nth-unsafe  5 s nth-unsafe m nth-unsafe blake2s-g
+    v 3 7 11 15  6 s nth-unsafe m nth-unsafe  7 s nth-unsafe m nth-unsafe blake2s-g
+    v 0 5 10 15  8 s nth-unsafe m nth-unsafe  9 s nth-unsafe m nth-unsafe blake2s-g
+    v 1 6 11 12 10 s nth-unsafe m nth-unsafe 11 s nth-unsafe m nth-unsafe blake2s-g
+    v 2 7  8 13 12 s nth-unsafe m nth-unsafe 13 s nth-unsafe m nth-unsafe blake2s-g
+    v 3 4  9 14 14 s nth-unsafe m nth-unsafe 15 s nth-unsafe m nth-unsafe blake2s-g ; inline
+
+TYPED:: blake2s-compress-off ( h: uint-array v: uint-array m: uint-array buf: byte-array off: fixnum t: integer last?: boolean -- )
+    buf off      read-u32-le  0 m set-nth-unsafe
+    buf off  4 + read-u32-le  1 m set-nth-unsafe
+    buf off  8 + read-u32-le  2 m set-nth-unsafe
+    buf off 12 + read-u32-le  3 m set-nth-unsafe
+    buf off 16 + read-u32-le  4 m set-nth-unsafe
+    buf off 20 + read-u32-le  5 m set-nth-unsafe
+    buf off 24 + read-u32-le  6 m set-nth-unsafe
+    buf off 28 + read-u32-le  7 m set-nth-unsafe
+    buf off 32 + read-u32-le  8 m set-nth-unsafe
+    buf off 36 + read-u32-le  9 m set-nth-unsafe
+    buf off 40 + read-u32-le 10 m set-nth-unsafe
+    buf off 44 + read-u32-le 11 m set-nth-unsafe
+    buf off 48 + read-u32-le 12 m set-nth-unsafe
+    buf off 52 + read-u32-le 13 m set-nth-unsafe
+    buf off 56 + read-u32-le 14 m set-nth-unsafe
+    buf off 60 + read-u32-le 15 m set-nth-unsafe
+    0 h nth-unsafe 0 v set-nth-unsafe
+    1 h nth-unsafe 1 v set-nth-unsafe
+    2 h nth-unsafe 2 v set-nth-unsafe
+    3 h nth-unsafe 3 v set-nth-unsafe
+    4 h nth-unsafe 4 v set-nth-unsafe
+    5 h nth-unsafe 5 v set-nth-unsafe
+    6 h nth-unsafe 6 v set-nth-unsafe
+    7 h nth-unsafe 7 v set-nth-unsafe
+    0x6a09e667  8 v set-nth-unsafe
+    0xbb67ae85  9 v set-nth-unsafe
+    0x3c6ef372 10 v set-nth-unsafe
+    0xa54ff53a 11 v set-nth-unsafe
+    0x510e527f t 32 bits bitxor 12 v set-nth-unsafe
+    0x9b05688c t -32 shift 32 bits bitxor 13 v set-nth-unsafe
+    0x1f83d9ab last? [ 0xffffffff bitxor ] when 14 v set-nth-unsafe
+    0x5be0cd19 15 v set-nth-unsafe
+    v m 0 blake2-sigma nth-unsafe blake2s-round
+    v m 1 blake2-sigma nth-unsafe blake2s-round
+    v m 2 blake2-sigma nth-unsafe blake2s-round
+    v m 3 blake2-sigma nth-unsafe blake2s-round
+    v m 4 blake2-sigma nth-unsafe blake2s-round
+    v m 5 blake2-sigma nth-unsafe blake2s-round
+    v m 6 blake2-sigma nth-unsafe blake2s-round
+    v m 7 blake2-sigma nth-unsafe blake2s-round
+    v m 8 blake2-sigma nth-unsafe blake2s-round
+    v m 9 blake2-sigma nth-unsafe blake2s-round
+    0 h nth-unsafe 0 v nth-unsafe bitxor  8 v nth-unsafe bitxor 0 h set-nth-unsafe
+    1 h nth-unsafe 1 v nth-unsafe bitxor  9 v nth-unsafe bitxor 1 h set-nth-unsafe
+    2 h nth-unsafe 2 v nth-unsafe bitxor 10 v nth-unsafe bitxor 2 h set-nth-unsafe
+    3 h nth-unsafe 3 v nth-unsafe bitxor 11 v nth-unsafe bitxor 3 h set-nth-unsafe
+    4 h nth-unsafe 4 v nth-unsafe bitxor 12 v nth-unsafe bitxor 4 h set-nth-unsafe
+    5 h nth-unsafe 5 v nth-unsafe bitxor 13 v nth-unsafe bitxor 5 h set-nth-unsafe
+    6 h nth-unsafe 6 v nth-unsafe bitxor 14 v nth-unsafe bitxor 6 h set-nth-unsafe
+    7 h nth-unsafe 7 v nth-unsafe bitxor 15 v nth-unsafe bitxor 7 h set-nth-unsafe ;
+
+: blake2s-compress ( h v m buf t last? -- )
+    [ 0 ] 2dip blake2s-compress-off ; inline
 
 TUPLE: blake2s-state < checksum-state
     { h uint-array }
@@ -253,20 +307,27 @@ TUPLE: blake2s-state < checksum-state
         state v>> :> v
         state m>> :> m
         state buf>> :> buf
+        data byte-array? :> ba?
         0 [ dup len < ] [
             dup :> off
             state buflen>> 64 = [
                 state total>> 64 + dup state total<<
-                [ h v m buf ] dip f blake2s-compress
+                [ h v m buf 0 ] dip f blake2s-compress-off
                 0 state buflen<<
             ] when
-            64 state buflen>> - len off - min :> take
-            state buflen>> :> bpos
-            take <iota> [| k |
-                off k + data nth bpos k + buf set-nth-unsafe
-            ] each
-            bpos take + state buflen<<
-            take +
+            ba? state buflen>> zero? and len off - 64 > and [
+                state total>> 64 + dup state total<<
+                [ h v m data off ] dip f blake2s-compress-off
+                64 +
+            ] [
+                64 state buflen>> - len off - min :> take
+                state buflen>> :> bpos
+                take <iota> [| k |
+                    off k + data nth bpos k + buf set-nth-unsafe
+                ] each
+                bpos take + state buflen<<
+                take +
+            ] if
         ] while drop
     ] when
     state ;

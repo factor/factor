@@ -1,9 +1,9 @@
 ! Copyright (C) 2026 John Benediktsson
 ! See https://factorcode.org/license.txt for BSD license.
 
-USING: accessors alien.c-types arrays byte-arrays checksums
-combinators endian kernel literals locals math ranges sequences
-sequences.private specialized-arrays ;
+USING: accessors alien.accessors alien.c-types alien.data arrays
+byte-arrays checksums endian kernel kernel.private literals
+locals math ranges sequences sequences.private specialized-arrays ;
 SPECIALIZED-ARRAY: uint
 IN: checksums.crc32c
 
@@ -38,43 +38,53 @@ SINGLETON: crc32c
 
 <PRIVATE
 
+CONSTANT: crc32c-t0 $[ make-crc32c-tables 0 swap nth ]
+CONSTANT: crc32c-t1 $[ make-crc32c-tables 1 swap nth ]
+CONSTANT: crc32c-t2 $[ make-crc32c-tables 2 swap nth ]
+CONSTANT: crc32c-t3 $[ make-crc32c-tables 3 swap nth ]
+
 : (crc32c-byte) ( crc byte -- crc' )
-    dupd bitxor 0xff bitand crc32c-table nth-unsafe
+    { fixnum fixnum } declare
+    dupd bitxor 0xff bitand crc32c-t0 nth-unsafe
     swap -8 shift bitxor ; inline
 
-:: update-crc32c-bytes ( crc data -- crc' )
-    crc32c-tables :> tables
-    0 tables nth-unsafe :> t0
-    1 tables nth-unsafe :> t1
-    2 tables nth-unsafe :> t2
-    3 tables nth-unsafe :> t3
+: crc32c-slice4-step ( crc word -- crc' )
+    { fixnum fixnum } declare
+    bitxor
+    dup 0xff bitand crc32c-t3 nth-unsafe
+    over -8 shift 0xff bitand crc32c-t2 nth-unsafe bitxor
+    over -16 shift 0xff bitand crc32c-t1 nth-unsafe bitxor
+    swap -24 shift 0xff bitand crc32c-t0 nth-unsafe bitxor ; inline
+
+: crc32c-ba-loop ( crc data i end -- crc' )
+    { fixnum byte-array fixnum fixnum } declare
+    2dup < [
+        [ [ alien-unsigned-4 crc32c-slice4-step ] 2keep 4 + ] dip
+        crc32c-ba-loop
+    ] [ 3drop ] if ;
+
+: crc32c-ba-tail ( crc data i end -- crc' )
+    { fixnum byte-array fixnum fixnum } declare
+    2dup < [
+        [ [ swap nth-unsafe (crc32c-byte) ] 2keep 1 + ] dip
+        crc32c-ba-tail
+    ] [ 3drop ] if ;
+
+:: update-crc32c-ba ( crc data -- crc' )
     data length :> len
-    data byte-array? len 4 >= and [
-        crc
-        len -2 shift <iota> [| q |
-            q 2 shift :> i
-            i data nth-unsafe
-            i 1 + data nth-unsafe 8 shift bitor
-            i 2 + data nth-unsafe 16 shift bitor
-            i 3 + data nth-unsafe 24 shift bitor
-            bitxor
-            {
-                [ 0xff bitand t3 nth-unsafe ]
-                [ -8 shift 0xff bitand t2 nth-unsafe ]
-                [ -16 shift 0xff bitand t1 nth-unsafe ]
-                [ -24 shift 0xff bitand t0 nth-unsafe ]
-            } cleave
-            bitxor bitxor bitxor
-        ] each
-        len -2 shift 2 shift len [a..b) [| i |
-            i data nth-unsafe (crc32c-byte)
-        ] each
+    len -2 shift 2 shift :> len4
+    crc data 0 len4 crc32c-ba-loop
+    data len4 len crc32c-ba-tail ; inline
+
+: update-crc32c-bytes ( crc data -- crc' )
+    dup byte-array? alien.data:little-endian? and [
+        update-crc32c-ba
     ] [
-        crc data [ (crc32c-byte) ] each
+        [ (crc32c-byte) ] each
     ] if ;
 
 TUPLE: crc32c-state < checksum-state
-    { crc integer } ;
+    { crc fixnum } ;
 
 PRIVATE>
 
