@@ -31,3 +31,25 @@ IN: math.floats.small.tests
         [ drop 0x7fc0 ] when =
     ] all?
 ] unit-test
+
+! Exact f16 subnormal halfway ties (even and odd) round to nearest-even
+{
+    0x0000 0x0002 0x0004 0x0006 0x000c 0x0010
+    0x8000 0x8002 0x8004 0x8006
+    0x0002 0x0004 0x0006 0x8002
+} [
+    0.0000000298023223876953125 float>half-bits
+    0.0000001490116119384765625 float>half-bits
+    0.0000002682209014892578125 float>half-bits
+    0.0000003874301910400390625 float>half-bits
+    0.0000007450580596923828125 float>half-bits
+    0.0000009834766387939453125 float>half-bits
+    -0.0000000298023223876953125 float>half-bits
+    -0.0000001490116119384765625 float>half-bits
+    -0.0000002682209014892578125 float>half-bits
+    -0.0000003874301910400390625 float>half-bits
+    0.0000000894069671630859375 float>half-bits
+    0.0000002086162567138671875 float>half-bits
+    0.0000003278255462646484375 float>half-bits
+    -0.0000000894069671630859375 float>half-bits
+] unit-test

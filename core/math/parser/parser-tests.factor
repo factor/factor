@@ -658,3 +658,41 @@ unit-test
     { 0.0 -0.0 1.25 -1.25 5.0e-324 1.7976931348623157e308 }
     [ 10 >base ] map
 ] unit-test
+
+! Zero mantissa with large exponents must stay +/-0.0, not overflow to +/-inf.
+{
+    {
+        0x0000000000000000 0x8000000000000000
+        0x0000000000000000 0x8000000000000000
+        0x0000000000000000 0x8000000000000000
+        0x0000000000000000 0x0000000000000000
+        0x0000000000000000
+    }
+} [
+    {
+        "0e310" "-0e310"
+        "0.0e1000" "-0.0e1000"
+        "0x0p1028" "-0x0p1028"
+        "0b0p10000" "0o0p10000"
+        "0e10000000000000000000000"
+    } [ string>number double>bits ] map
+] unit-test
+
+! Exact f64 subnormal halfway ties (k * 2^-1075) round to nearest-even.
+{ t } [
+    { 1 3 5 7 9 13 25 33 } [| k |
+        k 5 1075 (pow) * number>string "e-1075" append :> s
+        k 2/ dup odd? [ 1 + ] when :> exp
+        s string>number double>bits exp =
+        "-" s append string>number double>bits exp 0x8000000000000000 bitor = and
+    ] all?
+] unit-test
+
+! Just above and below 2^-1075, and subnormal->normal / max->inf halfway ties.
+{ 0 1 0x0010000000000000 0x7ff0000000000000 } [
+    5 1075 (pow) number>string 1 cut "." glue
+    [ "e-324" append string>number double>bits ]
+    [ "1e-324" append string>number double>bits ] bi
+    53 2^ 1 - 5 1075 (pow) * number>string "e-1075" append string>number double>bits
+    54 2^ 1 - 970 2^ * number>string ".0" append string>number double>bits
+] unit-test
