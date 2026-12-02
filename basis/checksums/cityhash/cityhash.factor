@@ -21,13 +21,26 @@ CONSTANT: c1 0xcc9e2d51
 CONSTANT: c2 0x1b873593
 
 :: fetch32 ( bytes offset -- n )
-    offset offset 4 + bytes <slice> le> ; inline
+    offset     bytes nth
+    offset 1 + bytes nth 8 shift bitor
+    offset 2 + bytes nth 16 shift bitor
+    offset 3 + bytes nth 24 shift bitor ; inline
 
 :: fetch64 ( bytes offset -- n )
-    offset offset 8 + bytes <slice> le> ; inline
+    bytes offset fetch32
+    bytes offset 4 + fetch32 32 shift bitor ; inline
 
-: swap32 ( n -- n' ) 4 >le be> ; inline
-: swap64 ( n -- n' ) 8 >le be> ; inline
+: swap32 ( n -- n' )
+    {
+        [ 0x000000ff bitand 24 shift ]
+        [ 0x0000ff00 bitand 8 shift ]
+        [ 0x00ff0000 bitand -8 shift ]
+        [ 0xff000000 bitand -24 shift ]
+    } cleave bitor bitor bitor ; inline
+
+: swap64 ( n -- n' )
+    [ 32 bits swap32 32 shift ]
+    [ -32 shift 32 bits swap32 ] bi bitor ; inline
 
 : fmix ( h -- h' )
     dup -16 shift bitxor 0x85ebca6b w*

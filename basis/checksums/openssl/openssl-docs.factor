@@ -2,7 +2,7 @@ IN: checksums.openssl
 USING: checksums help.syntax help.markup ;
 
 HELP: openssl-checksum
-{ $class-description "The class of checksum algorithms implemented by OpenSSL. The exact set of algorithms supported depends on how the OpenSSL library was compiled; " { $snippet "md5" } " and " { $snippet "sha1" } " should be universally available." } ;
+{ $class-description "The class of checksum algorithms implemented by OpenSSL. The exact set of algorithms supported depends on how the OpenSSL library was compiled; " { $snippet "md5" } ", " { $snippet "sha1" } ", and " { $snippet "sha256" } " should be universally available." } ;
 
 HELP: <openssl-checksum>
 { $values { "name" "an EVP message digest name" } { "openssl-checksum" openssl-checksum } }
@@ -16,6 +16,22 @@ HELP: openssl-sha1
 { $values { "value" checksum } }
 { $description "The OpenSSL SHA1 message digest implementation." } ;
 
+HELP: openssl-sha224
+{ $values { "value" checksum } }
+{ $description "The OpenSSL SHA-224 message digest implementation." } ;
+
+HELP: openssl-sha256
+{ $values { "value" checksum } }
+{ $description "The OpenSSL SHA-256 message digest implementation." } ;
+
+HELP: openssl-sha384
+{ $values { "value" checksum } }
+{ $description "The OpenSSL SHA-384 message digest implementation." } ;
+
+HELP: openssl-sha512
+{ $values { "value" checksum } }
+{ $description "The OpenSSL SHA-512 message digest implementation." } ;
+
 HELP: unknown-digest
 { $error-description "Thrown by checksum words if they are passed an " { $link openssl-checksum } " naming a message digest not supported by OpenSSL." } ;
 
@@ -24,10 +40,14 @@ ARTICLE: "checksums.openssl" "OpenSSL checksums"
 { $subsections openssl-checksum }
 "Constructing a checksum from a known name:"
 { $subsections <openssl-checksum> }
-"Two utility words:"
+"Predefined checksum constants:"
 { $subsections
     openssl-md5
     openssl-sha1
+    openssl-sha224
+    openssl-sha256
+    openssl-sha384
+    openssl-sha512
 }
 "An error thrown if the digest name is unrecognized:"
 { $subsections unknown-digest }

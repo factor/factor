@@ -1,5 +1,7 @@
 
-USING: byte-arrays checksums checksums.metrohash tools.test ;
+USING: byte-arrays checksums checksums.metrohash grouping
+io.encodings.binary io.streams.byte-array kernel sequences
+tools.test ;
 
 { 17099979927131455419 } [
     "abc" T{ metrohash-64 { seed 0 } } checksum-bytes
@@ -83,4 +85,32 @@ USING: byte-arrays checksums checksums.metrohash tools.test ;
         "needs to be hashed" add-checksum-bytes
         get-checksum
     ] with-checksum-state
+] unit-test
+
+! Official 63-byte MetroHash64 vectors + 1-byte streaming & idempotent get-checksum
+{ 0xad4b7006ae3d756b } [
+    "012345678901234567890123456789012345678901234567890123456789012"
+    0 <metrohash-64> checksum-bytes
+] unit-test
+{ 0xdfb8b9f41c480d3b } [
+    "012345678901234567890123456789012345678901234567890123456789012"
+    1 <metrohash-64> checksum-bytes
+] unit-test
+{ 0xad4b7006ae3d756b 0xad4b7006ae3d756b } [
+    0 <metrohash-64> [
+        "012345678901234567890123456789012345678901234567890123456789012"
+        7 <groups> [ add-checksum-bytes ] each
+        [ get-checksum ] [ get-checksum ] bi
+    ] with-checksum-state
+] unit-test
+{ 0x9b9feda4bfe27cc797a27450acb24805 0x9b9feda4bfe27cc797a27450acb24805 } [
+    0 <metrohash-128> [
+        "012345678901234567890123456789012345678901234567890123456789012"
+        5 <groups> [ add-checksum-bytes ] each
+        [ get-checksum ] [ get-checksum ] bi
+    ] with-checksum-state
+] unit-test
+{ t } [
+    "" 0 <metrohash-64> checksum-bytes
+    B{ } binary <byte-reader> 0 <metrohash-64> checksum-stream =
 ] unit-test

@@ -2,8 +2,8 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.c-types alien.data byte-arrays checksums
 checksums.common combinators grouping hints kernel
-kernel.private math math.bitwise sequences sequences.private
-specialized-arrays ;
+kernel.private locals math math.bitwise sequences
+sequences.private specialized-arrays ;
 SPECIALIZED-ARRAY: uint
 IN: checksums.ripemd
 
@@ -20,21 +20,26 @@ TUPLE: ripemd-160-state < block-checksum-state
     ripemd-160-state new-checksum-state
         64 >>block-size
         uint-array{ 0x67452301 0xefcdab89 0x98badcfe 0x10325476 0xc3d2e1f0 }
-        [ clone >>state1 ] [ clone >>state2 ] [ >>old-state ] tri ;
+        [ clone >>state1 ] [ clone >>state2 ] [ clone >>old-state ] tri ;
 
 M: ripemd-160 initialize-checksum-state drop <ripemd-160-state> ;
 
 <PRIVATE
 
-: combine-ripemd-160 ( ripemd-160-state -- new-state )
-    [ old-state>> 1 cut prepend ]
-    [ state1>> 2 cut prepend ]
-    [ state2>> 3 cut prepend ] tri
-    [ w+ ] 2map [ w+ ] 2map ; inline
-
-: update-ripemd-160 ( ripemd-160 -- )
-    [ combine-ripemd-160 dup clone dup clone ] [ ] bi
-    [ old-state<< ] [ state1<< ] [ state2<< ] tri ; inline
+:: update-ripemd-160 ( state -- )
+    state old-state>> :> o
+    state state1>> :> s1
+    state state2>> :> s2
+    1 o nth-unsafe 2 s1 nth-unsafe w+ 3 s2 nth-unsafe w+ :> h0
+    2 o nth-unsafe 3 s1 nth-unsafe w+ 4 s2 nth-unsafe w+ :> h1
+    3 o nth-unsafe 4 s1 nth-unsafe w+ 0 s2 nth-unsafe w+ :> h2
+    4 o nth-unsafe 0 s1 nth-unsafe w+ 1 s2 nth-unsafe w+ :> h3
+    0 o nth-unsafe 1 s1 nth-unsafe w+ 2 s2 nth-unsafe w+ :> h4
+    h0 0 o set-nth-unsafe h0 0 s1 set-nth-unsafe h0 0 s2 set-nth-unsafe
+    h1 1 o set-nth-unsafe h1 1 s1 set-nth-unsafe h1 1 s2 set-nth-unsafe
+    h2 2 o set-nth-unsafe h2 2 s1 set-nth-unsafe h2 2 s2 set-nth-unsafe
+    h3 3 o set-nth-unsafe h3 3 s1 set-nth-unsafe h3 3 s2 set-nth-unsafe
+    h4 4 o set-nth-unsafe h4 4 s1 set-nth-unsafe h4 4 s2 set-nth-unsafe ; inline
 
 : F ( x y z -- out ) bitxor bitxor ;  inline
 : G ( x y z -- out ) pick bitnot swap [ bitand ] 2bi@ bitor ; inline
