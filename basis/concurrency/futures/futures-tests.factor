@@ -44,3 +44,8 @@ SYMBOL: future-scope
     [ [ ?future ] [ nip error>> ] recover ] map
     [ thread-registered? ] any?
 ] unit-test
+
+! Calling stop inside a future must not deadlock ?future
+[
+    [ stop ] future ?future
+] [ error>> future-stopped? ] must-fail-with

@@ -1,6 +1,6 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors boxes kernel threads ;
+USING: accessors kernel threads ;
 IN: concurrency.exchangers
 
 ! Motivated by
@@ -9,14 +9,13 @@ IN: concurrency.exchangers
 TUPLE: exchanger thread object ;
 
 : <exchanger> ( -- exchanger )
-    <box> <box> exchanger boa ;
+    f f exchanger boa ;
 
 : exchange ( obj exchanger -- newobj )
-    dup thread>> occupied>> [
-        dup object>> box>
-        [ thread>> box> resume-with ] dip
+    dup thread>> [
+        swap [ object>> ] [ f >>thread f >>object drop ] bi
+        [ resume-with ] dip
     ] [
-        [ object>> >box ] keep
-        [ self ] dip thread>> >box
+        swap >>object self >>thread drop
         "exchange" suspend
-    ] if ;
+    ] if* ;

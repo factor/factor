@@ -122,3 +122,46 @@ yield
         ] in-thread
     ] [ ?promise callstack>array length ] bi
 ] unit-test
+
+! interrupt must not wake threads suspended in non-sleep wait states
+{ t 42 } [
+    <promise> [| p |
+        [ p ?promise ] "Interrupt non-sleep test" spawn :> th
+        yield
+        th interrupt
+        yield
+        th state>> "promise" =
+        42 p fulfill
+        p ?promise
+    ] call
+] unit-test
+
+! Duplicate resume must not double-enqueue or crash
+{ 1 } [
+    { 0 } clone [| box |
+        [ 0 box [ 1 + ] change-nth ] "Dup resume test" <thread> :> th
+        th (spawn)
+        th resume
+        th resume-now
+        yield yield
+        box first
+    ] call
+] unit-test
+
+! Restarting a stopped thread with (spawn) must work
+{ 2 } [
+    { 0 } clone [| box |
+        [ 0 box [ 1 + ] change-nth ] "Restart test" <thread> :> th
+        th (spawn) yield
+        th (spawn) yield
+        box first
+    ] call
+] unit-test
+
+! A throwing exit-handler must not infinitely recurse and must still unregister
+{ f } [
+    [ ] "Throwing exit-handler" <thread>
+        [ "exit boom" throw ] >>exit-handler
+    [ (spawn) yield ] keep
+    thread-registered?
+] unit-test

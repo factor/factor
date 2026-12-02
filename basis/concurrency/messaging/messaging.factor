@@ -1,6 +1,6 @@
 ! Copyright (C) 2005, 2010 Chris Double, Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors concurrency.mailboxes kernel kernel.private
+USING: accessors concurrency.mailboxes continuations kernel kernel.private
 namespaces summary threads ;
 IN: concurrency.messaging
 
@@ -25,13 +25,13 @@ M: thread send
     [ my-mailbox ] dip mailbox-get-timeout ?linked ;
 
 : receive-if ( pred -- message )
-    [ my-mailbox ] dip mailbox-get? ?linked ; inline
+    '[ dup linked-error? [ drop t ] _ if ] [ my-mailbox ] dip mailbox-get? ?linked ; inline
 
 : receive-if-timeout ( timeout pred -- message )
-    [ my-mailbox ] 2dip mailbox-get-timeout? ?linked ; inline
+    '[ dup linked-error? [ drop t ] _ if ] [ my-mailbox ] 2dip mailbox-get-timeout? ?linked ; inline
 
 : rethrow-linked ( error process supervisor -- )
-    [ <linked-error> ] dip send ;
+    [ <linked-error> ] dip dup mailbox? [ send-linked-error ] [ send ] if ;
 
 : spawn-linked ( quot name -- thread )
     my-mailbox spawn-linked-to ;
@@ -54,19 +54,40 @@ ERROR: cannot-send-synchronous-to-self message thread ;
 M: cannot-send-synchronous-to-self summary
     drop "Cannot synchronous send to myself" ;
 
-: send-synchronous ( message thread -- reply )
-    dup self eq? [
-        cannot-send-synchronous-to-self
+ERROR: dead-thread-error thread ;
+
+M: dead-thread-error summary
+    drop "Cannot synchronous send to a stopped thread" ;
+
+: send-synchronous-timeout ( message thread timeout -- reply )
+    over self eq? [
+        drop cannot-send-synchronous-to-self
     ] [
-        [ <synchronous> dup ] dip send
-        '[ _ synchronous-reply? ] receive-if
-        data>>
+        over dup thread? [ thread-registered? not ] [ drop f ] if [
+            drop nip dead-thread-error
+        ] [
+            [ [ <synchronous> dup ] dip send ] dip
+            swap '[ _ synchronous-reply? ] receive-if-timeout
+            data>> ?linked
+        ] if
     ] if ;
+
+: send-synchronous ( message thread -- reply )
+    f send-synchronous-timeout ;
 
 : reply-synchronous ( message synchronous -- )
     [ <reply> ] keep sender>> send ;
 
+<PRIVATE
+
+: reply-synchronous-error ( error synchronous -- )
+    [ [ self <linked-error> ] dip reply-synchronous ] [ 3drop ] recover ;
+
+PRIVATE>
+
 : handle-synchronous ( quot: ( ... message -- ... reply ) -- )
     receive [
-        data>> swap call
-    ] keep reply-synchronous ; inline
+        [ data>> swap call ] keep reply-synchronous
+    ] [
+        dup rot reply-synchronous-error rethrow
+    ] recover ; inline

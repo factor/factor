@@ -79,3 +79,21 @@ must-fail-with
     [ [ 1 + ] handle-synchronous ] "add1" spawn
     5 swap send-synchronous
 ] unit-test
+
+! receive-if and send-synchronous must propagate linked-error without deadlocking
+[
+    [ "linked-boom" throw ] "Linked sync target" spawn-linked
+    5 swap send-synchronous
+] [ error>> "linked-boom" = ] must-fail-with
+
+! send-synchronous to a stopped thread must fail with dead-thread-error
+[
+    [ ] "Already dead" spawn yield
+    5 swap send-synchronous
+] [ dead-thread-error? ] must-fail-with
+
+! Throwing inside handle-synchronous must fail the caller instead of hanging
+[
+    [ [ drop "handler-boom" throw ] handle-synchronous ] "Failing handler" spawn
+    5 swap send-synchronous
+] [ error>> "handler-boom" = ] must-fail-with

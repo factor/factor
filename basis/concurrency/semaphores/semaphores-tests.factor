@@ -24,3 +24,7 @@ USING: concurrency.futures concurrency.promises locals threads ;
 { 1 } [
     1 <semaphore> [ [ ] with-semaphore ] [ count>> ] bi
 ] unit-test
+
+[ 0.5 <semaphore> ] must-fail
+[ 0/0. <semaphore> ] must-fail
+[ -1 <semaphore> ] must-fail

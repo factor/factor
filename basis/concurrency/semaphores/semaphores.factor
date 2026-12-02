@@ -7,14 +7,17 @@ IN: concurrency.semaphores
 TUPLE: semaphore count threads ;
 
 : <semaphore> ( n -- semaphore )
-    assert-non-negative <dlist> semaphore boa ;
+    dup integer? [ assert-non-negative ] [ non-negative-number-expected ] if
+    <dlist> semaphore boa ;
 
 : wait-to-acquire ( semaphore timeout -- )
     [ threads>> ] dip "semaphore" wait ;
 
 : acquire-timeout ( semaphore timeout -- )
-    >deadline
-    [ over count>> zero? ] [ 2dup wait-to-acquire ] while drop
+    over count>> zero? [
+        >deadline
+        [ over count>> zero? ] [ 2dup wait-to-acquire ] while
+    ] when drop
     [ 1 - ] change-count drop ;
 
 : acquire ( semaphore -- )

@@ -69,3 +69,16 @@ IN: concurrency.mailboxes.tests
     ] [ notifier stop-timer stopper stop-timer ] finally ;
 
 { t } [ selective-receive-deadline-test ] unit-test
+
+! mailbox-get? must return matching items in FIFO order and evaluate pred once
+{ 1 2 3 3 } [
+    <mailbox> { 0 } clone [| mbox calls |
+        1 mbox mailbox-put
+        2 mbox mailbox-put
+        3 mbox mailbox-put
+        mbox [ 0 calls [ 1 + ] change-nth integer? ] mailbox-get?
+        mbox [ 0 calls [ 1 + ] change-nth integer? ] mailbox-get?
+        mbox [ 0 calls [ 1 + ] change-nth integer? ] mailbox-get?
+        calls first
+    ] call
+] unit-test

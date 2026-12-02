@@ -81,3 +81,7 @@ IN: concurrency.combinators.tests
 
 ! The exemplar, not the input string, determines the result element type.
 { { "a" "b" "c" } } [ "abc" [ 1string ] { } parallel-map-as ] unit-test
+
+! 2parallel-map must work on typed sequences like strings and byte-arrays
+{ "bdf" } [ "abc" { 1 2 3 } [ + ] 2parallel-map ] unit-test
+{ B{ 11 22 33 } } [ B{ 1 2 3 } B{ 10 20 30 } [ + ] 2parallel-map ] unit-test

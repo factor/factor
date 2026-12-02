@@ -32,20 +32,26 @@ M: duration >nanoseconds duration>nanoseconds >integer ;
 
 : run-timer ( timer -- timer )
     dup interval-nanos >>next-nanos
-    t >>quotation-running?
+    dup thread>> self eq? [ t >>quotation-running? ] when
     [ dup quot>> call( -- ) ]
-    [ f >>quotation-running? ] finally ;
+    [ dup thread>> self eq? [ f >>quotation-running? ] when ] finally ;
+
+: clear-timer-thread ( timer -- )
+    dup thread>> self eq? [ f >>thread f >>quotation-running? ] when drop ;
 
 : timer-loop ( timer -- )
     [
         [ next-nanos ] [
             dup nano-count <= [
-                drop run-timer yield
+                drop run-timer
+                dup next-nanos>> [ yield ] [
+                    dup clear-timer-thread
+                ] if
             ] [
                 sleep-until
             ] if
         ] while*
-    ] [ dup thread>> self eq? [ f >>thread ] when drop ] finally ;
+    ] [ clear-timer-thread ] finally ;
 
 : ?interrupt ( thread timer -- )
     quotation-running?>> [ drop ] [ [ interrupt ] when* ] if ;
@@ -53,17 +59,27 @@ M: duration >nanoseconds duration>nanoseconds >integer ;
 PRIVATE>
 
 ERROR: timer-already-started timer ;
+ERROR: invalid-timer-interval interval ;
+
+<PRIVATE
+
+: check-interval ( nanos/f -- nanos/f )
+    dup [ dup 0 <= [ invalid-timer-interval ] when ] when ; inline
+
+PRIVATE>
 
 : <timer> ( quot delay-duration/f interval-duration/f -- timer )
     timer new
-        swap >nanoseconds >>interval-nanos
+        swap >nanoseconds check-interval >>interval-nanos
         swap >nanoseconds >>delay-nanos
         swap >>quot ; inline
 
 : start-timer ( timer -- )
     dup thread>> [ timer-already-started ] when
+    f >>quotation-running?
     dup delay-nanos >>next-nanos
     dup '[ _ timer-loop ] "Timer" <thread>
+    over '[ _ clear-timer-thread ] >>exit-handler
     [ >>thread drop ] [ (spawn) ] bi ;
 
 : stop-timer ( timer -- )

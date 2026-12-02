@@ -30,10 +30,12 @@ PRIVATE>
 : fulfill ( value promise -- )
     (fulfill) yield ;
 
-TYPED:: block-if-empty ( promise: promise timeout -- promise )
-    promise box>> '[ _ occupied>> ]
-    promise threads>> '[ _ timeout "promise" wait ] until
-    promise ;
+TYPED: block-if-empty ( promise: promise timeout -- promise )
+    over box>> occupied>> [ drop ] [
+        >deadline
+        [ over box>> occupied>> ]
+        [ 2dup [ threads>> ] dip "promise" wait ] until drop
+    ] if ;
 
 TYPED: ?promise-timeout ( promise: promise timeout -- result )
     block-if-empty box>> check-box value>> ;
