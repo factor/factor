@@ -56,3 +56,38 @@ STRUCT: halves
     [ 0xfc01 0xfdff between? ] reject
     [ dup bits>half half>bits = ] all?
 ] unit-test
+
+! IEEE 754 round-to-nearest-even on f16 subnormal halfway ties (even & odd)
+{
+    0x0000 0x0002 0x0004 0x0006 0x000c 0x0010
+    0x8000 0x8002 0x8004 0x8006
+} [
+    0.0000000298023223876953125 half>bits
+    0.0000001490116119384765625 half>bits
+    0.0000002682209014892578125 half>bits
+    0.0000003874301910400390625 half>bits
+    0.0000007450580596923828125 half>bits
+    0.0000009834766387939453125 half>bits
+    -0.0000000298023223876953125 half>bits
+    -0.0000001490116119384765625 half>bits
+    -0.0000002682209014892578125 half>bits
+    -0.0000003874301910400390625 half>bits
+] unit-test
+
+{ 0x0002 0x0004 0x0006 0x8002 0x0400 } [
+    0.0000000894069671630859375 half>bits
+    0.0000002086162567138671875 half>bits
+    0.0000003278255462646484375 half>bits
+    -0.0000000894069671630859375 half>bits
+    0x1.ffc0000000000p-15 half>bits
+] unit-test
+
+! Normal ties, overflow boundary, no binary32 double-rounding, and low-payload NaN
+{ 0x3c00 0x3c02 0x7bff 0x7c00 0x0001 0x7e00 } [
+    1.00048828125 half>bits
+    1.00146484375 half>bits
+    65519.999 half>bits
+    65520.0 half>bits
+    0x1.0000000000001p-25 half>bits
+    0x7ff0000000000001 bits>double half>bits
+] unit-test

@@ -157,6 +157,7 @@ CONSTANT: min-magnitude-2 -1074
     ?default-exponent
     {
         { [ dup not ] [ 2drop f ] }
+        { [ dup zero? ] [ 2drop 0.0 ] }
         { [ over radix>> 10 = ] [ make-float-dec-exponent ] }
         [ make-float-bin-exponent ]
     } cond ;

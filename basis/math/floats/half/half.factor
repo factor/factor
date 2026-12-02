@@ -1,21 +1,45 @@
 ! Copyright (C) 2009 Joe Groff.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.accessors alien.c-types combinators
-kernel math ;
+kernel locals math ;
 FROM: math => float ;
 IN: math.floats.half
 
-: half>bits ( float -- bits )
-    float>bits
-    [ -16 shift 0x8000 bitand ] keep
-    [ 0x7fffff bitand ] keep
-    -23 shift 0xff bitand 127 - {
-        { [ dup -24 < ] [ 2drop 0 ] }
-        { [ dup -14 < ] [ [ 1 + shift ] [ 24 + 2^ ] bi bitor ] }
-        { [ dup 15 <= ] [ [ -13 shift ] [ 15 + 10 shift ] bi* bitor ] }
-        { [ dup 128 < ] [ 2drop 0x7c00 ] }
-        [ drop -13 shift 0x7c00 bitor ]
-    } cond bitor ;
+<PRIVATE
+
+:: round-right-shift-even ( n amount -- q )
+    n amount neg shift :> q
+    n q amount shift - :> rem
+    1 amount 1 - shift :> half
+    rem half > rem half = q odd? and or
+    [ q 1 + ] [ q ] if ; inline
+
+PRIVATE>
+
+:: half>bits ( float -- bits )
+    float >float double>bits :> raw
+    raw -48 shift 0x8000 bitand :> sign
+    raw -52 shift 0x7ff bitand :> exp
+    raw 0xfffffffffffff bitand :> frac
+    exp 0x7ff = [
+        frac zero?
+        [ sign 0x7c00 bitor ]
+        [ sign 0x7e00 bitor frac -42 shift bitor ] if
+    ] [
+        exp 1023 - :> e
+        {
+            { [ e -25 < ] [ sign ] }
+            { [ e -14 < ] [
+                frac 0x10000000000000 bitor 28 e - round-right-shift-even
+                sign bitor
+            ] }
+            { [ e 15 <= ] [
+                e 15 + 10 shift frac 42 round-right-shift-even +
+                sign bitor
+            ] }
+            [ sign 0x7c00 bitor ]
+        } cond
+    ] if ;
 
 : bits>half ( bits -- float )
     [ -15 shift 31 shift ] [
