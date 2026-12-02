@@ -98,7 +98,7 @@ M: linux file-systems
 
 M: linux file-system-info
     normalize-path
-    [ (file-system-info) ] [ find-mount-point ] bi
+    [ file-system-info-ignore-errors ] [ find-mount-point ] bi
     {
         [ file-system-name>> >>device-name drop ]
         [ mount-point>> >>mount-point drop ]
