@@ -1,0 +1,1 @@
+Interleaved checksum calculation (SRP-6a SHA_Interleave)

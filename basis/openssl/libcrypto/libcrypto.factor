@@ -163,6 +163,7 @@ FUNCTION: void EVP_MD_CTX_destroy ( EVP_MD_CTX* ctx )
 FUNCTION: void EVP_cleanup ( )
 
 FUNCTION: EVP_MD* EVP_get_digestbyname ( c-string name )
+FUNCTION: int EVP_MD_block_size ( EVP_MD* md )
 
 FUNCTION: void EVP_MD_CTX_init ( EVP_MD_CTX* ctx )
 

@@ -1,6 +1,7 @@
 ! Copyright (C) 2009 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: checksums.interleave checksums.sha tools.test ;
+USING: byte-arrays checksums.interleave checksums.openssl
+checksums.sha kernel tools.test ;
 
 {
     B{
@@ -14,4 +15,22 @@ USING: checksums.interleave checksums.sha tools.test ;
         170 26 58 150 150 179 24 153 146 191 225 203 127 166 167
     }
     sha1 interleaved-checksum
+] unit-test
+
+! seq>2seq / 2seq>seq on odd, even, empty, and byte-array inputs
+{ { 1 3 5 } { 2 4 } } [ { 1 2 3 4 5 } seq>2seq ] unit-test
+{ B{ 1 3 } B{ 2 4 } } [ B{ 1 2 3 4 } seq>2seq ] unit-test
+{ B{ } B{ } } [ B{ } seq>2seq ] unit-test
+{ { 1 2 3 4 5 } } [ { 1 3 5 } { 2 4 } 2seq>seq ] unit-test
+
+! Works with OpenSSL digests (previously crashed with no-method underlying>>)
+{ t } [
+    B{ 1 2 3 4 } dup
+    [ sha1 interleaved-checksum ]
+    [ openssl-sha1 interleaved-checksum ] bi* =
+] unit-test
+{ t } [
+    B{ } dup
+    [ sha1 interleaved-checksum ]
+    [ openssl-sha1 interleaved-checksum ] bi* =
 ] unit-test

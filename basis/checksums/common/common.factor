@@ -1,8 +1,8 @@
 ! Copyright (C) 2006, 2008 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
 
-USING: accessors byte-arrays checksums endian grouping kernel
-math math.order sequences ;
+USING: accessors byte-arrays byte-vectors checksums endian
+grouping kernel locals math math.order sequences ;
 
 IN: checksums.common
 
@@ -13,6 +13,14 @@ IN: checksums.common
     [ 0x80 suffix! ] 2dip
     [ 0x3f bitand calculate-pad-length <byte-array> nip append! ]
     [ 3 shift 8 rot [ >be ] [ >le ] if append! ] 2bi 64 <groups> ;
+
+: calculate-pad-length-128 ( length -- length' )
+    [ 112 < 111 239 ? ] keep - ;
+
+: pad-last-block-128 ( bytes big-endian? length -- blocks )
+    [ 0x80 suffix! ] 2dip
+    [ 0x7f bitand calculate-pad-length-128 <byte-array> nip append! ]
+    [ 3 shift 16 rot [ >be ] [ >le ] if append! ] 2bi 128 <groups> ;
 
 MIXIN: block-checksum
 
@@ -42,11 +50,19 @@ M:: block-checksum-state add-checksum-bytes ( state data -- state )
             ] when
         ] dip
     ] if-empty dup length block-size mod cut-slice* [
-        block-size <groups> [
-            bytes push-all
-            bytes state [ block-size + ] change-bytes-read checksum-block
-            bytes delete-all
-        ] each
+        dup empty? [ drop ] [
+            data byte-array? data byte-vector? or [
+                block-size <groups> [
+                    state [ block-size + ] change-bytes-read checksum-block
+                ] each
+            ] [
+                block-size <groups> [
+                    bytes push-all
+                    bytes state [ block-size + ] change-bytes-read checksum-block
+                    bytes delete-all
+                ] each
+            ] if
+        ] if
     ] [
         [ bytes push-all ]
         [ state swap length '[ _ + ] change-bytes-read ] bi
