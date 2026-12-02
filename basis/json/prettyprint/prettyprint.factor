@@ -1,25 +1,31 @@
 ! Copyright (C) 2016 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: assocs hashtables io io.encodings.utf8 io.files
-io.streams.string json kernel math namespaces sequences sequences.private
-strings
-;
+USING: assocs io io.encodings.utf8 io.files io.streams.string
+json json.private kernel locals math mirrors namespaces
+sequences strings ;
 IN: json.prettyprint
 
 <PRIVATE
 SYMBOL: indent-level
 CONSTANT: nspaces 2
+CONSTANT: spaces-buffer "                                                                "
 
 GENERIC: pprint-json* ( obj -- )
 
+: write-n-spaces ( n -- )
+    dup 0 > [
+        dup 64 <= [
+            0 swap spaces-buffer <slice> write
+        ] [
+            spaces-buffer write 64 - write-n-spaces
+        ] if
+    ] [ drop ] if ;
+
 : write-spaces ( -- )
-    indent-level get 0 > [
-        indent-level get nspaces *
-        CHAR: \s
-        <string> write
-    ] when ;
+    indent-level get nspaces * write-n-spaces ;
 
 M: object pprint-json* write-json ;
+M: real pprint-json* write-json ;
 M: string pprint-json* write-json ;
 M: f pprint-json* write-json ;
 
@@ -29,24 +35,33 @@ M: sequence pprint-json*
     ] [
         "[" print
         indent-level inc
-        [ "," print ] [ write-spaces pprint-json* ] interleave  nl
+        [ "," print ] [ write-spaces pprint-json* ] interleave nl
         indent-level dec
         write-spaces "]" write
     ] if-empty ;
 
-M: assoc pprint-json*
-    dup assoc-empty? [
-        drop "{ }" write
+M:: assoc pprint-json* ( obj -- )
+    obj assoc-empty? [
+        "{ }" write
     ] [
         "{" print
         indent-level inc
-        >alist
-        [ "," print ] [
-            first2-unsafe [ write-spaces pprint-json* ": " write ] [ pprint-json* ] bi*
-        ] interleave nl
+        json-friendly-keys? get :> friendly?
+        json-coerce-keys? get :> coerce?
+        t :> first?!
+        obj [| k v |
+            first? [ f first?! ] [ "," print ] if
+            write-spaces
+            k friendly? coerce? format-json-key pprint-json*
+            ": " write
+            v pprint-json*
+        ] assoc-each nl
         indent-level dec
         write-spaces "}" write
     ] if ;
+
+M: tuple pprint-json*
+    <mirror> pprint-json* ;
 
 PRIVATE>
 

@@ -1,6 +1,7 @@
-USING: hashtables io io.encodings.utf8 io.files io.files.unique
+USING: arrays hashtables io io.encodings.utf8 io.files io.files.unique
 io.streams.string json json.private kernel linked-assocs
-literals math namespaces sequences strings tools.test ;
+literals math math.functions namespaces sequences strings
+summary tools.test ;
 IN: json.tests
 
 ! !!!!!!!!!!!!
@@ -35,7 +36,7 @@ IN: json.tests
 { -0.0 } [ "-0.0" json> ] unit-test
 
 { " fuzzy  pickles " } [ "  \" fuzzy  pickles \" "  json> ] unit-test
-{ "while 1:\n\tpass" } [ "  \"while 1:\n\tpass\" "  json> ] unit-test
+{ "while 1:\n\tpass" } [ "  \"while 1:\\n\\tpass\" "  json> ] unit-test
 ! unicode is allowed in json
 { "ß∂¬ƒ˚∆" } [ "  \"ß∂¬ƒ˚∆\""  json> ] unit-test
 ${ { 8 9 10 12 13 34 47 92 } >string } [ " \"\\b\\t\\n\\f\\r\\\"\\/\\\\\" " json> ] unit-test
@@ -209,3 +210,149 @@ TUPLE: person first-name age ;
         [ utf8 file-contents ] tri
     ] cleanup-unique-directory
 ] unit-test
+
+! !!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! PARSER CONFORMANCE & STREAMING
+! !!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+! stream-read-json with leading whitespace
+{ LH{ { "a" 1 } } } [ " {\"a\":1}" [ read-json ] with-string-reader ] unit-test
+{ LH{ { "a" 1 } } " {\"b\":2}" } [
+    " {\"a\":1} {\"b\":2}" [ read-json read-contents ] with-string-reader
+] unit-test
+{ 123 } [ " 123" [ read-json ] with-string-reader ] unit-test
+[ "" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "   " [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "123,456" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "123]456" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+
+! unclosed containers in read-jsons
+[ "{" [ read-jsons ] with-string-reader ] [ json-error? ] must-fail-with
+[ "{\"a\":1" [ read-jsons ] with-string-reader ] [ json-error? ] must-fail-with
+[ "[" [ read-jsons ] with-string-reader ] [ json-error? ] must-fail-with
+
+! structural grammar validation (string and stream parsers)
+[ "{[1}]" json> ] [ json-error? ] must-fail-with
+[ "[{]" json> ] [ json-error? ] must-fail-with
+[ "{]" json> ] [ json-error? ] must-fail-with
+[ "[}" json> ] [ json-error? ] must-fail-with
+[ "[1,2}" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":1]" json> ] [ json-error? ] must-fail-with
+[ "[[1:2]]" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":[1:2]}" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":}" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":1,\"b\"}" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":1:2}" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":1,2}" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":1,\"b\",\"c\"}" json> ] [ json-error? ] must-fail-with
+[ "[1,]" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":1,}" json> ] [ json-error? ] must-fail-with
+[ "[,1]" json> ] [ json-error? ] must-fail-with
+[ "[1,,2]" json> ] [ json-error? ] must-fail-with
+[ "[1 2]" json> ] [ json-error? ] must-fail-with
+[ "{\"a\":1 \"b\":2}" json> ] [ json-error? ] must-fail-with
+[ "{\"a\" 1}" json> ] [ json-error? ] must-fail-with
+[ "}" json> ] [ json-error? ] must-fail-with
+[ "]" json> ] [ json-error? ] must-fail-with
+[ "," json> ] [ json-error? ] must-fail-with
+[ ":" json> ] [ json-error? ] must-fail-with
+[ "" json> ] [ json-error? ] must-fail-with
+[ "   " json> ] [ json-error? ] must-fail-with
+[ "1 2" json> ] [ json-error? ] must-fail-with
+[ "truefalse" json> ] [ json-error? ] must-fail-with
+[ "\"a\"\"b\"" json> ] [ json-error? ] must-fail-with
+[ "{3:30}" json> ] [ json-error? ] must-fail-with
+[ 1005 CHAR: [ <string> 1005 CHAR: ] <string> append json> ] [ json-error? ] must-fail-with
+
+! same structural checks via stream reader
+[ "{[1}]" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "{\"a\":}" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "{\"a\":1,\"b\"}" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "[1,]" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "[1 2]" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "{3:30}" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+
+! string escapes, surrogates, and control chars
+[ "\"a\nb\"" json> ] [ json-error? ] must-fail-with
+[ "\"a\0b\"" json> ] [ json-error? ] must-fail-with
+[ "\"a\tb\"" json> ] [ json-error? ] must-fail-with
+[ "\"abc" json> ] [ json-error? ] must-fail-with
+[ "\"abc\\" json> ] [ json-error? ] must-fail-with
+[ "\"\\u-001\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\u+041\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\uZZZZ\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\u12\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\u 041\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\u" json> ] [ json-error? ] must-fail-with
+[ "\"\\ud800\\u0041\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\ud800\\ud800\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\ud800\\uZZZZ\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\ud800\\u\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\ud800\\udc\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\ud800\"" json> ] [ json-error? ] must-fail-with
+[ "\"\\udc00\"" json> ] [ json-error? ] must-fail-with
+
+[ "\"a\nb\"" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "\"\\u-001\"" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "\"\\ud800\\u0041\"" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ "\"\\udc00\"" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+
+{ "a\nb€𝄞A" } [ "\"a\\nb€\\ud834\\udd1e\\u0041\"" json> ] unit-test
+{ "a\nb€𝄞A" } [ "\"a\\nb€\\ud834\\udd1e\\u0041\"" [ read-json ] with-string-reader ] unit-test
+{ "" } [ "\"\"" json> ] unit-test
+{ "\n" } [ "\"\\n\"" json> ] unit-test
+
+! number grammar validation
+[ "1/2" json> ] [ not-a-json-number? ] must-fail-with
+[ "-1/2" json> ] [ not-a-json-number? ] must-fail-with
+[ "0x10" json> ] [ not-a-json-number? ] must-fail-with
+[ "0b10" json> ] [ not-a-json-number? ] must-fail-with
+[ "0o10" json> ] [ not-a-json-number? ] must-fail-with
+[ "0x1p4" json> ] [ not-a-json-number? ] must-fail-with
+[ "01" json> ] [ not-a-json-number? ] must-fail-with
+[ "-01" json> ] [ not-a-json-number? ] must-fail-with
+[ ".5" json> ] [ not-a-json-number? ] must-fail-with
+[ "1." json> ] [ not-a-json-number? ] must-fail-with
+[ "1e" json> ] [ not-a-json-number? ] must-fail-with
+[ "1e+" json> ] [ not-a-json-number? ] must-fail-with
+[ "123true" json> ] [ not-a-json-number? ] must-fail-with
+[ "123[4]" json> ] [ not-a-json-number? ] must-fail-with
+[ "1/2" [ read-json ] with-string-reader ] [ not-a-json-number? ] must-fail-with
+[ "01" [ read-json ] with-string-reader ] [ not-a-json-number? ] must-fail-with
+
+{ 99999999 } [ "99999999" json> ] unit-test
+{ 100000000 } [ "100000000" json> ] unit-test
+{ -99999999 } [ "-99999999" json> ] unit-test
+{ 99999999999999999999999999999999 } [ "99999999999999999999999999999999" json> ] unit-test
+
+! writer edge cases
+[ 10 400 ^ 3 / >json ] [ json-fp-special-error? ] must-fail-with
+[ 10 400 ^ neg 3 / >json ] [ json-fp-special-error? ] must-fail-with
+{ "Infinity" } [ t json-allow-fp-special? [ 10 400 ^ 3 / >json ] with-variable ] unit-test
+{ "-Infinity" } [ t json-allow-fp-special? [ 10 400 ^ neg 3 / >json ] with-variable ] unit-test
+[ t json-coerce-keys? [ 10 400 ^ 3 / 1 2array 1array >hashtable >json ] with-variable ]
+[ json-fp-special-error? ] must-fail-with
+{ "{\"Infinity\":1}" } [
+    H{ { json-allow-fp-special? t } { json-coerce-keys? t } }
+    [ 10 400 ^ 3 / 1 2array 1array >hashtable >json ] with-variables
+] unit-test
+
+{ "{\"+\":2}" } [
+    t json-coerce-keys? [ \ + 2 2array 1array >hashtable >json ] with-variable
+] unit-test
+{ "{\"json_null>f\":2}" } [
+    t json-friendly-keys? [ \ json-null>f 2 2array 1array >hashtable >json ] with-variable
+] unit-test
+{ "{\"-1\":2}" } [
+    H{ { json-friendly-keys? t } { json-coerce-keys? t } }
+    [ H{ { -1 2 } } >json ] with-variables
+] unit-test
+
+{ "JSON serialization: illegal float: 1/0." } [
+    1/0. \ json-fp-special-error boa summary
+] unit-test
+
+{ "\"\\ud800\"" } [ { 0xd800 } >string >json ] unit-test
+{ "\"a/b\"" } [ "a/b" >json ] unit-test
+{ "\"a\\/b\"" } [ t json-escape-slashes? [ "a/b" >json ] with-variable ] unit-test
+{ "\"a\\u2028b\\u2029c\"" } [ { CHAR: a 0x2028 CHAR: b 0x2029 CHAR: c } >string >json ] unit-test
