@@ -1,4 +1,4 @@
-USING: byte-arrays help.syntax help.markup kernel math.order
+USING: arrays help.syntax help.markup kernel math.order
 strings unicode ;
 IN: unicode.collation
 
@@ -24,7 +24,7 @@ HELP: sort-strings
 { $description "This word takes a sequence of strings and sorts them according to the Unicode Collation Algorithm with the default collation order described in the DUCET. It uses code point order as a tie-breaker, except that U+FFFE sorts lowest so it can be used as a field separator." } ;
 
 HELP: collation-key/nfd
-{ $values { "string" string } { "key" byte-array } { "nfd" object } }
+{ $values { "string" string } { "key" array } { "nfd" string } }
 { $description "This takes a string and gives a representation of the collation key, which can be compared with " { $link <=> } ". The representation is according to the DUCET." } ;
 
 HELP: string<=>

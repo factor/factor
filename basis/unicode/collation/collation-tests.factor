@@ -59,3 +59,9 @@ IN: unicode.collation.tests
 ! merged sort keys, and ties on all levels break with U+FFFE lowest.
 { { "b\u00FFFEa" "ba\u00FFFEa" } } [ { "ba\u00FFFEa" "b\u00FFFEa" } sort-strings ] unit-test
 { +lt+ } [ "a\u00FFFEb" "a\u000001\u00FFFEb" string<=> ] unit-test
+
+! Unassigned U+FA6E..U+FA6F must use unassigned implicit base 0xFBC0 (not Core Han 0xFB40)
+{ 0xFBC1 } [ "\u00FA6E" collation-key/nfd drop first ] unit-test
+{ 0xFBC1 } [ "\u00FA6F" collation-key/nfd drop first ] unit-test
+! Slice inputs work in string<=>
+{ +eq+ } [ 1 4 "xabcy" <slice> "abc" string<=> ] unit-test

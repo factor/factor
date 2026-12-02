@@ -19,6 +19,26 @@ IN: unicode.breaks.tests
 
 { { t f t t f t } } [ 6 <iota> [ "as df" word-break-at? ] map ] unit-test
 
+! Regression: ZWJ crash, empty strings, WB6/7, WB3c/3d/4/7a/15-16, Prepend/SpacingMark/Extend
+{ { "\u00200d" } } [ "\u00200d" >graphemes [ >string ] map ] unit-test
+{ 0 } [ "" 0 first-grapheme ] unit-test
+{ 0 } [ "" last-grapheme ] unit-test
+{ 0 } [ "" first-word ] unit-test
+{ 0 } [ 0 "" first-word-from ] unit-test
+{ 0 } [ 0 "abc" last-grapheme-from ] unit-test
+{ { "don't" } } [ "don't" >words [ >string ] map ] unit-test
+{ { "foo.bar" } } [ "foo.bar" >words [ >string ] map ] unit-test
+{ { "\u00200d" " " "a" } } [ "\u00200d a" >words [ >string ] map ] unit-test
+{ { " \u000300" " " } } [ " \u000300 " >words [ >string ] map ] unit-test
+{ { "a\u000300b" } } [ "a\u000300b" >words [ >string ] map ] unit-test
+{ f } [ 2 "a\u000300b" word-break-at? ] unit-test
+{ { "\u01f1e6\u000300\u01f1e7" } } [ "\u01f1e6\u000300\u01f1e7" >words [ >string ] map ] unit-test
+{ { "\u0005d0'" } } [ "\u0005d0'" >words [ >string ] map ] unit-test
+{ 2 } [ "\u0005d0'" count-graphemes ] unit-test
+{ 1 } [ "a\u0e0100" count-graphemes ] unit-test
+{ 1 } [ "\u000e01\u000e33" count-graphemes ] unit-test
+{ 1 } [ "\u000600a" count-graphemes ] unit-test
+
 : grapheme-break-test ( -- filename )
     "https://downloads.factorcode.org/misc/UCD/18.0.0/auxiliary/GraphemeBreakTest.txt"
     "GraphemeBreakTest-18.0.0.txt" cache-file download-once-as ;
@@ -34,7 +54,7 @@ IN: unicode.breaks.tests
         [
             "×" split
             [ [ blank? ] trim hex> ] map
-            [ { f 0 } member? ] reject
+            sift
             >string
         ] map
         harvest
