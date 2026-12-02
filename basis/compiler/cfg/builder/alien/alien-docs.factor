@@ -37,8 +37,12 @@ HELP: caller-linkage
 { $description "This word gets the name and library to use when linking to a function in a dynamically loaded dll. It is assumed that the library exports the undecorated name, regardless of calling convention." } ;
 
 HELP: caller-return
-{ $values { "params" alien-node-params } }
-{ $description "If the last alien call returns a value, then this word will emit an instruction to the current sequence being constructed by " { $link make } " that boxes it." }
+{ $values
+  { "block" basic-block }
+  { "params" alien-node-params }
+  { "block'" basic-block }
+}
+{ $description "If the last alien call returns a value, then this word will emit instructions to box it into " { $snippet "block" } " and return the updated basic block." }
 { $examples { $unchecked-example $[ ex-caller-return ] } } ;
 
 HELP: check-dlsym

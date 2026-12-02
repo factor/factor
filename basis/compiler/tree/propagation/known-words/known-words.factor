@@ -6,7 +6,7 @@ classes.tuple classes.tuple.private combinators
 combinators.short-circuit compiler.tree.comparisons
 compiler.tree.propagation.constraints
 compiler.tree.propagation.info compiler.tree.propagation.simple
-compiler.tree.propagation.slots fry generic.math hashtables
+compiler.tree.propagation.slots fry generic generic.math hashtables
 kernel kernel.private layouts locals math math.floats.private
 math.functions math.integers.private math.intervals math.libm
 math.parser math.partial-dispatch math.private namespaces sbufs
@@ -576,3 +576,11 @@ AL{ { resize-array array }
 ] assoc-each
 
 \ bignum-gcd [ 2drop integer <class-info> ] "outputs" set-word-prop
+
+float \ fp-nan? lookup-method [
+    [
+        dup literal?>>
+        [ literal>> fp-nan? <literal-info> ]
+        [ drop boolean <class-info> ] if
+    ] "outputs" set-word-prop
+] when*

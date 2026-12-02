@@ -171,7 +171,7 @@ TUPLE: AcceptEx-args port accept-socket
 : <AcceptEx-args> ( server addr -- AcceptEx )
     AcceptEx-args new
         2dup init-accept-buffer
-        swap SOCK_STREAM open-socket |dispose dup >>accept-socket handle>> >>sAcceptSocket
+        swap SOCK_STREAM open-socket [ >>accept-socket ] keep handle>> >>sAcceptSocket
         over handle>> handle>> >>sListenSocket
         swap >>port
         0 >>dwReceiveDataLength

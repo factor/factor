@@ -170,7 +170,7 @@ M: windows seek-handle
     swap {
         { seek-absolute [ set-seek-ptr ] }
         { seek-relative [ [ ptr>> + ] keep set-seek-ptr ] }
-        { seek-end [ [ handle>> handle>file-size [ win32-error ] unless* + ] keep set-seek-ptr ] }
+        { seek-end [ [ handle>> handle>file-size [ ERROR_INVALID_FUNCTION throw-windows-error ] unless* + ] keep set-seek-ptr ] }
         [ bad-seek-type ]
     } case ;
 
@@ -365,11 +365,7 @@ SLOT: attributes
     } [ mask? and* ] with { } assoc>map sift ;
 
 : win32-file-type ( n -- symbol )
-    {
-        { [ dup FILE_ATTRIBUTE_REPARSE_POINT mask? ] [ drop +symbolic-link+ ] }
-        { [ dup FILE_ATTRIBUTE_DIRECTORY mask? ] [ drop +directory+ ] }
-        [ drop +regular-file+ ]
-    } cond ;
+    FILE_ATTRIBUTE_DIRECTORY mask? +directory+ +regular-file+ ? ;
 
 : (set-file-times) ( handle timestamp/f timestamp/f timestamp/f -- )
     [ timestamp>FILETIME ] tri@
@@ -424,12 +420,17 @@ M: windows root-path remove-unicode-prefix root-path* ;
 
 M: windows relative-path remove-unicode-prefix relative-path* ;
 
+: canonicalize-path-preserving-trailing ( path -- path' )
+    dup ?last path-separator?
+    [ canonicalize-path dup ?last path-separator? [ "\\" append ] unless ]
+    [ canonicalize-path ] if ;
+
 M: windows normalize-path
     dup unc-path? [
         normalize-separators
     ] [
         absolute-path
-        [ canonicalize-path normalize-separators prepend-unicode-prefix ] ?call
+        [ canonicalize-path-preserving-trailing normalize-separators prepend-unicode-prefix ] ?call
     ] if ;
 
 M: windows home
