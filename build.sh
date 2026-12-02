@@ -141,7 +141,7 @@ set_cc() {
 
     # we need this condition so we don't find a mingw32 compiler on linux
     if [[ $OS == windows ]] ; then
-        if [[ $ARCH == arm && $WORD == 64 ]] ; then
+        if [[ $ARCH == arm && ( -z $WORD || $WORD == 64 ) ]] ; then
             if test_programs_installed aarch64-w64-mingw32-gcc aarch64-w64-mingw32-g++; then
                 [ -z "$CC" ] && CC=aarch64-w64-mingw32-gcc
                 [ -z "$CXX" ] && CXX=aarch64-w64-mingw32-g++
@@ -153,6 +153,22 @@ set_cc() {
             if test_programs_installed aarch64-w64-mingw32-clang aarch64-w64-mingw32-clang++; then
                 [ -z "$CC" ] && CC=aarch64-w64-mingw32-clang
                 [ -z "$CXX" ] && CXX=aarch64-w64-mingw32-clang++
+                return
+            fi
+        fi
+
+        if [[ $WORD == 32 ]] ; then
+            if test_programs_installed i686-w64-mingw32-gcc i686-w64-mingw32-g++; then
+                [ -z "$CC" ] && CC=i686-w64-mingw32-gcc
+                [ -z "$CXX" ] && CXX=i686-w64-mingw32-g++
+                [ -z "$CC_OPT" ] && [ "$LTO" == "1" ] && CC_OPT="-flto=auto"
+                [ -z "$CXX_OPT" ] && [ "$LTO" == "1" ] && CXX_OPT="-flto=auto"
+                return
+            fi
+
+            if test_programs_installed i686-w64-mingw32-clang i686-w64-mingw32-clang++; then
+                [ -z "$CC" ] && CC=i686-w64-mingw32-clang
+                [ -z "$CXX" ] && CXX=i686-w64-mingw32-clang++
                 return
             fi
         fi
@@ -191,20 +207,23 @@ set_cc() {
     fi
 
     # Check for musl build - accept any non-empty value except explicit "0" or "false"
-    if [[ -n "$MUSL" ]] && [[ "$MUSL" != "0" ]] && [[ "${MUSL,,}" != "false" ]]; then
-        # MUSL builds are not supported on Windows and macOS
-        if [[ "$OS" == "windows" ]] || [[ "$OS" == "macos" ]]; then
-            $ECHO "Error: MUSL=1 is not supported on $OS (only on Linux and BSD systems)"
-            exit_script 16
-        fi
-        $ECHO "Building with static C/C++ runtime (musl-style)..."
-        # For musl builds, statically link the C/C++ runtime but keep dlopen working
-        # Full static linking breaks dlopen which Factor needs for FFI
-        [ -z "$LDFLAGS" ] && LDFLAGS="-static-libgcc -static-libstdc++"
-        # Don't override CFLAGS/CXXFLAGS, append to them
-        SITE_CFLAGS="$SITE_CFLAGS -fno-stack-protector"
-        SITE_CXXFLAGS="$SITE_CXXFLAGS -fno-stack-protector"
-    fi
+    case "$MUSL" in
+        ""|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+        *)
+            # MUSL builds are not supported on Windows and macOS
+            if [[ "$OS" == "windows" ]] || [[ "$OS" == "macos" ]]; then
+                $ECHO "Error: MUSL=1 is not supported on $OS (only on Linux and BSD systems)"
+                exit_script 16
+            fi
+            $ECHO "Building with static C/C++ runtime (musl-style)..."
+            # For musl builds, statically link the C/C++ runtime but keep dlopen working
+            # Full static linking breaks dlopen which Factor needs for FFI
+            [ -z "$LDFLAGS" ] && LDFLAGS="-static-libgcc -static-libstdc++"
+            # Don't override CFLAGS/CXXFLAGS, append to them
+            SITE_CFLAGS="$SITE_CFLAGS -fno-stack-protector"
+            SITE_CXXFLAGS="$SITE_CXXFLAGS -fno-stack-protector"
+            ;;
+    esac
 
     # clang and clang++ commands will fail to correctly build Factor on Cygwin, need "cross compiler"
     if test_programs_installed clang clang++ ; then
@@ -248,8 +267,8 @@ check_installed_programs() {
     ensure_program_installed uname
     ensure_program_installed git
     ensure_program_installed wget curl
-    ensure_program_installed clang x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc gcc
-    ensure_program_installed clang++ x86_64-w64-mingw32-g++ i686-w64-mingw32-g++ g++ cl
+    ensure_program_installed clang aarch64-w64-mingw32-gcc aarch64-w64-mingw32-clang x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc gcc cc
+    ensure_program_installed clang++ aarch64-w64-mingw32-g++ aarch64-w64-mingw32-clang++ x86_64-w64-mingw32-g++ i686-w64-mingw32-g++ g++ c++ cl
     ensure_program_installed make gmake
     ensure_program_installed md5sum md5
     ensure_program_installed cut
@@ -363,11 +382,10 @@ find_architecture() {
        i686) ARCH=x86 ;;
        i86pc) ARCH=x86 ;;
        amd64) ARCH=x86 ;;
-       ppc64) ARCH=ppc ;;
+       ppc64|ppc64le) ARCH=ppc ;;
        *86) ARCH=x86 ;;
        *86_64) ARCH=x86 ;;
-       aarch64) ARCH=arm ;;
-       arm64) ARCH=arm ;;
+       aarch64|arm64|armv7*|armv6*|arm) ARCH=arm ;;
        riscv64|riscv32) ARCH=riscv ;;
        iPhone5*[3-9]) ARCH=arm ;;
        iPhone[6-9]*) ARCH=arm ;;
@@ -504,9 +522,11 @@ parse_build_info() {
     ARCH=$(echo "$1" | cut -d '-' -f 2)
     WORD=$(echo "$1" | cut -d '-' -f 3)
 
-    if [[ $OS == linux && $ARCH == ppc ]] ; then WORD=32; fi
-    if [[ $OS == linux && $ARCH == arm ]] ; then WORD=32; fi
-    if [[ $OS == macos && $ARCH == ppc ]] ; then WORD=32; fi
+    if [[ -z $WORD ]] ; then
+        if [[ $OS == linux && $ARCH == ppc ]] ; then WORD=32; fi
+        if [[ $OS == linux && $ARCH == arm ]] ; then WORD=32; fi
+        if [[ $OS == macos && $ARCH == ppc ]] ; then WORD=32; fi
+    fi
 
     $ECHO "OS=$OS"
     $ECHO "ARCH=$ARCH"
@@ -517,6 +537,9 @@ prepare_build_info() {
     find_os
     find_architecture
     find_num_cores
+    if [[ -z $WORD ]] ; then
+        WORD=$(getconf LONG_BIT 2>/dev/null)
+    fi
     set_cc
     set_cc_versions
     find_word_size
@@ -594,10 +617,9 @@ cd_factor() {
 
 backup_factor() {
     $ECHO "Backing up factor..."
-    cp "$FACTOR_BINARY" "$FACTOR_BINARY.bak"
-    cp "$FACTOR_LIBRARY" "$FACTOR_LIBRARY.bak"
-    cp "$BOOT_IMAGE" "$BOOT_IMAGE.bak"
-    cp "$FACTOR_IMAGE" "$FACTOR_IMAGE.bak"
+    for f in "$FACTOR_BINARY" "$FACTOR_LIBRARY" "$BOOT_IMAGE" "$FACTOR_IMAGE"; do
+        [[ -f "$f" ]] && cp "$f" "$f.bak"
+    done
     $ECHO "Done with backup."
 }
 
@@ -615,7 +637,9 @@ check_makefile_exists() {
 invoke_make() {
     check_makefile_exists
     if [ -n "$MAKE_OPTS" ]; then
-        "$MAKE" "$MAKE_OPTS" "$@"
+        local make_opts=()
+        read -r -a make_opts <<< "$MAKE_OPTS"
+        "$MAKE" "${make_opts[@]}" "$@"
     else
         "$MAKE" "$@"
     fi
@@ -678,6 +702,7 @@ set_boot_image_vars() {
 set_current_branch() {
     if [ -n "${CI_BRANCH}" ]; then
         CURRENT_BRANCH="${CI_BRANCH}"
+        CURRENT_BRANCH_FULL="heads/${CI_BRANCH}"
     else
         CURRENT_BRANCH_FULL=$(current_git_branch)
         CURRENT_BRANCH=${CURRENT_BRANCH_FULL#heads/}
@@ -865,7 +890,7 @@ install_deps_pkg() {
     select_ui_backend
     local gtk_package=gtk4
     [[ ${FACTOR_UI_BACKEND:-gtk4} = gtk3 ]] && gtk_package=gtk3
-    sudo pkg install --yes bash git gmake gcc rlwrap ripgrep curl gmake pango cairo "$gtk_package" libepoxy vim
+    sudo pkg install --yes bash git gmake gcc rlwrap ripgrep curl pango cairo "$gtk_package" libepoxy vim
 }
 
 install_deps_apk() {
@@ -943,6 +968,11 @@ done
 set -- "${build_args[@]}"
 
 MAKE_TARGET=unknown
+
+if [[ "$1" == "make-target" ]] ; then
+    FIND_MAKE_TARGET=true
+    ECHO=false
+fi
 
 # -n is nonzero length, -z is zero length
 if [[ -n "$2" ]] ; then

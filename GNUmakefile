@@ -2,41 +2,74 @@
 BUILD_DIR ?= build
 
 ifdef CONFIG
-	VERSION := 0.103
-	GIT_LABEL := $(shell echo $(shell git describe --all)-$(shell git rev-parse HEAD))
+	VM_OBJ_PREFIX := $(BUILD_DIR)/
+	VM_OBJ_SUFFIX := .o
+	include vm/sources.mk
+
+	GIT_DESCRIBE := $(shell git describe --all 2>/dev/null || echo unknown)
+	GIT_REV := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+	GIT_LABEL := $(GIT_DESCRIBE)-$(GIT_REV)
 	BUNDLE := Factor.app
 	DEBUG ?= 0
 	REPRODUCIBLE ?= 0
+	LTO ?= 0
 
-	SHELL_CC := $(shell printenv CC)
-	ifeq ($(SHELL_CC),)
-		CC := $(shell which clang cc 2>/dev/null | head -n 1)
-	else
-		CC := $(SHELL_CC)
+	ifeq ($(origin CC),default)
+		CC :=
 	endif
-
-	# gmake's default CXX is g++, we prefer c++
-	SHELL_CXX := $(shell printenv CXX)
-	ifeq ($(SHELL_CXX),)
-		CXX := $(shell which clang++ c++ 2>/dev/null | head -n 1)
-	else
-		CXX := $(SHELL_CXX)
+	ifeq ($(origin CXX),default)
+		CXX :=
 	endif
-
-	IS_CLANG = $(shell $(CC) -dM -E - < /dev/null | grep -q '__clang__' && echo 1 || echo 0)
 
 	XCODE_PATH ?= /Applications/Xcode.app
 	MACOS_32_SDK ?= MacOSX10.11.sdk
 
 	ARCHITECTURE_FLAG :=
+	EXE_LDFLAGS :=
+	STRIP_LDFLAGS :=
 
 	include $(CONFIG)
+
+	ifeq ($(CC),)
+		CC := $(shell which clang cc 2>/dev/null | head -n 1)
+	endif
+
+	# gmake's default CXX is g++, we prefer c++
+	ifeq ($(CXX),)
+		CXX := $(shell which clang++ c++ 2>/dev/null | head -n 1)
+	endif
+
+	IS_CLANG := $(shell $(TOOLCHAIN_PREFIX)$(CC) -dM -E - < /dev/null 2>/dev/null | grep -q '__clang__' && echo 1 || echo 0)
+
+	# clang spams warnings if we use -Wl,--no-as-needed with -c; keep it on link lines only.
+	ifdef LINUX_BUILD
+		ifeq ($(IS_CLANG),0)
+			LDFLAGS += -Wl,--no-as-needed
+		endif
+	endif
 
 	# Aligned FFI fixtures use the current ABI for both callers and callees.
 	# Suppress GCC's historical i386 ABI transition notes for this library.
 	ifeq ($(IS_CLANG),0)
 		ifneq ($(filter -m32,$(ARCHITECTURE_FLAG)),)
 			FFI_TEST_CFLAGS += -Wno-psabi
+		endif
+	endif
+
+	ifneq ($(LTO), 0)
+		ifeq ($(filter -flto%,$(CC_OPT)),)
+			ifeq ($(IS_CLANG), 1)
+				CC_OPT += -flto
+			else
+				CC_OPT += -flto=auto
+			endif
+		endif
+		ifeq ($(filter -flto%,$(CXX_OPT)),)
+			ifeq ($(IS_CLANG), 1)
+				CXX_OPT += -flto
+			else
+				CXX_OPT += -flto=auto
+			endif
 		endif
 	endif
 
@@ -50,50 +83,52 @@ ifdef CONFIG
 	SITE_CXXFLAGS += $(SITE_COMMON_FLAGS)
 	ASFLAGS += $(COMMON_FLAGS) $(ARCHITECTURE_FLAG)
 	CFLAGS += $(SITE_CFLAGS) $(COMMON_FLAGS) $(ARCHITECTURE_FLAG)
-	# Use C++20 standard
+	# Use C++17 standard
 	CXX_STD := c++17
 	CXXFLAGS += -std=$(CXX_STD) $(SITE_CXXFLAGS) $(COMMON_FLAGS) $(ARCHITECTURE_FLAG)
-	LINKER_FLAGS += $(SITE_COMMON_LINKER_FLAGS) $(CC_OPT) $(LDFLAGS)
+	LINKER_FLAGS += $(SITE_COMMON_LINKER_FLAGS) $(CC_OPT)
 
 	# WARNINGS=1 ./build.sh compile - enable all reasonable warnings
 	ifdef WARNINGS
-		WARNING_FLAGS := -Wcast-align -Wcast-qual -Wwrite-strings \
-			-Wconversion -Wsign-conversion -Wformat=2 -Wformat-security \
-			-Wnull-dereference -Wstack-protector -Wtrampolines -Walloca \
-			-Wvla -Warray-bounds=2 -Wimplicit-fallthrough=3 \
-			-Wshift-overflow=2 -Wstringop-overflow=4 -Wlogical-op \
-			-Wduplicated-cond -Wduplicated-branches -Wformat-signedness \
-			-Wshadow -Wstrict-overflow=4 -Wundef -Wstrict-prototypes \
-			-Wswitch-default -Wswitch-enum -Wstack-usage=8192 \
-			-Wcast-function-type -Wdouble-promotion
+		ifneq ($(WARNINGS), 0)
+			WARNING_FLAGS := -Wcast-align -Wcast-qual -Wwrite-strings \
+				-Wconversion -Wsign-conversion -Wformat=2 -Wformat-security \
+				-Wnull-dereference -Wstack-protector -Wtrampolines -Walloca \
+				-Wvla -Warray-bounds=2 -Wimplicit-fallthrough=3 \
+				-Wshift-overflow=2 -Wstringop-overflow=4 -Wlogical-op \
+				-Wduplicated-cond -Wduplicated-branches -Wformat-signedness \
+				-Wshadow -Wstrict-overflow=4 -Wundef -Wstrict-prototypes \
+				-Wswitch-default -Wswitch-enum -Wstack-usage=8192 \
+				-Wcast-function-type -Wdouble-promotion
 
-		# C++ specific warnings
-		CXX_WARNING_FLAGS := -Woverloaded-virtual -Wsign-promo \
-			-Wstrict-null-sentinel -Wnoexcept -Wold-style-cast \
-			-Wzero-as-null-pointer-constant -Wextra-semi -Wuseless-cast
+			# C++ specific warnings
+			CXX_WARNING_FLAGS := -Woverloaded-virtual -Wsign-promo \
+				-Wstrict-null-sentinel -Wnoexcept -Wold-style-cast \
+				-Wzero-as-null-pointer-constant -Wextra-semi -Wuseless-cast
 
-		ifeq ($(IS_CLANG), 1)
-			# For Clang, use -Weverything and disable specific warnings that are too noisy
-			WARNING_FLAGS := -Weverything -Wno-c++98-compat -Wno-c++98-compat-pedantic \
-				-Wno-padded -Wno-global-constructors -Wno-exit-time-destructors \
-				-Wno-weak-vtables -Wno-poison-system-directories \
-				-Wno-missing-prototypes -Wno-reserved-macro-identifier \
-				-Wno-reserved-identifier -Wno-documentation -Wno-documentation-unknown-command \
-				-Wno-float-equal -Wno-unused-macros -Wno-switch-enum \
-				-Wno-covered-switch-default -Wno-cast-qual -Wno-unused-parameter \
-				-Wno-disabled-macro-expansion -Wno-c++20-compat \
-				-Wno-sign-conversion -Wno-implicit-int-float-conversion \
-				-Wno-double-promotion -Wno-shadow-field-in-constructor \
-				-Wno-implicit-float-conversion -Wno-shorten-64-to-32 \
-				-Wno-old-style-cast -Wno-zero-as-null-pointer-constant \
-				-Wno-suggest-override -Wno-suggest-destructor-override \
-				-Wno-c++17-compat-mangling -Wno-comma -Wno-conditional-uninitialized \
-				-Wno-unsafe-buffer-usage -Wno-date-time
-			CXX_WARNING_FLAGS :=
+			ifeq ($(IS_CLANG), 1)
+				# For Clang, use -Weverything and disable specific warnings that are too noisy
+				WARNING_FLAGS := -Weverything -Wno-c++98-compat -Wno-c++98-compat-pedantic \
+					-Wno-padded -Wno-global-constructors -Wno-exit-time-destructors \
+					-Wno-weak-vtables -Wno-poison-system-directories \
+					-Wno-missing-prototypes -Wno-reserved-macro-identifier \
+					-Wno-reserved-identifier -Wno-documentation -Wno-documentation-unknown-command \
+					-Wno-float-equal -Wno-unused-macros -Wno-switch-enum \
+					-Wno-covered-switch-default -Wno-cast-qual -Wno-unused-parameter \
+					-Wno-disabled-macro-expansion -Wno-c++20-compat \
+					-Wno-sign-conversion -Wno-implicit-int-float-conversion \
+					-Wno-double-promotion -Wno-shadow-field-in-constructor \
+					-Wno-implicit-float-conversion -Wno-shorten-64-to-32 \
+					-Wno-old-style-cast -Wno-zero-as-null-pointer-constant \
+					-Wno-suggest-override -Wno-suggest-destructor-override \
+					-Wno-c++17-compat-mangling -Wno-comma -Wno-conditional-uninitialized \
+					-Wno-unsafe-buffer-usage -Wno-date-time
+				CXX_WARNING_FLAGS :=
+			endif
+
+			CFLAGS += $(WARNING_FLAGS)
+			CXXFLAGS += $(WARNING_FLAGS) $(CXX_WARNING_FLAGS)
 		endif
-
-		CFLAGS += $(WARNING_FLAGS)
-		CXXFLAGS += $(WARNING_FLAGS) $(CXX_WARNING_FLAGS)
 	endif
 
 	# SANITIZER=address ./build.sh compile
@@ -101,7 +136,11 @@ ifdef CONFIG
 	ifdef SANITIZER
 		CFLAGS += -fsanitize=$(SANITIZER)
 		CXXFLAGS += -fsanitize=$(SANITIZER)
+		LDFLAGS += -fsanitize=$(SANITIZER)
 	endif
+
+	PCH_TARGET :=
+	PCHFLAGS :=
 
 	ifneq ($(DEBUG), 0)
 		CFLAGS += -g -DFACTOR_DEBUG
@@ -110,14 +149,11 @@ ifdef CONFIG
 		OPTIMIZATION := -O3
 		CFLAGS += $(CC_OPT) $(OPTIMIZATION)
 		CXXFLAGS += $(CXX_OPT) $(OPTIMIZATION)
+		LDFLAGS += $(STRIP_LDFLAGS)
 		ifeq ($(IS_CLANG), 1)
-			LDFLAGS += -Wl,-x
-			PCHFLAGS = -Winvalid-pch -include-pch $(BUILD_DIR)/master.hpp.gch
-		else
-			LDFLAGS += -Wl,-s
-			PCHFLAGS =
+			PCH_TARGET := $(BUILD_DIR)/master.hpp.gch
+			PCHFLAGS := -Winvalid-pch -include-pch $(PCH_TARGET)
 		endif
-
 	endif
 
 	ifneq ($(REPRODUCIBLE), 0)
@@ -129,114 +165,18 @@ ifdef CONFIG
 	EXECUTABLE := factor$(EXE_SUFFIX)$(EXE_EXTENSION)
 	CONSOLE_EXECUTABLE := factor$(EXE_SUFFIX)$(CONSOLE_EXTENSION)
 
-	DLL_OBJS := $(PLAF_DLL_OBJS) \
-		$(BUILD_DIR)/aging_collector.o \
-		$(BUILD_DIR)/alien.o \
-		$(BUILD_DIR)/arrays.o \
-		$(BUILD_DIR)/bignum.o \
-		$(BUILD_DIR)/byte_arrays.o \
-		$(BUILD_DIR)/callbacks.o \
-		$(BUILD_DIR)/callstack.o \
-		$(BUILD_DIR)/code_blocks.o \
-		$(BUILD_DIR)/code_heap.o \
-		$(BUILD_DIR)/compaction.o \
-		$(BUILD_DIR)/contexts.o \
-		$(BUILD_DIR)/data_heap.o \
-		$(BUILD_DIR)/data_heap_checker.o \
-		$(BUILD_DIR)/debug.o \
-		$(BUILD_DIR)/dispatch.o \
-		$(BUILD_DIR)/entry_points.o \
-		$(BUILD_DIR)/errors.o \
-		$(BUILD_DIR)/factor.o \
-		$(BUILD_DIR)/full_collector.o \
-		$(BUILD_DIR)/gc.o \
-		$(BUILD_DIR)/image.o \
-		$(BUILD_DIR)/inline_cache.o \
-		$(BUILD_DIR)/instruction_operands.o \
-		$(BUILD_DIR)/io.o \
-		$(BUILD_DIR)/jit.o \
-		$(BUILD_DIR)/math.o \
-		$(BUILD_DIR)/mvm.o \
-		$(BUILD_DIR)/nursery_collector.o \
-		$(BUILD_DIR)/object_start_map.o \
-		$(BUILD_DIR)/objects.o \
-		$(BUILD_DIR)/primitives.o \
-		$(BUILD_DIR)/quotations.o \
-		$(BUILD_DIR)/run.o \
-		$(BUILD_DIR)/safepoints.o \
-		$(BUILD_DIR)/sampling_profiler.o \
-		$(BUILD_DIR)/strings.o \
-		$(BUILD_DIR)/to_tenured_collector.o \
-		$(BUILD_DIR)/tuples.o \
-		$(BUILD_DIR)/utilities.o \
-		$(BUILD_DIR)/vm.o \
-		$(BUILD_DIR)/words.o \
-		$(BUILD_DIR)/zstd.o
-
-	MASTER_HEADERS := $(PLAF_MASTER_HEADERS) \
-		vm/assert.hpp \
-		vm/debug.hpp \
-		vm/layouts.hpp \
-		vm/platform.hpp \
-		vm/primitives.hpp \
-		vm/segments.hpp \
-		vm/gc_info.hpp \
-		vm/contexts.hpp \
-		vm/run.hpp \
-		vm/objects.hpp \
-		vm/sampling_profiler.hpp \
-		vm/errors.hpp \
-		vm/bignumint.hpp \
-		vm/bignum.hpp \
-		vm/booleans.hpp \
-		vm/instruction_operands.hpp \
-		vm/code_blocks.hpp \
-		vm/bump_allocator.hpp \
-		vm/bitwise_hacks.hpp \
-		vm/mark_bits.hpp \
-		vm/free_list.hpp \
-		vm/fixup.hpp \
-		vm/write_barrier.hpp \
-		vm/object_start_map.hpp \
-		vm/aging_space.hpp \
-		vm/tenured_space.hpp \
-		vm/data_heap.hpp \
-		vm/code_heap.hpp \
-		vm/gc.hpp \
-		vm/float_bits.hpp \
-		vm/io.hpp \
-		vm/image.hpp \
-		vm/callbacks.hpp \
-		vm/dispatch.hpp \
-		vm/vm.hpp \
-		vm/allot.hpp \
-		vm/tagged.hpp \
-		vm/data_roots.hpp \
-		vm/code_roots.hpp \
-		vm/generic_arrays.hpp \
-		vm/callstack.hpp \
-		vm/slot_visitor.hpp \
-		vm/to_tenured_collector.hpp \
-		vm/arrays.hpp \
-		vm/math.hpp \
-		vm/byte_arrays.hpp \
-		vm/jit.hpp \
-		vm/quotations.hpp \
-		vm/inline_cache.hpp \
-		vm/mvm.hpp \
-		vm/factor.hpp \
-		vm/utilities.hpp \
-		vm/zstd.hpp
-
+	DLL_OBJS := $(PLAF_DLL_OBJS) $(VM_COMMON_OBJS)
 	EXE_OBJS := $(PLAF_EXE_OBJS)
 
 	FFI_TEST_LIBRARY := libfactor-ffi-test$(SHARED_DLL_EXTENSION)
-
 	TEST_OBJS := $(BUILD_DIR)/ffi_test.o
+
+	DEPFLAGS = -MMD -MP -MF $(BUILD_DIR)/$*.d -MT $@
+	DEPS := $(wildcard $(BUILD_DIR)/*.d)
 endif
 
 # if CONFIG is not set, call build.sh and find a CONFIG
-# build.sh will call GNUMakefile again to start the build
+# build.sh will call GNUmakefile again to start the build
 default:
 	$(MAKE) $(shell ./build.sh make-target)
 
@@ -272,12 +212,14 @@ help:
 	@echo "DEBUG=1  compile VM with debugging information"
 	@echo "REPRODUCIBLE=1  compile VM without timestamp"
 	@echo "WARNINGS=1  compile VM with comprehensive warning flags"
+	@echo "SANITIZER=...  compile VM with sanitizer (address,thread,undefined,leak)"
 	@echo "SITE_CFLAGS=...  additional C optimization flags"
 	@echo "SITE_CXXFLAGS=...  additional C++ optimization flags"
 	@echo "LTO=1  compile VM with Link Time Optimization"
 	@echo "X11=1  force link with X11 libraries instead of Cocoa (only on macOS)"
 
 ALL = factor-executable factor-ffi-test factor-lib
+ALL_MACOS = macos.app factor-ffi-test factor-lib
 
 freebsd-x86-32:
 	$(MAKE) $(ALL) CONFIG=vm/Config.freebsd.x86.32
@@ -289,16 +231,16 @@ freebsd-arm-64:
 	$(MAKE) $(ALL) CONFIG=vm/Config.freebsd.arm.64
 
 macos-x86-32:
-	$(MAKE) $(ALL) macos.app CONFIG=vm/Config.macos.x86.32
+	$(MAKE) $(ALL_MACOS) CONFIG=vm/Config.macos.x86.32
 
 macos-x86-64:
-	$(MAKE) $(ALL) macos.app CONFIG=vm/Config.macos.x86.64
+	$(MAKE) $(ALL_MACOS) CONFIG=vm/Config.macos.x86.64
 
 macos-x86-fat:
-	$(MAKE) $(ALL) macos.app CONFIG=vm/Config.macos.x86.fat
+	$(MAKE) $(ALL_MACOS) CONFIG=vm/Config.macos.x86.fat
 
 macos-arm-64:
-	$(MAKE) $(ALL) macos.app CONFIG=vm/Config.macos.arm.64
+	$(MAKE) $(ALL_MACOS) CONFIG=vm/Config.macos.arm.64
 
 linux-arm-32:
 	$(MAKE) $(ALL) CONFIG=vm/Config.linux.arm.32
@@ -325,16 +267,13 @@ linux-ppc-64:
 	$(MAKE) $(ALL) CONFIG=vm/Config.linux.ppc.64
 
 windows-x86-32:
-	$(MAKE) $(ALL) CONFIG=vm/Config.windows.x86.32
-	$(MAKE) factor-console CONFIG=vm/Config.windows.x86.32
+	$(MAKE) $(ALL) factor-console CONFIG=vm/Config.windows.x86.32
 
 windows-x86-64:
-	$(MAKE) $(ALL) CONFIG=vm/Config.windows.x86.64
-	$(MAKE) factor-console CONFIG=vm/Config.windows.x86.64
+	$(MAKE) $(ALL) factor-console CONFIG=vm/Config.windows.x86.64
 
 windows-arm-64:
-	$(MAKE) $(ALL) CONFIG=vm/Config.windows.arm.64
-	$(MAKE) factor-console CONFIG=vm/Config.windows.arm.64
+	$(MAKE) $(ALL) factor-console CONFIG=vm/Config.windows.arm.64
 
 # Actually build Factor
 ifdef CONFIG
@@ -343,54 +282,51 @@ $(BUILD_DIR):
 	@echo BUILD_DIR: $(BUILD_DIR)
 	@mkdir -p $(BUILD_DIR)
 
-$(BUILD_DIR)/master.hpp.gch: vm/master.hpp $(MASTER_HEADERS) | $(BUILD_DIR)
-	$(TOOLCHAIN_PREFIX)$(CXX) -c -x c++-header $(CXXFLAGS) -o $@ $<
+$(BUILD_DIR)/master.hpp.gch: vm/master.hpp | $(BUILD_DIR)
+	$(TOOLCHAIN_PREFIX)$(CXX) -c -x c++-header $(CXXFLAGS) -MMD -MP -MF $(BUILD_DIR)/master.hpp.d -MT $@ -o $@ $<
 
-$(BUILD_DIR)/%.o: vm/%.cpp $(BUILD_DIR)/master.hpp.gch | $(BUILD_DIR)
-	$(TOOLCHAIN_PREFIX)$(CXX) -c $(CXXFLAGS) $(PCHFLAGS) -o $@ $<
+$(BUILD_DIR)/%.o: vm/%.cpp $(PCH_TARGET) | $(BUILD_DIR)
+	$(TOOLCHAIN_PREFIX)$(CXX) -c $(CXXFLAGS) $(PCHFLAGS) $(DEPFLAGS) -o $@ $<
 
-$(BUILD_DIR)/%.o: vm/%.mm $(BUILD_DIR)/master.hpp.gch | $(BUILD_DIR)
-	$(TOOLCHAIN_PREFIX)$(CXX) -c $(CXXFLAGS) -o $@ $<
+$(BUILD_DIR)/%.o: vm/%.mm | $(BUILD_DIR)
+	$(TOOLCHAIN_PREFIX)$(CXX) -c $(CXXFLAGS) $(DEPFLAGS) -o $@ $<
 
 $(BUILD_DIR)/%.o: vm/%.S | $(BUILD_DIR)
 	$(TOOLCHAIN_PREFIX)$(CC) -c $(ASFLAGS) -o $@ $<
 
-$(FFI_TEST_LIBRARY): $(BUILD_DIR)/ffi_test.o | $(BUILD_DIR)
+$(FFI_TEST_LIBRARY): $(TEST_OBJS) | $(BUILD_DIR)
 	$(TOOLCHAIN_PREFIX)$(CC) $(CFLAGS) $(FFI_TEST_CFLAGS) $(SHARED_FLAG) -o $@ $(TEST_OBJS)
 
 $(BUILD_DIR)/resources.o: vm/factor.rs | $(BUILD_DIR)
 	$(TOOLCHAIN_PREFIX)$(WINDRES) --preprocessor=cat $< $@
 
-$(BUILD_DIR)/ffi_test.o: vm/ffi_test.c vm/ffi_test.h vm/ffi_test_features.h vm/ffi_test_small.h vm/ffi_test_arm64.c vm/ffi_test_arm64.h vm/tests/ffi_uint_callback.c vm/tests/ffi_array_struct.c vm/tests/ffi_fp_status.c vm/ffi_test_varargs.c vm/ffi_test_varargs.h vm/ffi_test_varargs_outgoing.c vm/ffi_test_varargs_promotions.c vm/ffi_test_arm64_unions.c vm/ffi_test_riscv.c | $(BUILD_DIR)
-	$(TOOLCHAIN_PREFIX)$(CC) -c $(CFLAGS) $(FFI_TEST_CFLAGS) -std=c99 -o $@ $<
+$(BUILD_DIR)/ffi_test.o: vm/ffi_test.c | $(BUILD_DIR)
+	$(TOOLCHAIN_PREFIX)$(CC) -c $(CFLAGS) $(FFI_TEST_CFLAGS) -std=c99 -MMD -MP -MF $(BUILD_DIR)/ffi_test.d -MT $@ -o $@ $<
 
-macos.app: $(EXECUTABLE)
-	mkdir -p $(BUNDLE)/Contents/MacOS
-	mkdir -p $(BUNDLE)/Contents/Frameworks
-	mv $(EXECUTABLE) $(BUNDLE)/Contents/MacOS/factor
+macos.app: $(BUNDLE)/Contents/MacOS/factor
+
+$(BUNDLE)/Contents/MacOS/factor: $(EXE_OBJS) $(DLL_OBJS)
+	mkdir -p $(BUNDLE)/Contents/MacOS $(BUNDLE)/Contents/Frameworks
+	$(TOOLCHAIN_PREFIX)$(CXX) -L. $(EXE_OBJS) $(DLL_OBJS) $(CXXFLAGS) $(LDFLAGS) $(EXE_LDFLAGS) -o $@ $(LIBS)
 	ln -sf $(BUNDLE)/Contents/MacOS/factor ./factor
 	codesign --force --sign - $(BUNDLE)
 
 $(ENGINE): $(DLL_OBJS)
-ifeq ($(IS_CLANG), 1)
-	$(TOOLCHAIN_PREFIX)$(LINKER) $(ENGINE) $(LINKER_FLAGS) $(DLL_OBJS)
-else
-	$(TOOLCHAIN_PREFIX)$(LINKER) $(ENGINE) $(DLL_OBJS)
-endif
+	$(LINK_ENGINE)
 
 factor-lib: $(ENGINE)
 
 factor-executable: $(EXECUTABLE)
 
 $(EXECUTABLE): $(EXE_OBJS) $(DLL_OBJS)
-	$(TOOLCHAIN_PREFIX)$(CXX) -L. $(DLL_OBJS) $(CXXFLAGS) $(LDFLAGS) -o $@ $(LIBS) $(EXE_OBJS)
+	$(TOOLCHAIN_PREFIX)$(CXX) -L. $(EXE_OBJS) $(DLL_OBJS) $(CXXFLAGS) $(LDFLAGS) $(EXE_LDFLAGS) -o $@ $(LIBS)
 
 factor-console: $(CONSOLE_EXECUTABLE)
 
 ifneq ($(CONSOLE_EXECUTABLE),$(EXECUTABLE))
 
 $(CONSOLE_EXECUTABLE): $(EXE_OBJS) $(DLL_OBJS)
-	$(TOOLCHAIN_PREFIX)$(CXX) -L. $(DLL_OBJS) $(CXXFLAGS) $(LDFLAGS) $(CFLAGS_CONSOLE) -o $@ $(LIBS) $(EXE_OBJS)
+	$(TOOLCHAIN_PREFIX)$(CXX) -L. $(EXE_OBJS) $(DLL_OBJS) $(CXXFLAGS) $(LDFLAGS) $(CFLAGS_CONSOLE) -o $@ $(LIBS)
 
 endif
 
@@ -408,12 +344,12 @@ $(BUILD_DIR)/diagnostics-tests$(EXE_EXTENSION): vm/tests/diagnostics.cpp $(DLL_O
 
 .PHONY: test-diagnostics
 test-diagnostics: $(BUILD_DIR)/diagnostics-tests$(EXE_EXTENSION)
-	$(BUILD_DIR)/diagnostics-tests$(EXE_EXTENSION)
+	./$(BUILD_DIR)/diagnostics-tests$(EXE_EXTENSION)
 
 test-vm: test-diagnostics
 
 $(BUILD_DIR)/riscv-tests$(EXE_EXTENSION): vm/tests/riscv.cpp vm/riscv.hpp | $(BUILD_DIR)
-	$(TOOLCHAIN_PREFIX)$(CXX) $(CXXFLAGS) -o $@ $<
+	$(TOOLCHAIN_PREFIX)$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $<
 
 .PHONY: test-riscv
 test-riscv: $(BUILD_DIR)/riscv-tests$(EXE_EXTENSION)
@@ -438,10 +374,12 @@ $(BUILD_DIR)/windows-process-wait-tests$(EXE_EXTENSION): vm/tests/windows_proces
 
 .PHONY: test-windows-process-wait
 test-windows-process-wait: $(BUILD_DIR)/windows-process-wait-tests$(EXE_EXTENSION)
-	$(BUILD_DIR)/windows-process-wait-tests$(EXE_EXTENSION)
+	./$(BUILD_DIR)/windows-process-wait-tests$(EXE_EXTENSION)
 
 test-vm: test-windows-process-wait
 endif
+
+-include $(DEPS)
 
 .SUFFIXES: .mm
 
@@ -450,18 +388,17 @@ endif
 clean:
 	@echo make clean CONFIG: $(CONFIG)
 	@echo make clean BUILD_DIR: $(BUILD_DIR)
-	if [ -n "$(BUILD_DIR)" ] && [ "$(BUILD_DIR)" != "/" ]; then rm -f $(BUILD_DIR)/*.o; rm -f $(BUILD_DIR)/*.gch; fi
-	rm -f build/*.o
-	rm -f build/*.gch
-	rm -f vm/*.o
-	rm -f vm/*.gch
+	if [ -n "$(BUILD_DIR)" ] && [ "$(BUILD_DIR)" != "/" ]; then \
+		rm -f $(BUILD_DIR)/*.o $(BUILD_DIR)/*.d $(BUILD_DIR)/*.gch $(BUILD_DIR)/*-tests $(BUILD_DIR)/*-tests.exe; \
+	fi
+	rm -f build/*.o build/*.d build/*.gch build/*-tests build/*-tests.exe
+	rm -f vm/*.o vm/*.d vm/*.gch
 	rm -f factor factor.com factor.exe
-	rm -f factor.dll
-	rm -f factor.lib
-	rm -f factor.dll.lib
+	rm -f factor.dll factor.lib factor.dll.lib
 	rm -f libfactor.*
 	rm -f libfactor-ffi-test.*
+	rm -f Factor.app/Contents/MacOS/factor
 	rm -f Factor.app/Contents/Frameworks/libfactor.dylib
 
-.PHONY: factor-executable factor-lib factor-console factor-ffi-test test-vm tags clean help macos.app
+.PHONY: default factor-executable factor-lib factor-console factor-ffi-test test-vm tags clean help macos.app
 .PHONY: linux-riscv-32 linux-riscv-64 linux-x86-32 linux-x86-64 linux-ppc-32 linux-ppc-64 linux-arm-32 linux-arm-64 freebsd-x86-32 freebsd-x86-64 freebsd-arm-64 macos-x86-32 macos-x86-64 macos-x86-fat macos-arm-64 windows-x86-32 windows-x86-64 windows-arm-64

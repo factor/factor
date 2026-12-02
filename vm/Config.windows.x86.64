@@ -1,6 +1,11 @@
 PLAF_DLL_OBJS += $(BUILD_DIR)/os-windows-x86.64.o
-PLAF_MASTER_HEADERS += vm/os-windows-x86.64.hpp vm/atomic-cl-64.hpp vm/atomic.hpp
-CC=$(WIN64_PATH)-gcc.exe
-WINDRES=$(WIN64_PATH)-windres.exe
+WIN64_PATH ?= x86_64-w64-mingw32
+ifeq ($(CC),)
+	CC := $(WIN64_PATH)-gcc
+endif
+ifeq ($(CXX),)
+	CXX := $(WIN64_PATH)-g++
+endif
+WINDRES ?= $(WIN64_PATH)-windres
 include vm/Config.windows
 include vm/Config.x86.64
