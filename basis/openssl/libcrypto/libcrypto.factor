@@ -1,8 +1,8 @@
 ! Copyright (C) 2007 Elie CHAFTARI, 2009 Maxim Savchenko
 ! See https://factorcode.org/license.txt for BSD license.
 USING: alien alien.c-types alien.destructors alien.libraries
-alien.syntax classes.struct combinators kernel layouts literals
-sequences system ;
+alien.syntax classes.struct combinators init kernel layouts literals
+memoize sequences system ;
 
 IN: openssl.libcrypto
 
@@ -164,6 +164,16 @@ FUNCTION: void EVP_cleanup ( )
 
 FUNCTION: EVP_MD* EVP_get_digestbyname ( c-string name )
 FUNCTION: int EVP_MD_block_size ( EVP_MD* md )
+FUNCTION: int EVP_MD_get_block_size ( EVP_MD* md )
+
+MEMO: has-evp-md-get-block-size? ( -- ? )
+    "EVP_MD_get_block_size" "libcrypto" dlsym? >boolean ;
+
+STARTUP-HOOK: [ \ has-evp-md-get-block-size? reset-memoized ]
+
+: evp-md-block-size ( md -- n )
+    has-evp-md-get-block-size?
+    [ EVP_MD_get_block_size ] [ EVP_MD_block_size ] if ; inline
 
 FUNCTION: void EVP_MD_CTX_init ( EVP_MD_CTX* ctx )
 

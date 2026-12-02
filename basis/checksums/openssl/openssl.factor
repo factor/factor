@@ -53,7 +53,7 @@ M:: evp-md-context clone ( ctx -- ctx' )
 :: set-digest ( name ctx -- )
     name digest-named :> md
     ctx handle>> md f EVP_DigestInit_ex ssl-error
-    md EVP_MD_block_size ctx block-size<< ;
+    md evp-md-block-size ctx block-size<< ;
 
 M: openssl-checksum initialize-checksum-state
     maybe-init-ssl [
