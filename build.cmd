@@ -6,14 +6,23 @@ goto start
 :download
 rem branch url filename
 echo Fetching %1 boot image from %2
-cscript /nologo misc\http-get.vbs %2 %3
+where curl.exe >nul 2>&1
+if not errorlevel 1 (
+    curl.exe -L -f -o %3 %2
+) else (
+    cscript /nologo misc\http-get.vbs %2 %3
+)
 exit /b
 
 :start
-: Check which branch we are on, or just assume master if we are not in a git repository
-for /f %%z in ('git rev-parse --abbrev-ref HEAD') do set GIT_BRANCH=%%z
-if not defined GIT_BRANCH (
-    set GIT_BRANCH=master
+rem Check which branch we are on, or just assume master if we are not in a git repository
+if defined CI_BRANCH (
+    set GIT_BRANCH=%CI_BRANCH%
+) else (
+    for /f %%z in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set GIT_BRANCH=%%z
+    if not defined GIT_BRANCH (
+        set GIT_BRANCH=master
+    )
 )
 
 if "%1"=="/?" (
@@ -62,24 +71,46 @@ if "%1"=="/?" (
 
 if not exist Nmakefile goto wrongdir
 
-call cl 2>&1 | find "x86" >nul
-if not errorlevel 1 (
+where cl.exe >nul 2>&1
+if errorlevel 1 goto nocl
+
+rem Match Nmakefile's architecture detection (VSCMD_ARG_TGT_ARCH / Platform first, then cl banner)
+set _arch=
+if defined VSCMD_ARG_TGT_ARCH set _arch=%VSCMD_ARG_TGT_ARCH%
+if not defined _arch if defined Platform set _arch=%Platform%
+
+if /i "%_arch%"=="x86" (
     echo x86-32 cl.exe detected.
-    set _target=x86-32
     set _bootimage=boot.windows-x86.32.image
+) else if /i "%_arch%"=="Win32" (
+    echo x86-32 cl.exe detected.
+    set _bootimage=boot.windows-x86.32.image
+) else if /i "%_arch%"=="x64" (
+    echo x86-64 cl.exe detected.
+    set _bootimage=boot.windows-x86.64.image
+) else if /i "%_arch%"=="AMD64" (
+    echo x86-64 cl.exe detected.
+    set _bootimage=boot.windows-x86.64.image
+) else if /i "%_arch%"=="arm64" (
+    echo arm-64 cl.exe detected.
+    set _bootimage=boot.windows-arm.64.image
 ) else (
-    call cl 2>&1 | find "x64" >nul
+    call cl 2>&1 | find "for x86" >nul
     if not errorlevel 1 (
-        echo x86-64 cl.exe detected.
-        set _target=x86-64
-        set _bootimage=boot.windows-x86.64.image
+        echo x86-32 cl.exe detected.
+        set _bootimage=boot.windows-x86.32.image
     ) else (
-        call cl 2>&1 | find "ARM64" >nul
+        call cl 2>&1 | find "for x64" >nul
         if not errorlevel 1 (
-            echo arm-64 cl.exe detected.
-            set _target=arm-64
-            set _bootimage=boot.windows-arm.64.image
-        ) else goto nocl
+            echo x86-64 cl.exe detected.
+            set _bootimage=boot.windows-x86.64.image
+        ) else (
+            call cl 2>&1 | find "for ARM64" >nul
+            if not errorlevel 1 (
+                echo arm-64 cl.exe detected.
+                set _bootimage=boot.windows-arm.64.image
+            ) else goto nocl
+        )
     )
 )
 
@@ -95,12 +126,15 @@ if "%_git_pull%"=="1" (
     if errorlevel 1 goto fail
 )
 
+set _nmake_flags=
+if not defined LTO if not defined DEBUG set _nmake_flags=LTO=1
+
 if "%_compile_vm%"=="1" (
     echo Building vm...
     nmake /nologo /f Nmakefile clean
     if errorlevel 1 goto fail
 
-    nmake /nologo /f Nmakefile LTO=1
+    nmake /nologo /f Nmakefile %_nmake_flags%
     if errorlevel 1 goto fail
 )
 

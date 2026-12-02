@@ -1,20 +1,19 @@
-SITE_CFLAGS += -mwindows
+EXE_LDFLAGS += -mwindows
 CFLAGS_CONSOLE += -mconsole
 SHARED_FLAG := -shared
-SHARED_DLL_EXTENSION=.dll
+SHARED_DLL_EXTENSION := .dll
+STRIP_LDFLAGS := -Wl,-s
 
-LIBS = -lm
+LIBS := -lm
 
 PLAF_DLL_OBJS += $(BUILD_DIR)/os-windows.o $(BUILD_DIR)/mvm-windows.o
 PLAF_EXE_OBJS += $(BUILD_DIR)/resources.o $(BUILD_DIR)/main-windows.o
-PLAF_MASTER_HEADERS += vm/os-windows.hpp
-PLAF_MASTER_HEADERS += vm/windows_process_wait.hpp
 
-EXE_SUFFIX=
-EXE_EXTENSION=.exe
-DLL_SUFFIX=
-DLL_EXTENSION=.dll
-CONSOLE_EXTENSION=.com
+EXE_SUFFIX :=
+EXE_EXTENSION := .exe
+DLL_SUFFIX :=
+DLL_EXTENSION := .dll
+CONSOLE_EXTENSION := .com
 
-LINKER = $(CXX) -shared -o
-LINK_WITH_ENGINE = -l$(DLL_PREFIX)factor$(DLL_SUFFIX)
+LINK_ENGINE = $(TOOLCHAIN_PREFIX)$(CXX) $(CXXFLAGS) $(SHARED_FLAG) \
+	$(LDFLAGS) $(LINKER_FLAGS) -o $@ $(DLL_OBJS) $(LIBS)

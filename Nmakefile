@@ -1,29 +1,28 @@
-VERSION = 0.103
+VM_OBJ_PREFIX = vm\
+VM_OBJ_SUFFIX = .obj
+!INCLUDE vm\sources.mk
 
 # Crazy hack to do shell commands
 # We do it in Nmakefile because that way we don't have to invoke build through build.cmd
-# and we can just do ``nmake /f Nmakefile x86-64-vista`` or similar
-# and we still get the git branch, id, etc
+# and we can just do ``nmake /f Nmakefile`` or similar
+# and we still get the git describe and commit id
 
-!IF [git describe --all > git-describe.tmp] == 0
+!IF [git describe --all > git-describe.tmp 2>NUL] == 0
 GIT_DESCRIBE = \
 !INCLUDE <git-describe.tmp>
-!IF [del git-describe.tmp] == 0
+!ELSE
+GIT_DESCRIBE = unknown
 !ENDIF
+!IF [if exist git-describe.tmp del git-describe.tmp] == 0
 !ENDIF
 
-!IF [git rev-parse HEAD > git-id.tmp] == 0
+!IF [git rev-parse HEAD > git-id.tmp 2>NUL] == 0
 GIT_ID = \
 !INCLUDE <git-id.tmp>
-!IF [del git-id.tmp] == 0
+!ELSE
+GIT_ID = unknown
 !ENDIF
-!ENDIF
-
-!IF [git rev-parse --abbrev-ref HEAD > git-branch.tmp] == 0
-GIT_BRANCH = \
-!INCLUDE <git-branch.tmp>
-!IF [del git-branch.tmp] == 0
-!ENDIF
+!IF [if exist git-id.tmp del git-id.tmp] == 0
 !ENDIF
 
 GIT_LABEL = $(GIT_DESCRIBE)-$(GIT_ID)
@@ -40,12 +39,12 @@ DETECTED_ARCH = x64
 !ENDIF
 
 LINK_FLAGS = /nologo shell32.lib user32.lib
-CL_FLAGS = /nologo /O2 /W4 /std:c++17 /D_CRT_SECURE_NO_WARNINGS /DFACTOR_VERSION=$(VERSION) /DFACTOR_GIT_LABEL=$(GIT_LABEL)
+COMMON_CL_FLAGS = /nologo /W4 /D_CRT_SECURE_NO_WARNINGS /DFACTOR_VERSION=$(VERSION) /DFACTOR_GIT_LABEL=$(GIT_LABEL)
 
 # Check if targeting Vista or higher (can be set via WINVER=VISTA environment variable)
 !IF DEFINED(WINVER)
 !IF "$(WINVER)" == "VISTA" || "$(WINVER)" == "vista"
-CL_FLAGS = $(CL_FLAGS) /D_WIN32_WINNT=0x0600
+COMMON_CL_FLAGS = $(COMMON_CL_FLAGS) /D_WIN32_WINNT=0x0600
 VISTA_BUILD = 1
 !ENDIF
 !ENDIF
@@ -81,69 +80,32 @@ SUBSYSTEM_EXE_FLAGS = windows,"5.02"
 !ENDIF
 !ENDIF
 
-!IF DEFINED(DEBUG)
+!IF DEFINED(DEBUG) && "$(DEBUG)" != "0"
 LINK_FLAGS = $(LINK_FLAGS) /DEBUG
-CL_FLAGS = $(CL_FLAGS) /Zi /DFACTOR_DEBUG
+COMMON_CL_FLAGS = $(COMMON_CL_FLAGS) /Od /Zi /DFACTOR_DEBUG
+!ELSE
+COMMON_CL_FLAGS = $(COMMON_CL_FLAGS) /O2
 !ENDIF
 
-!IF DEFINED(REPRODUCIBLE)
-CL_FLAGS = $(CL_FLAGS) /DFACTOR_REPRODUCIBLE
+!IF DEFINED(REPRODUCIBLE) && "$(REPRODUCIBLE)" != "0"
+COMMON_CL_FLAGS = $(COMMON_CL_FLAGS) /DFACTOR_REPRODUCIBLE
 !ENDIF
 
-!IF DEFINED(LTO)
+!IF DEFINED(LTO) && "$(LTO)" != "0"
 LINK_FLAGS = $(LINK_FLAGS) /LTCG /OPT:ICF=2
-CL_FLAGS = $(CL_FLAGS) /GL /Gw /Gy /Zc:inline
+COMMON_CL_FLAGS = $(COMMON_CL_FLAGS) /GL /Gw /Gy /Zc:inline
 !ENDIF
 
+C_FLAGS = $(COMMON_CL_FLAGS)
+CXX_FLAGS = /EHsc /std:c++17 $(COMMON_CL_FLAGS)
 ML_FLAGS = /nologo /safeseh
 
 EXE_OBJS = vm\main-windows.obj vm\factor.res
 
 DLL_OBJS = $(PLAF_DLL_OBJS) \
 	vm\os-windows.obj \
-	vm\aging_collector.obj \
-	vm\alien.obj \
-	vm\arrays.obj \
-	vm\bignum.obj \
-	vm\byte_arrays.obj \
-	vm\callbacks.obj \
-	vm\callstack.obj \
-	vm\code_blocks.obj \
-	vm\code_heap.obj \
-	vm\compaction.obj \
-	vm\contexts.obj \
-	vm\data_heap.obj \
-	vm\data_heap_checker.obj \
-	vm\debug.obj \
-	vm\dispatch.obj \
-	vm\entry_points.obj \
-	vm\errors.obj \
-	vm\factor.obj \
-	vm\full_collector.obj \
-	vm\gc.obj \
-	vm\image.obj \
-	vm\inline_cache.obj \
-	vm\instruction_operands.obj \
-	vm\io.obj \
-	vm\jit.obj \
-	vm\math.obj \
-	vm\mvm.obj \
 	vm\mvm-windows.obj \
-	vm\nursery_collector.obj \
-	vm\object_start_map.obj \
-	vm\objects.obj \
-	vm\primitives.obj \
-	vm\quotations.obj \
-	vm\run.obj \
-	vm\safepoints.obj \
-	vm\sampling_profiler.obj \
-	vm\strings.obj \
-	vm\to_tenured_collector.obj \
-	vm\tuples.obj \
-	vm\utilities.obj \
-	vm\vm.obj \
-	vm\words.obj \
-	vm\zstd.obj
+	$(VM_COMMON_OBJS)
 
 !MESSAGE Building Factor for $(DETECTED_ARCH) architecture...
 
@@ -151,14 +113,14 @@ DLL_OBJS = $(PLAF_DLL_OBJS) \
 all: factor.com.manifest factor.exe.manifest factor.dll.lib libfactor-ffi-test.dll
 
 # Shared layouts and inline VM code must not leave stale objects behind.
-$(DLL_OBJS) vm\main-windows.obj vm\tests\gc.obj vm\tests\windows_allocation.obj vm\tests\windows_services.obj: vm\*.hpp
+$(DLL_OBJS) vm\main-windows.obj vm\tests\gc.obj vm\tests\diagnostics.obj vm\tests\windows_allocation.obj vm\tests\windows_services.obj: vm\*.hpp
 
 # batch mode has ::
 .cpp.obj::
-	cl /EHsc $(CL_FLAGS) /MP /Fovm/ /c $<
+	cl $(CXX_FLAGS) /MP /Fovm/ /c $<
 
 .c.obj::
-	cl /EHsc $(CL_FLAGS) /MP /Fovm/ /c $<
+	cl $(C_FLAGS) /MP /Fovm/ /c $<
 
 vm\cpu-arm.64-trampoline.obj: vm\cpu-arm.64-trampoline.asm
 	armasm64 -nologo vm\cpu-arm.64-trampoline.asm $@
@@ -169,10 +131,10 @@ vm\cpu-arm.64-trampoline.obj: vm\cpu-arm.64-trampoline.asm
 .rs.res:
 	rc /nologo $<
 
-vm/ffi_test.obj: vm/ffi_test.c vm/ffi_test.h vm/ffi_test_small.h vm/ffi_test_arm64.c vm/ffi_test_varargs.c vm/ffi_test_varargs.h vm/ffi_test_varargs_outgoing.c vm/ffi_test_varargs_promotions.c vm/ffi_test_arm64_unions.c
+vm\ffi_test.obj: vm\ffi_test.c vm\ffi_test.h vm\ffi_test_features.h vm\ffi_test_small.h vm\ffi_test_arm64.c vm\ffi_test_arm64.h vm\tests\ffi_uint_callback.c vm\tests\ffi_array_struct.c vm\tests\ffi_fp_status.c vm\ffi_test_varargs.c vm\ffi_test_varargs.h vm\ffi_test_varargs_outgoing.c vm\ffi_test_varargs_promotions.c vm\ffi_test_arm64_unions.c vm\ffi_test_riscv.c
 
-libfactor-ffi-test.dll: vm/ffi_test.obj vm/ffi_test.def
-	link $(LINK_FLAGS) /out:libfactor-ffi-test.dll /dll /def:vm\ffi_test.def vm/ffi_test.obj
+libfactor-ffi-test.dll: vm\ffi_test.obj vm\ffi_test.def
+	link $(LINK_FLAGS) /out:libfactor-ffi-test.dll /dll /def:vm\ffi_test.def vm\ffi_test.obj
 
 factor.dll.lib: $(DLL_OBJS)
 	link $(LINK_FLAGS) /implib:factor.dll.lib /out:factor.dll /dll $(DLL_OBJS)
@@ -184,49 +146,63 @@ factor.exe: $(EXE_OBJS) $(DLL_OBJS)
 	link $(LINK_FLAGS) /out:factor.exe /SUBSYSTEM:$(SUBSYSTEM_EXE_FLAGS) $(EXE_OBJS) $(DLL_OBJS)
 
 vm\tests\gc.obj: vm\tests\gc.cpp
-	cl /EHsc $(CL_FLAGS) /Fovm\tests\gc.obj /c vm\tests\gc.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\gc.obj /c vm\tests\gc.cpp
 
 gc-tests.exe: vm\tests\gc.obj $(DLL_OBJS)
 	link $(LINK_FLAGS) /out:gc-tests.exe /SUBSYSTEM:console vm\tests\gc.obj $(DLL_OBJS)
 
+vm\tests\diagnostics.obj: vm\tests\diagnostics.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\diagnostics.obj /c vm\tests\diagnostics.cpp
+
+diagnostics-tests.exe: vm\tests\diagnostics.obj $(DLL_OBJS)
+	link $(LINK_FLAGS) /out:diagnostics-tests.exe /SUBSYSTEM:console vm\tests\diagnostics.obj $(DLL_OBJS)
+
+vm\tests\riscv.obj: vm\tests\riscv.cpp vm\riscv.hpp
+	cl $(CXX_FLAGS) /Fovm\tests\riscv.obj /c vm\tests\riscv.cpp
+
+riscv-tests.exe: vm\tests\riscv.obj
+	link $(LINK_FLAGS) /out:riscv-tests.exe /SUBSYSTEM:console vm\tests\riscv.obj
+
 vm\tests\windows_allocation.obj: vm\tests\windows_allocation.cpp
-	cl /EHsc $(CL_FLAGS) /Fovm\tests\windows_allocation.obj /c vm\tests\windows_allocation.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\windows_allocation.obj /c vm\tests\windows_allocation.cpp
 
 windows-allocation-tests.exe: vm\tests\windows_allocation.obj $(DLL_OBJS)
 	link $(LINK_FLAGS) /out:windows-allocation-tests.exe /SUBSYSTEM:console vm\tests\windows_allocation.obj $(DLL_OBJS)
 
 vm\tests\windows_services.obj: vm\tests\windows_services.cpp
-	cl /EHsc $(CL_FLAGS) /Fovm\tests\windows_services.obj /c vm\tests\windows_services.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\windows_services.obj /c vm\tests\windows_services.cpp
 
 windows-services-tests.exe: vm\tests\windows_services.obj $(DLL_OBJS)
 	link $(LINK_FLAGS) /out:windows-services-tests.exe /SUBSYSTEM:console vm\tests\windows_services.obj $(DLL_OBJS)
 
 vm\tests\windows_threads.obj: vm\tests\windows_threads.cpp vm\*.hpp
-	cl /EHsc $(CL_FLAGS) /Fovm\tests\windows_threads.obj /c vm\tests\windows_threads.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\windows_threads.obj /c vm\tests\windows_threads.cpp
 
 windows-threads-tests.exe: vm\tests\windows_threads.obj $(DLL_OBJS)
 	link $(LINK_FLAGS) /out:windows-threads-tests.exe /SUBSYSTEM:console vm\tests\windows_threads.obj $(DLL_OBJS)
 
 vm\tests\windows_io.obj: vm\tests\windows_io.cpp vm\io.cpp vm\*.hpp
-	cl /EHsc $(CL_FLAGS) /Fovm\tests\windows_io.obj /c vm\tests\windows_io.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\windows_io.obj /c vm\tests\windows_io.cpp
 
 windows-io-tests.exe: vm\tests\windows_io.obj $(DLL_OBJS)
 	link $(LINK_FLAGS) /out:windows-io-tests.exe /SUBSYSTEM:console vm\tests\windows_io.obj $(DLL_OBJS:vm\io.obj=)
 
 vm\tests\windows_code_heap.obj: vm\tests\windows_code_heap.cpp vm\*.hpp
-	cl /EHsc $(CL_FLAGS) /Fovm\tests\windows_code_heap.obj /c vm\tests\windows_code_heap.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\windows_code_heap.obj /c vm\tests\windows_code_heap.cpp
 
 windows-code-heap-tests.exe: vm\tests\windows_code_heap.obj $(DLL_OBJS)
 	link $(LINK_FLAGS) /out:windows-code-heap-tests.exe /SUBSYSTEM:console vm\tests\windows_code_heap.obj $(DLL_OBJS)
 
 vm\tests\windows_process_wait.obj: vm\tests\windows_process_wait.cpp vm\windows_process_wait.hpp
-	cl /EHsc $(CL_FLAGS) /Fovm\tests\windows_process_wait.obj /c vm\tests\windows_process_wait.cpp
+	cl $(CXX_FLAGS) /Fovm\tests\windows_process_wait.obj /c vm\tests\windows_process_wait.cpp
 
 windows-process-wait-tests.exe: vm\tests\windows_process_wait.obj
 	link $(LINK_FLAGS) /out:windows-process-wait-tests.exe /SUBSYSTEM:console vm\tests\windows_process_wait.obj
 
-test-vm: gc-tests.exe windows-allocation-tests.exe windows-services-tests.exe windows-threads-tests.exe windows-io-tests.exe windows-code-heap-tests.exe windows-process-wait-tests.exe
+test-vm: gc-tests.exe diagnostics-tests.exe riscv-tests.exe windows-allocation-tests.exe windows-services-tests.exe windows-threads-tests.exe windows-io-tests.exe windows-code-heap-tests.exe windows-process-wait-tests.exe
 	.\gc-tests.exe
+	.\diagnostics-tests.exe
+	.\riscv-tests.exe
 	.\windows-services-tests.exe
 	.\windows-threads-tests.exe
 	.\windows-io-tests.exe
@@ -250,10 +226,17 @@ factor.exe.manifest: factor.exe
 	mt -nologo -manifest factor.exe.manifest -outputresource:"factor.exe;#1"
 
 clean:
-	del vm\*.obj
-	if exist vm\tests\windows_threads.obj del vm\tests\windows_threads.obj
-	if exist vm\tests\windows_io.obj del vm\tests\windows_io.obj
-	if exist vm\tests\windows_code_heap.obj del vm\tests\windows_code_heap.obj
+	if exist vm\*.obj del vm\*.obj
+	if exist vm\tests\*.obj del vm\tests\*.obj
+	if exist gc-tests.exe del gc-tests.exe
+	if exist gc-tests.lib del gc-tests.lib
+	if exist gc-tests.exp del gc-tests.exp
+	if exist diagnostics-tests.exe del diagnostics-tests.exe
+	if exist diagnostics-tests.lib del diagnostics-tests.lib
+	if exist diagnostics-tests.exp del diagnostics-tests.exp
+	if exist riscv-tests.exe del riscv-tests.exe
+	if exist riscv-tests.lib del riscv-tests.lib
+	if exist riscv-tests.exp del riscv-tests.exp
 	if exist windows-threads-tests.exe del windows-threads-tests.exe
 	if exist windows-threads-tests.lib del windows-threads-tests.lib
 	if exist windows-threads-tests.exp del windows-threads-tests.exp
@@ -263,20 +246,15 @@ clean:
 	if exist windows-code-heap-tests.exe del windows-code-heap-tests.exe
 	if exist windows-code-heap-tests.lib del windows-code-heap-tests.lib
 	if exist windows-code-heap-tests.exp del windows-code-heap-tests.exp
-	if exist vm\tests\gc.obj del vm\tests\gc.obj
-	if exist vm\tests\windows_allocation.obj del vm\tests\windows_allocation.obj
-	if exist vm\tests\windows_services.obj del vm\tests\windows_services.obj
-	if exist vm\tests\windows_process_wait.obj del vm\tests\windows_process_wait.obj
-	if exist windows-process-wait-tests.exe del windows-process-wait-tests.exe
-	if exist windows-services-tests.exe del windows-services-tests.exe
-	if exist windows-services-tests.lib del windows-services-tests.lib
-	if exist windows-services-tests.exp del windows-services-tests.exp
-	if exist gc-tests.exe del gc-tests.exe
-	if exist gc-tests.lib del gc-tests.lib
-	if exist gc-tests.exp del gc-tests.exp
 	if exist windows-allocation-tests.exe del windows-allocation-tests.exe
 	if exist windows-allocation-tests.lib del windows-allocation-tests.lib
 	if exist windows-allocation-tests.exp del windows-allocation-tests.exp
+	if exist windows-services-tests.exe del windows-services-tests.exe
+	if exist windows-services-tests.lib del windows-services-tests.lib
+	if exist windows-services-tests.exp del windows-services-tests.exp
+	if exist windows-process-wait-tests.exe del windows-process-wait-tests.exe
+	if exist windows-process-wait-tests.lib del windows-process-wait-tests.lib
+	if exist windows-process-wait-tests.exp del windows-process-wait-tests.exp
 	if exist vm\factor.res del vm\factor.res
 	if exist factor.lib del factor.lib
 	if exist factor.com del factor.com
@@ -290,6 +268,6 @@ clean:
 	if exist libfactor-ffi-test.exp del libfactor-ffi-test.exp
 	if exist libfactor-ffi-test.lib del libfactor-ffi-test.lib
 
-.PHONY: all clean factor.exe.manifest test-vm test-windows
+.PHONY: all clean factor.com.manifest factor.exe.manifest test-vm test-windows
 
 .SUFFIXES: .rs
