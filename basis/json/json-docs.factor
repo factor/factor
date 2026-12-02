@@ -3,16 +3,16 @@ IN: json
 
 HELP: json>
 { $values { "string" "a string in JSON format" } { "object" "a deserialized object" } }
-{ $description "Deserializes the JSON formatted string into a Factor object. JSON objects are converted to Factor hashtables. All other JSON objects convert to their obvious Factor equivalents." }
+{ $description "Deserializes the JSON formatted string into a Factor object. JSON objects are converted to Factor linked-hashtables. All other JSON objects convert to their obvious Factor equivalents." }
 { $notes "The full name of this word could be " { $snippet "json-string>object" } "." } ;
 
 HELP: read-json
 { $values { "object" "deserialized object" } }
-{ $description "Reads a JSON formatted strings into a Factor object. JSON objects are converted to Factor hashtables. All other JSON objects convert to their obvious Factor equivalents." } ;
+{ $description "Reads a JSON formatted string into a Factor object. JSON objects are converted to Factor linked-hashtables. All other JSON objects convert to their obvious Factor equivalents." } ;
 
 HELP: read-jsons
 { $values { "objects" { $sequence "deserialized objects" } } }
-{ $description "Reads JSON formatted strings into a vector of Factor object until the end of the stream is reached. JSON objects are converted to Factor hashtables. All other JSON objects convert to their obvious Factor equivalents." } ;
+{ $description "Reads JSON formatted strings into a vector of Factor objects until the end of the stream is reached. JSON objects are converted to Factor linked-hashtables. All other JSON objects convert to their obvious Factor equivalents." } ;
 
 { >json json> read-json read-jsons write-json } related-words
 
