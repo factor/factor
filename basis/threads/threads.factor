@@ -62,7 +62,8 @@ TUPLE: thread
     runnable
     mailbox
     { variables maybe{ hashtable } }
-    sleep-entry ;
+    sleep-entry
+    queued ;
 
 : self ( -- thread )
     OBJ-CURRENT-THREAD special-object { thread } declare ; inline
@@ -124,14 +125,42 @@ PRIVATE>
 : <thread> ( quot name -- thread )
     \ thread new-thread ;
 
+<PRIVATE
+
+: cancel-sleep ( thread -- thread )
+    [ [ sleep-queue heap-delete ] when* f ] change-sleep-entry ; inline
+
+SYMBOL: resume-now-count
+CONSTANT: max-consecutive-resume-now 64
+
+: enqueue-back ( thread -- )
+    cancel-sleep dup queued>> [ drop ] [
+        t >>queued f >>state run-queue push-back
+    ] if ; inline
+
+PRIVATE>
+
 : resume ( thread -- )
-    f >>state run-queue push-front ;
+    cancel-sleep dup queued>> [ drop ] [
+        t >>queued f >>state run-queue push-front
+    ] if ;
 
 : resume-now ( thread -- )
-    f >>state run-queue push-back ;
+    cancel-sleep dup queued>> [ drop ] [
+        t >>queued f >>state
+        resume-now-count get-global 0 or dup max-consecutive-resume-now < [
+            1 + resume-now-count set-global
+            run-queue push-back
+        ] [
+            drop 0 resume-now-count set-global
+            run-queue push-front
+        ] if
+    ] if ;
 
 : resume-with ( obj thread -- )
-    f >>state 2array run-queue push-front ;
+    cancel-sleep dup queued>> [ 2drop ] [
+        t >>queued f >>state 2array run-queue push-front
+    ] if ;
 
 : sleep-time ( -- nanos/f )
     {
@@ -141,31 +170,46 @@ PRIVATE>
         [ sleep-queue heap-peek nip nano-count [-] ]
     } cond ;
 
+<PRIVATE
+
+: sleep-state? ( state -- ? )
+    dup "sleep" = [ drop t ] [ "standby" = ] if ; inline
+
+PRIVATE>
+
 : interrupt ( thread -- )
-    dup state>> [
-        [
-            [ sleep-queue heap-delete ] when* f
-        ] change-sleep-entry dup resume
-    ] when drop ;
+    dup state>> sleep-state? [ resume ] [ drop ] if ;
 
 DEFER: stop
 
 <PRIVATE
 
+: schedule-sleep-entry ( obj dt -- entry )
+    sleep-queue heap-push* ; inline
+
 : schedule-sleep ( thread dt -- )
-    dupd sleep-queue heap-push* >>sleep-entry drop ;
+    dupd schedule-sleep-entry >>sleep-entry drop ;
 
-: expire-sleep? ( -- ? )
-    sleep-queue dup heap-empty?
-    [ drop f ] [ heap-peek nip nano-count <= ] if ;
+GENERIC: expire-sleep ( obj -- )
 
-: expire-sleep ( thread -- )
+M: thread expire-sleep
     f >>sleep-entry resume ;
 
+: (expire-sleep-loop) ( now -- )
+    sleep-queue dup heap-empty? [
+        2drop
+    ] [
+        2dup heap-peek nip >= [
+            heap-pop drop expire-sleep (expire-sleep-loop)
+        ] [
+            2drop
+        ] if
+    ] if ; inline recursive
+
 : expire-sleep-loop ( -- )
-    [ expire-sleep? ]
-    [ sleep-queue heap-pop drop expire-sleep ]
-    while ;
+    sleep-queue heap-empty? [
+        nano-count (expire-sleep-loop)
+    ] unless ;
 
 CONSTANT: [start]
     [
@@ -178,39 +222,62 @@ CONSTANT: [start]
 GENERIC: (next) ( obj thread -- obj' )
 
 M: thread (next)
-    dup runnable>>
-    [ context>> box> set-context ]
-    [ t >>runnable drop [start] start-context ] if ;
+    dup runnable>> [
+        [ context>> box> ] keep set-self set-context
+    ] [
+        t >>runnable set-self [start] start-context
+    ] if ;
 
 : (stop) ( obj thread -- * )
-    dup runnable>>
-    [ context>> box> set-context-and-delete ]
-    [ t >>runnable drop [start] start-context-and-delete ] if ;
+    dup runnable>> [
+        [ context>> box> ] keep set-self set-context-and-delete
+    ] [
+        t >>runnable set-self [start] start-context-and-delete
+    ] if ;
 
 : wake-up-callbacks ( -- )
     current-callback waiting-callbacks delete-at*
-    [ resume-now ] [ drop ] if ;
+    [ enqueue-back ] [ drop ] if ;
 
 : next ( -- obj thread )
     expire-sleep-loop
     wake-up-callbacks
     run-queue pop-back
     dup array? [ first2 ] [ [ f ] dip ] if
-    f >>state
-    dup set-self ;
+    f >>queued
+    f >>state ;
 
 PRIVATE>
 
+: run-exit-handler ( thread -- )
+    [ exit-handler>> ] [ [ ] >>exit-handler drop ] bi
+    dup quotation? [ dup empty? ] [ f ] if [ drop ] [
+        CONTEXT-OBJ-CATCHSTACK context-object [ init-catchstack ] unless
+        [ call( -- ) ] [ 2drop ] recover
+    ] if ;
+
 : stop ( -- * )
-    self [ exit-handler>> call( -- ) ] [ unregister-thread ] bi
+    self [
+        run-exit-handler
+    ] [
+        f >>runnable
+        f >>queued
+        f >>state
+        cancel-sleep
+        unregister-thread
+    ] bi
     next (stop) ;
 
 : suspend ( state -- obj )
-    [ self ] dip >>state
-    [ context ] dip context>> >box
-    next (next) ;
+    self swap >>state
+    next dup pick eq? [
+        drop nip
+    ] [
+        [ context swap context>> >box ] 2dip (next)
+    ] if ;
 
 : yield ( -- )
+    expire-sleep-loop
     self resume f suspend drop ;
 
 <PRIVATE
@@ -218,6 +285,7 @@ PRIVATE>
 CONSTANT: drain-budget-nanos 8,000,000 ! 8 ms
 
 : drain-run-queue ( -- )
+    0 resume-now-count set-global
     nano-count drain-budget-nanos +
     [ dup nano-count > sleep-time 0 = and ] [ yield ] while drop ;
 
@@ -226,7 +294,9 @@ PRIVATE>
 GENERIC: sleep-until ( n/f -- )
 
 M: integer sleep-until
-    [ self ] dip schedule-sleep "sleep" suspend drop ;
+    dup nano-count <= [ drop yield ] [
+        [ self ] dip schedule-sleep "sleep" suspend drop
+    ] if ;
 
 M: f sleep-until
     drop "standby" suspend drop ;
@@ -234,7 +304,11 @@ M: f sleep-until
 GENERIC: sleep ( dt -- )
 
 M: real sleep
-    >integer nano-count + sleep-until ;
+    {
+        { [ dup 1/0. = ] [ drop f sleep-until ] }
+        { [ dup 0 > ] [ >integer nano-count + sleep-until ] }
+        [ drop yield ]
+    } cond ;
 
 : (spawn) ( thread -- )
     [ register-thread ] [ [ get-namestack ] dip resume-with ] bi ;
@@ -256,7 +330,8 @@ M: real sleep
     H{ } clone OBJ-THREADS set-special-object
     <dlist> OBJ-RUN-QUEUE set-special-object
     <min-heap> OBJ-SLEEP-QUEUE set-special-object
-    H{ } clone OBJ-WAITING-CALLBACKS set-special-object ;
+    H{ } clone OBJ-WAITING-CALLBACKS set-special-object
+    0 resume-now-count set-global ;
 
 : init-initial-thread ( -- )
     [ ] "Initial" <thread>
@@ -288,7 +363,8 @@ GENERIC: send-linked-error ( linked-error object -- )
 TUPLE: linked-thread < thread supervisor ;
 
 M: linked-thread error-in-thread
-    [ <linked-error> ] [ supervisor>> ] bi send-linked-error stop ;
+    [ [ <linked-error> ] [ supervisor>> ] bi send-linked-error ]
+    [ 3drop ] recover stop ;
 
 : <linked-thread> ( quot name object -- thread )
     [ linked-thread new-thread ] dip >>supervisor ;

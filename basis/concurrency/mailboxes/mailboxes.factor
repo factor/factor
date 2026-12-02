@@ -36,11 +36,12 @@ M: mailbox mailbox-put (mailbox-put) yield ;
         mailbox deadline pred block-unless-pred
     ] unless ; inline recursive
 
-TYPED:: block-if-empty ( mailbox: mailbox timeout -- mailbox )
-    timeout >deadline :> deadline
-    mailbox data>> '[ _ deque-empty? ]
-    mailbox threads>> '[ _ deadline "mailbox" wait ] while
-    mailbox ;
+TYPED: block-if-empty ( mailbox: mailbox timeout -- mailbox )
+    over data>> deque-empty? [
+        >deadline
+        [ over data>> deque-empty? ]
+        [ 2dup wait-for-mailbox ] while
+    ] when drop ;
 
 TYPED: mailbox-peek ( mailbox: mailbox -- obj )
     data>> peek-back ;
@@ -60,18 +61,34 @@ TYPED: mailbox-get-timeout ( mailbox: mailbox timeout -- obj )
 : while-mailbox-empty ( mailbox quot -- )
     [ '[ _ mailbox-empty? ] ] dip while ; inline
 
-: mailbox-get-timeout? ( mailbox timeout pred -- obj )
-    [ block-unless-pred ]
-    [ [ drop data>> ] dip delete-node-if ]
-    3bi ; inline
+<PRIVATE
+
+:: (mailbox-get-timeout?) ( ... mailbox deadline pred: ( ... message -- ... ? ) -- ... obj )
+    mailbox data>> pred delete-node-if-back* [
+        drop
+        mailbox deadline wait-for-mailbox
+        mailbox deadline pred (mailbox-get-timeout?)
+    ] unless ; inline recursive
+
+PRIVATE>
+
+: mailbox-get-timeout? ( ... mailbox timeout pred: ( ... message -- ... ? ) -- ... obj )
+    [ >deadline ] dip (mailbox-get-timeout?) ; inline
 
 : mailbox-get? ( mailbox pred -- obj )
     f swap mailbox-get-timeout? ; inline
 
-: wait-for-close-timeout ( mailbox timeout -- )
+<PRIVATE
+
+: (wait-for-close-timeout) ( mailbox deadline -- )
     '[
-        _ 2dup wait-for-mailbox wait-for-close-timeout
+        _ 2dup wait-for-mailbox (wait-for-close-timeout)
     ] unless-disposed ;
+
+PRIVATE>
+
+: wait-for-close-timeout ( mailbox timeout -- )
+    >deadline (wait-for-close-timeout) ;
 
 : wait-for-close ( mailbox -- )
     f wait-for-close-timeout ;

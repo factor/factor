@@ -2,7 +2,8 @@
 ! See https://factorcode.org/license.txt for BSD license.
 !
 ! Channels - based on ideas from newsqueak
-USING: accessors kernel random sequences threads ;
+USING: accessors kernel locals math random sequences sequences.private
+threads ;
 IN: channels
 
 TUPLE: channel receivers senders ;
@@ -15,18 +16,28 @@ GENERIC: from ( channel -- value )
 
 <PRIVATE
 
+:: pop-random ( vec -- elt )
+    vec length 1 - :> last
+    last zero? [ vec pop ] [
+        last 1 + random :> idx
+        idx last = [ vec pop ] [
+            idx vec nth-unsafe
+            vec pop idx vec set-nth-unsafe
+        ] if
+    ] if ;
+
 : wait ( channel -- )
     [ self ] dip senders>> push
     "channel send" suspend drop ;
 
 : (to) ( value receivers -- )
-    delete-random resume-with yield ;
+    pop-random resume-with yield ;
 
 : notify ( continuation channel -- channel )
     [ receivers>> push ] keep ;
 
 : (from) ( senders -- )
-    delete-random resume ;
+    pop-random resume ;
 
 PRIVATE>
 

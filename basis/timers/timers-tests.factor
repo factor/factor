@@ -102,3 +102,22 @@ USING: continuations locals timers.private ;
 [
     [ ] 1 seconds later start-timer
 ] [ timer-already-started? ] must-fail-with
+
+[ [ ] 0 every ] [ invalid-timer-interval? ] must-fail-with
+[ [ ] -1 seconds every ] [ invalid-timer-interval? ] must-fail-with
+
+! One-shot timer clears thread>> before yielding after callback completes
+{ 2 } [
+    { 0 } clone self [| box waiter |
+        [
+            0 box [ 1 + ] change-nth
+            waiter resume
+        ] 20 milliseconds f <timer> [| tmr |
+            tmr start-timer
+            "timer-1" suspend drop
+            tmr start-timer
+            "timer-2" suspend drop
+            box first
+        ] call
+    ] call
+] unit-test

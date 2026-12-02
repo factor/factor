@@ -4,10 +4,25 @@ USING: accessors boxes concurrency.promises
 concurrency.promises.private kernel threads ;
 IN: concurrency.futures
 
+ERROR: future-stopped thread ;
+
+<PRIVATE
+
+: future-exit-handler ( promise -- quot )
+    '[
+        _ dup promise-fulfilled? [ drop ] [
+            self \ future-stopped boa self <linked-error>
+            swap send-linked-error
+        ] if
+    ] ;
+
+PRIVATE>
+
 : future ( quot -- future )
     <promise> [
         [ '[ @ _ (fulfill) ] "Future" ] keep
-        spawn-linked-to drop
+        [ <linked-thread> ] keep future-exit-handler >>exit-handler
+        (spawn)
     ] keep ; inline
 
 : ?future-timeout ( future timeout -- value )

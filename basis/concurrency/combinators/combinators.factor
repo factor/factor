@@ -57,8 +57,11 @@ PRIVATE>
 : parallel-assoc-map ( assoc quot: ( key value -- newkey newvalue ) -- newassoc )
     over parallel-assoc-map-as ;
 
+: 2parallel-map-as ( seq1 seq2 quot: ( elt1 elt2 -- newelt ) exemplar -- newseq )
+    [ '[ _ 2curry future ] { } 2map-as ] dip [ ?future ] swap map-as ; inline
+
 : 2parallel-map ( seq1 seq2 quot: ( elt1 elt2 -- newelt ) -- newseq )
-    '[ _ 2curry future ] 2map [ ?future ] map ;
+    pick 2parallel-map-as ; inline
 
 : parallel-product-map ( seq quot: ( elt -- newelt ) -- newseq )
     [ <product-sequence> ] dip parallel-map ;

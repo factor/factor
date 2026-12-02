@@ -79,6 +79,14 @@ M: dlist equal?
 : dlist-find-node ( ... dlist quot: ( ... node -- ... ? ) -- ... node/f )
     [ front>> ] dip (dlist-find-node) ; inline
 
+: (dlist-find-node-back) ( ... dlist-node quot: ( ... node -- ... ? ) -- ... node/f )
+    over [
+        [ call ] [ drop ] [ [ prev>> ] dip (dlist-find-node-back) ] 2if
+    ] [ 2drop f ] if ; inline recursive
+
+: dlist-find-node-back ( ... dlist quot: ( ... node -- ... ? ) -- ... node/f )
+    [ back>> ] dip (dlist-find-node-back) ; inline
+
 : dlist-find-node-prev ( ... dlist quot: ( ... value -- ... ? ) -- ... obj/f ? )
     dlist-find-node [ prev>> ] [ f ] if* ; inline
 
@@ -160,6 +168,13 @@ M: dlist delete-node
 
 : delete-node-if ( ... dlist quot: ( ... value -- ... ? ) -- ... obj/f )
     '[ obj>> @ ] delete-node-if* drop ; inline
+
+: delete-node-if-back* ( ... dlist quot: ( ... value -- ... ? ) -- ... obj/f ? )
+    dupd '[ obj>> @ ] dlist-find-node-back [
+        [ swap delete-node ] keep obj>> t
+    ] [
+        drop f f
+    ] if* ; inline
 
 M: dlist clear-deque
     f >>front f >>back drop ;
