@@ -2,8 +2,9 @@
 ! See https://factorcode.org/license.txt for BSD license.
 ! Based on Google's CityHash; see LICENSE.txt for its MIT license.
 
-USING: accessors checksums combinators endian kernel locals math
-math.bitwise sequences ;
+USING: accessors alien.accessors alien.data byte-arrays checksums
+combinators endian kernel locals math math.bitwise sequences
+sequences.private ;
 IN: checksums.cityhash
 
 SINGLETON: cityhash-32
@@ -20,15 +21,22 @@ CONSTANT: k2 0x9ae16a3b2f90404f
 CONSTANT: c1 0xcc9e2d51
 CONSTANT: c2 0x1b873593
 
-:: fetch32 ( bytes offset -- n )
+:: fetch32-slow ( bytes offset -- n )
     offset     bytes nth
     offset 1 + bytes nth 8 shift bitor
     offset 2 + bytes nth 16 shift bitor
     offset 3 + bytes nth 24 shift bitor ; inline
 
-:: fetch64 ( bytes offset -- n )
-    bytes offset fetch32
-    bytes offset 4 + fetch32 32 shift bitor ; inline
+: fetch32 ( bytes offset -- n )
+    over byte-array? alien.data:little-endian? and
+    [ alien-unsigned-4 ] [ fetch32-slow ] if ; inline
+
+: fetch64 ( bytes offset -- n )
+    over byte-array? alien.data:little-endian? and [
+        alien-unsigned-8
+    ] [
+        [ fetch32-slow ] [ 4 + fetch32-slow 32 shift ] 2bi bitor
+    ] if ; inline
 
 : swap32 ( n -- n' )
     {

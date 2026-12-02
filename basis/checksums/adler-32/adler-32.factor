@@ -1,7 +1,7 @@
 ! Copyright (C) 2008 Doug Coleman.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors checksums kernel locals math math.order
-sequences ;
+USING: accessors byte-arrays checksums kernel kernel.private
+locals math math.order sequences sequences.private ;
 IN: checksums.adler-32
 
 SINGLETON: adler-32
@@ -16,31 +16,48 @@ TUPLE: adler-32-state < checksum-state
     { s1 fixnum }
     { s2 fixnum } ;
 
-:: adler-32-chunk ( s1 s2 data start end -- s1' s2' )
-    s1 :> a!
-    s2 :> b!
-    start :> i!
-    [ i end < ] [
-        a i data nth + a!
-        b a + b!
-        i 1 + i!
-    ] while
-    a adler-32-modulus mod
-    b adler-32-modulus mod ;
+: adler-32-ba-chunk ( s1 s2 data i end -- s1' s2' )
+    { fixnum fixnum byte-array fixnum fixnum } declare
+    2dup < [
+        [
+            [ swap nth-unsafe rot + tuck + ] 2keep
+            1 +
+        ] dip
+        adler-32-ba-chunk
+    ] [ 3drop ] if ;
 
-:: adler-32-consume ( state data -- state )
+:: adler-32-ba ( s1 s2 data -- s1' s2' )
     data length :> len
-    state s1>> :> s1!
-    state s2>> :> s2!
-    0 :> pos!
-    [ pos len < ] [
-        pos adler-32-nmax + len min :> end
-        s1 s2 data pos end adler-32-chunk s2! s1!
-        end pos!
-    ] while
-    s1 state s1<<
-    s2 state s2<<
-    state ;
+    s1 s2 0 [ dup len < ] [
+        dup adler-32-nmax + len min :> end
+        [ data ] dip end adler-32-ba-chunk
+        [ adler-32-modulus mod ] bi@
+        end
+    ] while drop ;
+
+: adler-32-seq-chunk ( s1 s2 data i end -- s1' s2' )
+    { fixnum fixnum sequence fixnum fixnum } declare
+    2dup < [
+        [
+            [ swap nth rot + tuck + ] 2keep
+            1 +
+        ] dip
+        adler-32-seq-chunk
+    ] [ 3drop ] if ;
+
+:: adler-32-seq ( s1 s2 data -- s1' s2' )
+    data length :> len
+    s1 s2 0 [ dup len < ] [
+        dup adler-32-nmax + len min :> end
+        [ data ] dip end adler-32-seq-chunk
+        [ adler-32-modulus mod ] bi@
+        end
+    ] while drop ;
+
+: adler-32-consume ( state data -- state )
+    [ dup [ s1>> ] [ s2>> ] bi ] dip
+    dup byte-array? [ adler-32-ba ] [ adler-32-seq ] if
+    [ >>s1 ] dip >>s2 ;
 
 PRIVATE>
 
@@ -55,7 +72,9 @@ M: adler-32-state get-checksum
     [ s2>> 16 shift ] [ s1>> ] bi bitor ;
 
 M: adler-32 checksum-bytes
-    [ swap add-checksum-bytes get-checksum ] with-checksum-state ;
+    drop 1 0 rot
+    dup byte-array? [ adler-32-ba ] [ adler-32-seq ] if
+    16 shift bitor ;
 
 M: adler-32 checksum-stream
     [ swap add-checksum-stream get-checksum ] with-checksum-state ;

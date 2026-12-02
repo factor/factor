@@ -1,8 +1,9 @@
 ! Copyright (C) 2013 John Benediktsson
 ! See https://factorcode.org/license.txt for BSD license
 
-USING: accessors checksums endian kernel locals math math.order
-sequences ;
+USING: accessors alien.accessors alien.data byte-arrays checksums
+combinators endian kernel kernel.private locals math math.bitwise
+math.order sequences sequences.private ;
 
 IN: checksums.fletcher
 
@@ -19,12 +20,72 @@ TUPLE: fletcher-state < checksum-state
     { half-bits fixnum }
     { modulus integer } ;
 
+: f16-ba-chunk ( c0 c1 data i end -- c0' c1' )
+    { fixnum fixnum byte-array fixnum fixnum } declare
+    2dup < [
+        [
+            [ swap nth-unsafe rot + tuck + ] 2keep
+            1 +
+        ] dip
+        f16-ba-chunk
+    ] [ 3drop ] if ;
+
+: f32-ba-chunk ( c0 c1 data i end -- c0' c1' )
+    { fixnum fixnum byte-array fixnum fixnum } declare
+    2dup < [
+        [
+            [ alien-unsigned-2 rot + tuck + ] 2keep
+            2 +
+        ] dip
+        f32-ba-chunk
+    ] [ 3drop ] if ;
+
+: f64-ba-loop ( c0 c1 data i end -- c0' c1' )
+    { integer integer byte-array fixnum fixnum } declare
+    2dup < [
+        [
+            [
+                alien-unsigned-4 rot + 0xffffffff mod
+                tuck + 0xffffffff mod
+            ] 2keep
+            4 +
+        ] dip
+        f64-ba-loop
+    ] [ 3drop ] if ;
+
+:: f16-ba ( c0 c1 data pos end -- c0' c1' )
+    c0 c1 pos [ dup end < ] [
+        dup 20 + end min :> chunk-end
+        [ data ] dip chunk-end f16-ba-chunk
+        [ [ 0xff bitand ] [ -8 shift ] bi + ] bi@
+        chunk-end
+    ] while drop
+    [ 255 mod ] bi@ ;
+
+:: f32-ba ( c0 c1 data pos end -- c0' c1' )
+    c0 c1 pos [ dup end < ] [
+        dup 240 + end min :> chunk-end
+        [ data ] dip chunk-end f32-ba-chunk
+        [ [ 0xffff bitand ] [ -16 shift ] bi + ] bi@
+        chunk-end
+    ] while drop
+    [ 65535 mod ] bi@ ;
+
 :: read-le-word ( bytes off n -- w )
-    0 :> w!
-    n <iota> [| j |
-        off j + bytes nth j 8 * shift w bitor w!
-    ] each
-    w ; inline
+    0 n <iota> [| j |
+        off j + bytes nth j 8 * shift bitor
+    ] each ; inline
+
+:: fletcher-seq-loop ( c0 c1 data pos end wb m -- c0' c1' )
+    c0 c1 pos [ dup end < ] [
+        dup :> p
+        [
+            data p wb read-le-word
+            rot + m mod
+            tuck + m mod
+        ] dip
+        wb +
+    ] while drop ;
 
 :: fletcher-consume ( state data -- state )
     data length :> len
@@ -45,11 +106,19 @@ TUPLE: fletcher-state < checksum-state
                 buf delete-all
             ] when
         ] when
-        [ pos wb + len <= ] [
-            c0 data pos wb read-le-word + m mod c0!
-            c1 c0 + m mod c1!
-            pos wb + pos!
-        ] while
+        len pos - dup wb mod - pos + :> end
+        end pos > [
+            data byte-array? alien.data:little-endian? and [
+                wb {
+                    { 1 [ c0 c1 data pos end f16-ba ] }
+                    { 2 [ c0 c1 data pos end f32-ba ] }
+                    { 4 [ c0 c1 data pos end f64-ba-loop ] }
+                } case
+            ] [
+                c0 c1 data pos end wb m fletcher-seq-loop
+            ] if c1! c0!
+            end pos!
+        ] when
         pos len < [
             pos len data <slice> buf push-all
         ] when
@@ -75,15 +144,14 @@ M: fletcher-state add-checksum-bytes
     fletcher-consume ;
 
 M:: fletcher-state get-checksum ( state -- value )
-    state c0>> :> c0!
-    state c1>> :> c1!
+    state c0>>
+    state c1>>
     state modulus>> :> m
     state bytes>> :> buf
     buf empty? [
-        c0 buf le> + m mod c0!
-        c1 c0 + m mod c1!
+        [ buf le> + m mod ] dip over + m mod
     ] unless
-    c1 state half-bits>> shift c0 bitor ;
+    state half-bits>> shift swap bitor ;
 
 M: fletcher-16 checksum-bytes [ swap add-checksum-bytes get-checksum ] with-checksum-state ;
 M: fletcher-32 checksum-bytes [ swap add-checksum-bytes get-checksum ] with-checksum-state ;
