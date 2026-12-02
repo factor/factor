@@ -261,7 +261,14 @@ TUPLE: person first-name age ;
 [ "1 2" json> ] [ json-error? ] must-fail-with
 [ "truefalse" json> ] [ json-error? ] must-fail-with
 [ "\"a\"\"b\"" json> ] [ json-error? ] must-fail-with
-[ "{3:30}" json> ] [ json-error? ] must-fail-with
+{ LH{ { 3 30 } { 4 40 } { 5 50 } } } [ "{3:30,4:40,5:50}" json> ] unit-test
+{ LH{ { 3 30 } { 4 40 } { 5 50 } } } [
+    "{3:30,4:40,5:50}" [ read-json ] with-string-reader
+] unit-test
+[ f json-allow-non-string-keys? [ "{3:30}" json> ] with-variable ] [ json-error? ] must-fail-with
+[ "{3:30,4}" json> ] [ json-error? ] must-fail-with
+[ "{3:30,}" json> ] [ json-error? ] must-fail-with
+[ "{[: \"x\"}" json> ] [ json-error? ] must-fail-with
 [ 1005 CHAR: [ <string> 1005 CHAR: ] <string> append json> ] [ json-error? ] must-fail-with
 
 ! same structural checks via stream reader
@@ -270,7 +277,7 @@ TUPLE: person first-name age ;
 [ "{\"a\":1,\"b\"}" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
 [ "[1,]" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
 [ "[1 2]" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
-[ "{3:30}" [ read-json ] with-string-reader ] [ json-error? ] must-fail-with
+[ f json-allow-non-string-keys? [ "{3:30}" [ read-json ] with-string-reader ] with-variable ] [ json-error? ] must-fail-with
 
 ! string escapes, surrogates, and control chars
 [ "\"a\nb\"" json> ] [ json-error? ] must-fail-with

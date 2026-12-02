@@ -30,6 +30,9 @@ M: json-fp-special-error summary
 
 : unless-json-null ( x else -- ) [ ] swap if-json-null ; inline
 
+SYMBOL: json-allow-non-string-keys?
+t json-allow-non-string-keys? set-global
+
 <PRIVATE
 
 ERROR: not-a-json-number string ;
@@ -250,14 +253,19 @@ DEFER: stream-read-value
 
 :: stream-read-object-pairs ( stream ch depth accum -- stream ch' obj )
     stream ch stream-skip-ws :> ( _ ch1 )
-    ch1 CHAR: \" = [ json-error ] unless
-    stream stream-read-string :> key
-    stream f stream-skip-ws :> ( _ ch2 )
-    ch2 CHAR: : = [ json-error ] unless
-    stream f depth stream-read-value :> ( _ ch3 val )
+    ch1 [ json-error ] unless
+    ch1 CHAR: \" = [
+        stream f stream stream-read-string
+    ] [
+        json-allow-non-string-keys? get [ json-error ] unless
+        stream ch1 depth stream-read-value
+    ] if :> ( _ ch2 key )
+    stream ch2 stream-skip-ws :> ( _ ch3 )
+    ch3 CHAR: : = [ json-error ] unless
+    stream f depth stream-read-value :> ( _ ch4 val )
     val key accum set-at
-    stream ch3 stream-skip-ws :> ( _ ch4 )
-    ch4 {
+    stream ch4 stream-skip-ws :> ( _ ch5 )
+    ch5 {
         { CHAR: , [ stream f depth accum stream-read-object-pairs ] }
         { CHAR: } [ stream f accum ] }
         [ drop json-error ]
@@ -482,8 +490,12 @@ DEFER: str-read-value
     i str depth { fixnum string fixnum } declare 3drop
     i str str-skip-ws drop :> i1
     i1 str length >= [ json-error ] when
-    i1 str nth-unsafe CHAR: \" = [ json-error ] unless
-    i1 1 + str str-read-string :> ( i2 _ key )
+    i1 str nth-unsafe CHAR: \" = [
+        i1 1 + str str-read-string
+    ] [
+        json-allow-non-string-keys? get [ json-error ] unless
+        i1 str depth str-read-value
+    ] if :> ( i2 _ key )
     i2 str str-skip-ws drop :> i3
     i3 str length >= [ json-error ] when
     i3 str nth-unsafe CHAR: : = [ json-error ] unless

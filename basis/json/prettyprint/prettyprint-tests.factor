@@ -28,7 +28,7 @@ IN: json.prettyprint.tests
   3: 30,
   4: 40,
   5: 50
-}" } [ LH{ { 3 30 } { 4 40 } { 5 50 } } pprint-json>string ] unit-test
+}" } [ "{3:30,4:40,5:50}" json> pprint-json>string ] unit-test
 
 { "{
   \"3\": 30,
