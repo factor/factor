@@ -58,3 +58,15 @@ IN: unicode.normalize.tests
 
 { { 4018 820 3953 3968 } }
 [ { 3958 3953 820 } >string nfd >array ] unit-test
+
+! Regression: Hangul range upper bound, archaic Jamo non-composition, non-starter exclusions, string-append, slices
+{ t } [ 0xD7A3 hangul? ] unit-test
+{ f } [ 0xD7A4 hangul? ] unit-test
+{ "\u00d7a4" } [ "\u00d7a4" nfd ] unit-test
+{ "\u001100\u001160" } [ "\u001100\u001160" nfc ] unit-test
+{ "\u00a960\u001161" } [ "\u00a960\u001161" nfc ] unit-test
+{ "\u00ac00\u000308\u000301" } [ "\u00ac00\u000344" nfc ] unit-test
+{ "\u000323" } [ "" "\u000323" string-append ] unit-test
+{ "a\u000327\u000301bc" } [ "a\u000301" "\u000327bc" string-append ] unit-test
+{ "a\u000300b\u000327\u000301" } [ "a\u000300b\u000301" "\u000327" string-append ] unit-test
+{ "e\u000301y" } [ 1 3 "x\u0000e9y" <slice> nfd ] unit-test

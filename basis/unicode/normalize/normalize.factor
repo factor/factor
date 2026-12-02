@@ -1,14 +1,14 @@
 ! Copyright (C) 2008 Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors arrays ascii combinators
-combinators.short-circuit hints kernel make math math.order
+combinators.short-circuit hints kernel locals math math.order
 sbufs sequences sorting.insertion strings unicode.data vectors ;
 IN: unicode.normalize
 
 <PRIVATE
 ! Conjoining Jamo behavior
 CONSTANT: hangul-base 0xAC00
-CONSTANT: hangul-end 0xD7AF
+CONSTANT: hangul-end 0xD7A3
 CONSTANT: initial-base 0x1100
 CONSTANT: medial-base 0x1161
 CONSTANT: final-base 0x11A7
@@ -23,6 +23,17 @@ CONSTANT: final-count 28
 : hangul? ( ch -- ? )
     hangul-base hangul-end ?between? ; inline
 
+! Standard Unicode 3.12 composable Jamo ranges (LPart, VPart, TPart)
+: compose-l? ( ch -- ? )
+    0x1100 0x1112 ?between? ; inline
+
+: compose-v? ( ch -- ? )
+    0x1161 0x1175 ?between? ; inline
+
+: compose-t? ( ch -- ? )
+    0x11A8 0x11C2 ?between? ; inline
+
+! UAX #29 Hangul Jamo ranges (used by unicode.breaks)
 : jamo? ( ch -- ? )
     {
         [ 0x1100 0x11FF ?between? ] ! Hangul Jamo
@@ -30,7 +41,6 @@ CONSTANT: final-count 28
         [ 0xD7B0 0xD7FF ?between? ] ! Hangul Jamo Extended-B
     } 1|| ; inline
 
-! These numbers come from UAX 29
 : initial? ( ch -- ? )
     {
         [ 0x1100 0x115F ?between? ]
@@ -72,7 +82,7 @@ CONSTANT: final-count 28
 : reorder-next ( string i -- new-i done? )
     over [ non-starter? ] find-from drop [
         reorder-slice
-        [ dup [ combining-class ] insertion-sort to>> ] dip
+        [ dup [ combining-class ] insertion-sort to>> 1 + ] dip
     ] [ length t ] if* ; inline
 
 : reorder-loop ( string start -- )
@@ -95,6 +105,7 @@ CONSTANT: final-count 28
     out "" like dup reorder ; inline
 
 : with-string ( str quot -- str )
+    [ dup string? [ >string ] unless ] dip
     over aux>> [ call ] [ drop ] if ; inline
 
 : (nfd) ( string -- nfd )
@@ -110,28 +121,30 @@ HINTS: (nfkd) string ;
 ! Normalization -- Composition
 
 : initial-medial? ( str i -- ? )
-    { [ swap nth initial? ] [ 1 + swap ?nth medial? ] } 2&& ;
+    { [ swap nth compose-l? ] [ 1 + swap ?nth compose-v? ] } 2&& ; inline
 
 : --final? ( str i -- ? )
-    2 + swap ?nth final? ;
+    2 + swap ?nth compose-t? ; inline
 
-: imf% ( str i -- str i )
-    [ tail-slice first3 jamo>hangul , ]
-    [ 3 + ] 2bi ;
-
-: im% ( str i -- str i )
-    [ tail-slice first2 final-base jamo>hangul , ]
-    [ 2 + ] 2bi ;
-
-: compose-jamo ( str i -- str i )
-    2dup initial-medial? [
-        2dup --final? [ imf% ] [ im% ] if
-    ] [ 2dup swap nth , 1 + ] if ;
-
-: pass-combining ( str -- str i )
-    dup [ non-starter? not ] find drop
-    [ dup length ] unless*
-    2dup head-slice % ;
+:: compose-jamo ( out str i -- i' )
+    str i initial-medial? [
+        str i --final? [
+            i str nth
+            i 1 + str nth
+            i 2 + str nth
+            jamo>hangul out push
+            i 3 +
+        ] [
+            i str nth
+            i 1 + str nth
+            final-base
+            jamo>hangul out push
+            i 2 +
+        ] if
+    ] [
+        i str nth out push
+        i 1 +
+    ] if ; inline
 
 TUPLE: compose-state i str char after last-class ;
 
@@ -159,33 +172,45 @@ DEFER: compose-iter
 
 : compose-iter ( state -- state )
     dup current [
-        dup combining-class {
-            { f [ drop ] }
-            { 0 [
+        dup combining-class dup zero? [
+            drop dup combine-second-starter? [
                 over last-class>>
-                [ drop ] [ try-noncombining ] if ] }
-            [ try-compose to compose-iter ]
-        } case
+                [ drop ] [ try-noncombining ] if
+            ] [ drop ] if
+        ] [
+            try-compose to compose-iter
+        ] if
     ] when* ; inline recursive
 
-: compose-combining ( ch str i -- str i )
+:: compose-combining ( out ch str i -- i' )
     compose-state new
-        swap >>i
-        swap >>str
-        swap >>char
-    compose-iter
-    { [ char>> , ] [ after>> % ] [ str>> ] [ i>> ] } cleave ; inline
+        i >>i
+        str >>str
+        ch >>char
+    compose-iter :> st
+    st char>> out push
+    st after>> [ out push-all ] when*
+    st i>> ; inline
 
-:: (compose) ( str i -- )
-    i str ?nth [
-        dup jamo? [ drop str i compose-jamo ] [
-            i 1 + str ?nth combining-class
-            [ str i 1 + compose-combining ] [ , str i 1 + ] if
-        ] if (compose)
+: combinable-follower? ( char/f -- ? )
+    [ dup 0x0300 < [ drop f ] [ dup combining-class zero? [ combine-second-starter? ] [ drop t ] if ] if ]
+    [ f ] if* ; inline
+
+:: (compose) ( out str i -- )
+    i str ?nth [| ch |
+        {
+            { [ ch compose-l? ] [ out str i compose-jamo ] }
+            { [ ch non-starter? ] [ ch out push i 1 + ] }
+            { [ i 1 + str ?nth combinable-follower? ] [ out ch str i 1 + compose-combining ] }
+            [ ch out push i 1 + ]
+        } cond
+        out str rot (compose)
     ] when* ; inline recursive
 
-: combine ( str -- comp )
-    [ pass-combining (compose) ] "" make ;
+:: combine ( str -- comp )
+    str length <sbuf> :> out
+    out str 0 (compose)
+    out "" like ;
 
 HINTS: combine string ;
 

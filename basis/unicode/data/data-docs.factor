@@ -1,6 +1,6 @@
 ! Copyright (C) 2009 Daniel Ehrenberg
 ! See https://factorcode.org/license.txt for BSD license.
-USING: help.syntax help.markup kernel math strings unicode ;
+USING: arrays help.syntax help.markup kernel math strings unicode ;
 IN: unicode.data
 
 ABOUT: "unicode.data"
@@ -9,6 +9,7 @@ ARTICLE: "unicode.data" "Unicode data tables"
 "The " { $vocab-link "unicode.data" } " vocabulary contains core Unicode data tables and code for parsing this from files. The following words access these data tables."
 { $subsections
     canonical-entry
+    compatibility-entry
     combine-chars
     combining-class
     non-starter?
@@ -23,16 +24,16 @@ ARTICLE: "unicode.data" "Unicode data tables"
 } ;
 
 HELP: canonical-entry
-{ $values { "char" "a code point" } { "seq" string } }
-{ $description "Finds the canonical decomposition (NFD) for a code point" } ;
+{ $values { "char" "a code point" } { "seq" { $maybe array } } }
+{ $description "Finds the canonical decomposition (NFD) for a code point." } ;
 
 HELP: combine-chars
 { $values { "a" "a code point" } { "b" "a code point" } { "char/f" "a code point" } }
 { $description "If a followed by b can be combined in NFC, this returns the code point of their combination." } ;
 
 HELP: compatibility-entry
-{ $values { "char" "a code point" } { "seq" string } }
-{ $description "This returns the compatibility decomposition (NFKD) for a code point" } ;
+{ $values { "char" "a code point" } { "seq" { $maybe array } } }
+{ $description "This returns the compatibility decomposition (NFKD) for a code point." } ;
 
 HELP: combining-class
 { $values { "char" "a code point" } { "n" integer } }

@@ -24,8 +24,8 @@ $nl "Operations for graphemes:"
 } ;
 
 HELP: first-grapheme
-{ $values { "entire-str" string } { "start" string } { "i" "an index" } }
-{ $description "Finds the length of the first grapheme of the string. This can be used repeatedly to efficiently traverse the graphemes of the string, using slices." } ;
+{ $values { "entire-str" string } { "start" "an index" } { "i" "a length" } }
+{ $description "Finds the length of the first grapheme of the string starting at " { $snippet "start" } ". This can be used repeatedly to efficiently traverse the graphemes of the string, using slices." } ;
 
 HELP: last-grapheme
 { $values { "str" string } { "i" "an index" } }
@@ -33,7 +33,7 @@ HELP: last-grapheme
 
 HELP: first-grapheme-from
 { $values { "start" "an index" } { "str" string } { "i" "an index" } }
-{ $description "Finds the length of the first grapheme of the string, starting from the given index. This can be used repeatedly to efficiently traverse the graphemes of the string, using slices." } ;
+{ $description "Finds the end index of the first grapheme of the string starting from the given index." } ;
 
 HELP: last-grapheme-from
 { $values { "end" "an index" } { "str" string } { "i" "an index" } }
