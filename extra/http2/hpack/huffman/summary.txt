@@ -1,0 +1,1 @@
+HPACK static Huffman coding table

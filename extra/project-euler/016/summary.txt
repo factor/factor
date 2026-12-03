@@ -1,0 +1,1 @@
+Project Euler problem 16: power digit sum

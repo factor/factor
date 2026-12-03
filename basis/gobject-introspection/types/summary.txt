@@ -1,0 +1,1 @@
+Type metadata and predicates for GObjectIntrospection

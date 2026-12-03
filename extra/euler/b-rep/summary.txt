@@ -1,0 +1,1 @@
+Half-edge boundary representation data structure

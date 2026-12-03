@@ -1,0 +1,1 @@
+Double-space checker for documentation files

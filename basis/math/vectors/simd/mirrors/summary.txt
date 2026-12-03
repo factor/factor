@@ -1,0 +1,1 @@
+Namespace for SIMD vector mirrors

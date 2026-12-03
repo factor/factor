@@ -1,0 +1,1 @@
+Periodic timer callback execution benchmark

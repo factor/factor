@@ -1,0 +1,1 @@
+Project Euler problem 24: lexicographic permutations

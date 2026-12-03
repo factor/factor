@@ -1,0 +1,1 @@
+Project Euler problem 87 solution: prime power triples

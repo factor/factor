@@ -1,0 +1,1 @@
+UI pane text output stream benchmark

@@ -1,0 +1,1 @@
+Formatter for Factor USING: vocabulary lists

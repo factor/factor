@@ -1,0 +1,1 @@
+GIR XML loader for GObjectIntrospection

@@ -1,0 +1,1 @@
+Login permit persistence for Furnace sessions

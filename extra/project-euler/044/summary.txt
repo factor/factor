@@ -1,0 +1,1 @@
+Project Euler problem 44: pentagonal numbers

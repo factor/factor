@@ -1,0 +1,1 @@
+CoreFoundation dictionary wrapper

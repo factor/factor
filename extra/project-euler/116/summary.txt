@@ -1,0 +1,1 @@
+Project Euler problem 116 solution: single-color tiling

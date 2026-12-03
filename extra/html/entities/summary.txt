@@ -1,0 +1,1 @@
+HTML entity escaping and character references

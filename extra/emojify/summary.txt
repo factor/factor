@@ -1,0 +1,1 @@
+Emoji shortcode to Unicode converter

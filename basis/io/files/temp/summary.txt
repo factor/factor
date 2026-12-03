@@ -1,0 +1,1 @@
+Temporary and cache file directories

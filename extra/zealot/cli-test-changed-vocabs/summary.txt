@@ -1,0 +1,1 @@
+CLI tool for testing changed vocabularies

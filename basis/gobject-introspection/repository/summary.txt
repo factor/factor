@@ -1,0 +1,1 @@
+Repository data structures for GObjectIntrospection

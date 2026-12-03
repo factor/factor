@@ -1,0 +1,1 @@
+Configurable retry and wait strategies

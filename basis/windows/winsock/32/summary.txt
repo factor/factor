@@ -1,0 +1,1 @@
+32-bit Windows Winsock structure definitions

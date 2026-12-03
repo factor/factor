@@ -1,0 +1,1 @@
+Polymorphic sequence first dispatch benchmark

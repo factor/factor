@@ -1,0 +1,1 @@
+macOS stat64 structure and FFI bindings

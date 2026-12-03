@@ -1,0 +1,1 @@
+Project Euler problem 26: reciprocal cycles

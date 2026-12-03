@@ -1,0 +1,1 @@
+Example instruments and playback for sound synthesis

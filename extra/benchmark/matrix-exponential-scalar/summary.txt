@@ -1,0 +1,1 @@
+Scalar matrix exponential benchmark

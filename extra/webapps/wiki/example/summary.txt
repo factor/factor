@@ -1,0 +1,1 @@
+Example database initialization for wiki web app

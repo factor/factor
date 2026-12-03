@@ -1,0 +1,1 @@
+Mason web application counter increment endpoint

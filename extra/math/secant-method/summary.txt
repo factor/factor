@@ -1,0 +1,1 @@
+Secant method for root approximation

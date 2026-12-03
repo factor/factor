@@ -1,0 +1,1 @@
+Generic dispatch benchmark across built-in classes

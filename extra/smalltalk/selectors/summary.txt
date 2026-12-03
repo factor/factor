@@ -1,0 +1,1 @@
+Smalltalk message selector generic words and syntax

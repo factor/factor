@@ -1,0 +1,1 @@
+Hexadecimal string validation and byte conversion

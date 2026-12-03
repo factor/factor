@@ -1,0 +1,1 @@
+Generic word test vocabulary for tools.coverage

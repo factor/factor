@@ -1,0 +1,1 @@
+Unix signal error reporting

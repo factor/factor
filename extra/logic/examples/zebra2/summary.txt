@@ -1,0 +1,1 @@
+Zebra puzzle example using logic programming

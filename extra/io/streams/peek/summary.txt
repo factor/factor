@@ -1,0 +1,1 @@
+Stream wrapper with lookahead peeking

@@ -1,0 +1,1 @@
+Image rotation by multiples of 90 degrees

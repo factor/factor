@@ -1,0 +1,1 @@
+OpenAL audio buffer types for sound synthesis

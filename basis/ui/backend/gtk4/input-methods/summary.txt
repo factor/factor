@@ -1,0 +1,1 @@
+GTK 4 input method protocol for UI gadgets

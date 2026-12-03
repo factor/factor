@@ -1,0 +1,1 @@
+CouchDB authentication provider for Furnace

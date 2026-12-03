@@ -1,0 +1,1 @@
+FFI binding to Zstandard compression library

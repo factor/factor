@@ -1,0 +1,1 @@
+Empty recursive fixnum loop benchmark

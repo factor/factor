@@ -1,0 +1,1 @@
+macOS Launch Services and UTI binding

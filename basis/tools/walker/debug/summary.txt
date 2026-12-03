@@ -1,0 +1,1 @@
+Debugging and testing helper for code walker

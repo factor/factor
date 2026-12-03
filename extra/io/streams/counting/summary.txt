@@ -1,0 +1,1 @@
+Stream wrapper counting read and written elements

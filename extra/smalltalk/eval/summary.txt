@@ -1,0 +1,1 @@
+Smalltalk code string and file evaluator

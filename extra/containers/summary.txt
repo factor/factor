@@ -1,0 +1,1 @@
+Generic collection container protocol

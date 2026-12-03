@@ -1,0 +1,1 @@
+Memoized word lookup benchmark

@@ -1,0 +1,1 @@
+Project Euler problem 29: distinct powers

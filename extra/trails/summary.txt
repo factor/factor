@@ -1,0 +1,1 @@
+Mouse trail drawing demo gadget

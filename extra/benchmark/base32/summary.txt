@@ -1,0 +1,1 @@
+Base32 encoding and decoding benchmark

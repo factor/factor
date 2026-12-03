@@ -1,0 +1,1 @@
+Functor for defining typed growable vectors

@@ -1,0 +1,1 @@
+Base implementation for wrapped hash sets

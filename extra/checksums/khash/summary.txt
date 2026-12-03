@@ -1,0 +1,1 @@
+KHash 64-bit checksum implementation

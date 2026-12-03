@@ -1,0 +1,1 @@
+Smalltalk standard library selectors and methods

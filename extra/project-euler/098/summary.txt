@@ -1,0 +1,1 @@
+Project Euler problem 98 solution: square anagram word pairs

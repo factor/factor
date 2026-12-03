@@ -1,0 +1,1 @@
+Scaling and autoscaling image viewer gadgets

@@ -1,0 +1,1 @@
+SIMD float-4 vector normalization benchmark

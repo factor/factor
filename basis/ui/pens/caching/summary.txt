@@ -1,0 +1,1 @@
+Caching pen base class for UI gadgets

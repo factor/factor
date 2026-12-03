@@ -1,0 +1,1 @@
+Dummy test vocabulary for tools.coverage

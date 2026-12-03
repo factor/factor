@@ -1,0 +1,1 @@
+Project Euler problem 72: counting reduced proper fractions

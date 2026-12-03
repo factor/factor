@@ -1,0 +1,1 @@
+Activation and softmax functions for machine learning

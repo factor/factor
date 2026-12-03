@@ -1,0 +1,1 @@
+Lint checks for Factor documentation

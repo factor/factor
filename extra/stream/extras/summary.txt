@@ -1,0 +1,1 @@
+Stream output words with automatic flushing

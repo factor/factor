@@ -1,0 +1,1 @@
+IRC bot for reporting Git commits

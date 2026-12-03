@@ -1,0 +1,1 @@
+macOS password database entry support

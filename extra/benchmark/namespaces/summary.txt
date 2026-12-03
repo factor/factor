@@ -1,0 +1,1 @@
+Namespace variable binding and lookup benchmark

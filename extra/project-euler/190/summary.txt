@@ -1,0 +1,1 @@
+Project Euler problem 190 solution: maximizing weighted products

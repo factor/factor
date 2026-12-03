@@ -1,0 +1,1 @@
+Restaging bootstrap images for deployment

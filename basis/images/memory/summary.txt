@@ -1,0 +1,1 @@
+In-memory bitmap image construction

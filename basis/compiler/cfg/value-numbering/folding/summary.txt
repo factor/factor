@@ -1,0 +1,1 @@
+Constant folding for value numbering

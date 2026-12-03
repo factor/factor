@@ -1,0 +1,1 @@
+Hash sets where elements are compared with sequence=

@@ -1,0 +1,1 @@
+Unique-digit integer counting benchmark

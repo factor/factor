@@ -1,0 +1,1 @@
+Native application bundle lookup for macOS

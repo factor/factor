@@ -1,0 +1,1 @@
+Color preference validation oracle for chordal allocation

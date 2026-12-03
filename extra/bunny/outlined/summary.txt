@@ -1,0 +1,1 @@
+Outlined cel-shaded Stanford Bunny OpenGL renderer

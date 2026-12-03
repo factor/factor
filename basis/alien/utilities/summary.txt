@@ -1,0 +1,1 @@
+Alien pointer and string array utilities

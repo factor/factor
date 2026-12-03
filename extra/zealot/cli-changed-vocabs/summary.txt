@@ -1,0 +1,1 @@
+CLI tool listing changed vocabularies to test

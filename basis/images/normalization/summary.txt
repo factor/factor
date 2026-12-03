@@ -1,0 +1,1 @@
+Bitmap image pixel format normalization

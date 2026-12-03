@@ -1,0 +1,1 @@
+Typed namespace variable getters and setters

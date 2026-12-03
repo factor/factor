@@ -1,0 +1,1 @@
+Stream wrapper copying reads to an output stream

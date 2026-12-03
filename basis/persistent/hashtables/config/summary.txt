@@ -1,0 +1,1 @@
+Configuration constants for persistent hashtables

@@ -1,0 +1,1 @@
+SIMD-accelerated spectral norm calculation benchmark

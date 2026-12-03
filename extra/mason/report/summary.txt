@@ -1,0 +1,1 @@
+HTML build report generation for Mason

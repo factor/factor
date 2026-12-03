@@ -1,0 +1,1 @@
+Base definitions for IRC client framework

@@ -1,0 +1,1 @@
+Project Euler problem 30: digit fifth powers

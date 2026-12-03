@@ -1,0 +1,1 @@
+Project Euler problem 102 solution: triangle origin containment

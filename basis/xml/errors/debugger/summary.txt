@@ -1,0 +1,1 @@
+Debugger formatting for XML parsing errors

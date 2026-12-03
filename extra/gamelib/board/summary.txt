@@ -1,0 +1,1 @@
+Grid board abstraction for 2D games

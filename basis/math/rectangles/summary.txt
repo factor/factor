@@ -1,0 +1,1 @@
+Rectangle geometry type and operations

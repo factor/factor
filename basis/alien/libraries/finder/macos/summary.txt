@@ -1,0 +1,1 @@
+macOS native library and framework finder

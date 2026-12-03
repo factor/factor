@@ -1,0 +1,1 @@
+GTK 4 input method support for editor gadgets

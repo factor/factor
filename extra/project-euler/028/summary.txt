@@ -1,0 +1,1 @@
+Project Euler problem 28: number spiral diagonals

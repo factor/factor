@@ -1,0 +1,1 @@
+TGA image format support

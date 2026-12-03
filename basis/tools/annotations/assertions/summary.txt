@@ -1,0 +1,1 @@
+Annotation-based assertions for unsafe words

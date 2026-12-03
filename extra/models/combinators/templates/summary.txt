@@ -1,0 +1,1 @@
+Functor templates for model combinators
