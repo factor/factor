@@ -53,3 +53,13 @@ HELP: peg-replace
 } ;
 
 { peg-search peg-replace } related-words
+
+ARTICLE: "peg.search" "PEG-based search and replace"
+"The " { $vocab-link "peg.search" } " vocabulary provides search and text replacement operations driven by parsing expression grammars."
+{ $subsections
+    tree-write
+    peg-search
+    peg-replace
+} ;
+
+ABOUT: "peg.search"

@@ -15,3 +15,5 @@ HELP: enable-cgi
 ARTICLE: "http.server.cgi" "Serving CGI scripts"
 "The " { $vocab-link "http.server.cgi" } " implements CGI support. It is used in conjunction with a " { $link <static> } " responder."
 { $subsections enable-cgi } ;
+
+ABOUT: "http.server.cgi"

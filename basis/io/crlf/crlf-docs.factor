@@ -23,3 +23,15 @@ HELP: with-crlf-stream
 { $description "Substitutes the current " { $link output-stream } " with a wrapper that outputs CR followed by LF for every " { $link stream-nl } " call (words like " { $link print } " and " { $link nl } " use that internally)." } ;
 
 { crlf>lf lf>crlf } related-words
+
+ARTICLE: "io.crlf" "CRLF line ending stream utilities"
+"The " { $vocab-link "io.crlf" } " vocabulary provides words and stream wrappers for reading, writing, and converting CRLF line endings."
+{ $subsections
+    crlf
+    read-crlf
+    read-?crlf
+    use-crlf-stream
+    with-crlf-stream
+} ;
+
+ABOUT: "io.crlf"

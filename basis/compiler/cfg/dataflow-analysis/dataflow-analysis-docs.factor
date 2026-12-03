@@ -1,5 +1,6 @@
 USING: classes compiler.cfg compiler.cfg.dataflow-analysis
 compiler.cfg.dataflow-analysis.private help.markup help.syntax sequences ;
+IN: compiler.cfg.dataflow-analysis
 
 HELP: predecessors
 { $values { "bb" basic-block } { "dfa" "a dataflow analysis symbol" } { "seq" sequence } }
@@ -47,3 +48,8 @@ HELP: BACKWARD-ANALYSIS:
 { $syntax "BACKWARD-ANALYSIS: word" }
 { $values { "word" "name of the compiler pass" } }
 { $description "Syntax word for defining a backward analysis compiler pass." } ;
+
+ARTICLE: "compiler.cfg.dataflow-analysis" "CFG generic dataflow analysis framework"
+"The " { $vocab-link "compiler.cfg.dataflow-analysis" } " vocabulary provides a generic worklist-based framework and syntax for defining forward and backward dataflow analyses over the CFG." ;
+
+ABOUT: "compiler.cfg.dataflow-analysis"

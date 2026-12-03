@@ -24,3 +24,13 @@ HELP: highlight.
 { $description
     "Highlight and print code from the specified " { $link word } " or path (with a mode determined using the file extension)."
 } ;
+
+ARTICLE: "xmode.highlight" "Xmode syntax highlighting tool"
+"The " { $vocab-link "xmode.highlight" } " vocabulary provides syntax highlighting utilities and default token style definitions using xmode catalog and marker vocabularies."
+{ $subsections
+    highlight-tokens
+    highlight-lines
+    highlight.
+} ;
+
+ABOUT: "xmode.highlight"

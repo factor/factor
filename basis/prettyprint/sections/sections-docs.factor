@@ -213,3 +213,59 @@ HELP: do-pprint
 HELP: with-pprint
 { $values { "obj" object } { "quot" quotation } }
 { $description "Sets up the prettyprinter and calls the quotation in a new scope. The quotation should add sections to the top-level block. When the quotation returns, the top-level block is printed to " { $link output-stream } "." } ;
+
+ARTICLE: "prettyprint.sections" "Prettyprinter section formatting and layout"
+"The " { $vocab-link "prettyprint.sections" } " vocabulary implements section layout, indentation, line breaking, and vocabulary tracking for the Factor prettyprinter."
+{ $subsections
+    position
+    recursion-check
+    line-limit?
+    do-indent
+    fresh-line
+    soft
+    hard
+    section-fits?
+    short-section
+    long-section
+    indent-section?
+    unindent-first-line?
+    newline-after?
+    short-section?
+    section
+    new-section
+    <indent
+    indent>
+    <fresh-line
+    fresh-line>
+    <long-section
+    long-section>
+    pprint-section
+    line-break
+    block
+    pprinter-block
+    add-section
+    start-group
+    end-group
+    advance
+    save-end-position
+    pprint-sections
+    do-break
+    empty-block?
+    unless-empty-block
+    (<block)
+    <block
+    <text>
+    text
+    styled-text
+    inset
+    <inset
+    flow
+    <flow
+    colon
+    <colon
+    block>
+    do-pprint
+    with-pprint
+} ;
+
+ABOUT: "prettyprint.sections"

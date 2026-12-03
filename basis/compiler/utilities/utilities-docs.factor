@@ -15,3 +15,12 @@ HELP: pad-tail-shorter
   { "seq2'" sequence }
 }
 { $description "Pads the tail of the shorter sequence so that both sequences have the same length." } ;
+
+ARTICLE: "compiler.utilities" "High-level IR optimization utilities"
+"The " { $vocab-link "compiler.utilities" } " vocabulary provides sequence flattening, padding, association list extremum, and path-compression utilities used by high-level compiler IR passes."
+{ $subsections
+    compress-path
+    pad-tail-shorter
+} ;
+
+ABOUT: "compiler.utilities"

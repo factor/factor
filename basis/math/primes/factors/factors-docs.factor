@@ -25,3 +25,15 @@ HELP: totient
 HELP: divisors
 { $values { "n" "a positive integer" } { "seq" sequence } }
 { $description { "Return the ordered list of divisors of " { $snippet "n" } ", including 1 and " { $snippet "n" } "." } } ;
+
+ARTICLE: "math.primes.factors" "Prime factorization and divisor utilities"
+"The " { $vocab-link "math.primes.factors" } " vocabulary computes prime factorizations, Euler totients, and divisors using Pollard rho Brent factorization."
+{ $subsections
+    factors
+    group-factors
+    unique-factors
+    totient
+    divisors
+} ;
+
+ABOUT: "math.primes.factors"

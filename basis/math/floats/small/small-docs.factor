@@ -16,3 +16,5 @@ HELP: float>bfloat-bits
 HELP: bfloat-bits>float
 { $values { "bits" integer } { "x" float } }
 { $description "Decodes the low 16 bits as BF16. Finite values are exact; NaNs become a canonical quiet NaN." } ;
+
+ABOUT: "small-float-memory-types"

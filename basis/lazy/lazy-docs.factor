@@ -18,3 +18,13 @@ HELP: LAZY:
 { $examples
   { $example "USING: arrays lazy sequences prettyprint ;" "IN: scratchpad" "LAZY: zeroes ( -- pair ) 0 zeroes 2array ;" "zeroes force second force first ." "0" }
 } ;
+
+ARTICLE: "lazy" "Lazy thunk evaluation primitives"
+"The " { $vocab-link "lazy" } " vocabulary implements memoized lazy thunks with forced evaluation, error caching, and the LAZY: defining syntax."
+{ $subsections
+    <lazy>
+    force
+    POSTPONE: LAZY:
+} ;
+
+ABOUT: "lazy"

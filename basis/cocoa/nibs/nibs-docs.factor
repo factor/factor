@@ -14,3 +14,13 @@ HELP: nib-objects
 { $values { "anNSNib" "an instance of NSNib" } { "objects/f" { $maybe sequence } } }
 { $description "Instantiates the top-level objects of the " { $snippet ".nib" } " file loaded by anNSNib. First create an NSNib instance using " { $link nib-named } "." }
 { $see-also nib-named } ;
+
+ARTICLE: "cocoa.nibs" "Cocoa nib loading utilities"
+"The " { $vocab-link "cocoa.nibs" } " vocabulary provides helper words for loading Cocoa NSNib resources and extracting their top-level objects."
+{ $subsections
+    load-nib
+    nib-named
+    nib-objects
+} ;
+
+ABOUT: "cocoa.nibs"

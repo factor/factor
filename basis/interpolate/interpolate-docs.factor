@@ -34,3 +34,12 @@ HELP: interpolate>string
 { $notes "Stack arguments are numbered from the top of the stack, or provided anonymously by order of arguments." } ;
 
 { interpolate interpolate>string } related-words
+
+ARTICLE: "interpolate" "String variable interpolation utilities"
+"The " { $vocab-link "interpolate" } " vocabulary supports interpolating named, stack, and anonymous variables with optional formatting directives into strings."
+{ $subsections
+    interpolate
+    interpolate>string
+} ;
+
+ABOUT: "interpolate"

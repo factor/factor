@@ -54,3 +54,19 @@ HELP: maybe-handshake
 { $values
   { "ssl-handle" ssl-handle }
 } { $description "Performs SSL handshaking (using " { $link SSL_accept } ") if the handle isn't connected. Then sets its state to connected." } ;
+
+ARTICLE: "io.sockets.secure.openssl" "OpenSSL backend for secure sockets"
+"The " { $vocab-link "io.sockets.secure.openssl" } " vocabulary implements the OpenSSL TLS backend for secure sockets, including handshakes, I/O operations, and certificate verification."
+{ $subsections
+    subject-name
+    subject-names-match?
+    alternative-dns-names
+    certificate-matches?
+    do-ssl-connect
+    do-ssl-read
+    do-ssl-write
+    check-ssl-error
+    maybe-handshake
+} ;
+
+ABOUT: "io.sockets.secure.openssl"

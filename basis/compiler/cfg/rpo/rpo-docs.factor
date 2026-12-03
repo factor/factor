@@ -31,3 +31,16 @@ HELP: simple-analysis
 HELP: simple-optimization
 { $values { "cfg" cfg } { "quot" quotation } }
 { $description "Runs a quotation that optimizes each " { $link basic-block } " in the cfg, excluding the kill blocks. The quotation takes the blocks instruction sequence and returns them back in optimized form. The blocks are iterated in " { $link reverse-post-order } "." } ;
+
+ARTICLE: "compiler.cfg.rpo" "CFG reverse post-order traversal utilities"
+"The " { $vocab-link "compiler.cfg.rpo" } " vocabulary computes post-order and reverse post-order block traversals and provides iteration helpers for CFG analyses and optimizations."
+{ $subsections
+    number-blocks
+    post-order
+    each-basic-block
+    optimize-basic-block
+    simple-analysis
+    simple-optimization
+} ;
+
+ABOUT: "compiler.cfg.rpo"

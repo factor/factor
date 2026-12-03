@@ -51,3 +51,5 @@ $nl
   try-eliminate-copies
   try-eliminate-copy
 } ;
+
+ABOUT: "compiler.cfg.ssa.destruction.coalescing"

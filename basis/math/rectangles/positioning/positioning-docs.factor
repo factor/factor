@@ -11,3 +11,11 @@ HELP: popup-rect
   }
   "For example, when displaying a menu, " { $snippet "visible-rect" } " is a single point at the mouse location, and when displaying a completion popup, " { $snippet "visible-rect" } " contains the bounds of the text element being completed."
 } ;
+
+ARTICLE: "math.rectangles.positioning" "Popup and menu rectangle positioning"
+"The " { $vocab-link "math.rectangles.positioning" } " vocabulary computes screen-aware positions and dimensions for popup rectangles and menus relative to visible bounds."
+{ $subsections
+    popup-rect
+} ;
+
+ABOUT: "math.rectangles.positioning"

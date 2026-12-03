@@ -19,3 +19,13 @@ HELP: polygon-circle
 { $code "USING: sequences math.vectors ui.gadgets.grids ui.gadgets.panes ui.theme ;
          9 <iota> 3 v+n [ 20 polygon-circle details-color swap <polygon-gadget> ] map
          1array <grid> gadget." } ;
+
+ARTICLE: "ui.pens.polygon" "Polygon drawing UI pen"
+"The " { $vocab-link "ui.pens.polygon" } " vocabulary implements UI pens for drawing closed polygon interiors and boundaries."
+{ $subsections
+    polygon
+    <polygon>
+    polygon-circle
+} ;
+
+ABOUT: "ui.pens.polygon"

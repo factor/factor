@@ -10,3 +10,11 @@ HELP: (simd-select)
     "9.0"
   }
 } ;
+
+ARTICLE: "math.vectors.simd.intrinsics-vocab" "Low-level SIMD vector intrinsics"
+"The " { $vocab-link "math.vectors.simd.intrinsics" } " vocabulary defines low-level SIMD vector intrinsic operations and lane-wise helper semantics for compiler backends."
+{ $subsections
+    (simd-select)
+} ;
+
+ABOUT: "math.vectors.simd.intrinsics-vocab"

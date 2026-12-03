@@ -217,3 +217,31 @@ HELP: PEG:
     " If the input is not fully consumed, the word throws an exception." } ;
 
 { POSTPONE: PARTIAL-PEG: POSTPONE: PEG: } related-words
+
+ARTICLE: "peg" "Parsing expression grammar packrat parser"
+"The " { $vocab-link "peg" } " vocabulary implements a parsing expression grammar combinator library and packrat parser generator."
+{ $subsections
+    parse
+    parse-fully
+    token
+    satisfy
+    range
+    seq
+    choice
+    repeat0
+    repeat1
+    optional
+    optional*
+    semantic
+    ensure
+    ensure-not
+    action
+    sp
+    hide
+    delay
+    box
+    POSTPONE: PARTIAL-PEG:
+    POSTPONE: PEG:
+} ;
+
+ABOUT: "peg"

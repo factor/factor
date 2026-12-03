@@ -19,3 +19,13 @@ HELP: #>r,
 HELP: #drop,
 { $values { "values" sequence } }
 { $description "Outputs a " { $link #shuffle } " instruction which drops one or more values from the data stack." } ;
+
+ARTICLE: "stack-checker.visitor" "Stack checker node visitor protocol"
+"The " { $vocab-link "stack-checker.visitor" } " vocabulary defines the node visitor protocol and hook words used by the stack checker to emit operations."
+{ $subsections
+    stack-visitor
+    #>r,
+    #drop,
+} ;
+
+ABOUT: "stack-checker.visitor"

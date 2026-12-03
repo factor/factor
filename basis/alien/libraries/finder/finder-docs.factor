@@ -22,3 +22,12 @@ HELP: find-library
   }
   "Note the parse time evaluation with " { $link POSTPONE: << } "."
 } ;
+
+ARTICLE: "alien.libraries.finder" "Native shared library finder"
+"The " { $vocab-link "alien.libraries.finder" } " vocabulary provides words for locating native shared libraries across operating systems."
+{ $subsections
+    find-library*
+    find-library
+} ;
+
+ABOUT: "alien.libraries.finder"

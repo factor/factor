@@ -12,3 +12,11 @@ HELP: save-graphic-image
     "\"/tmp/hello.jpg\" save-graphic-image"
   }
 } ;
+
+ARTICLE: "images.loader" "Bitmap image file loading dispatch"
+"The " { $vocab-link "images.loader" } " vocabulary provides a registry and generic interface for loading and saving bitmap images by file extension."
+{ $subsections
+    save-graphic-image
+} ;
+
+ABOUT: "images.loader"

@@ -11,3 +11,13 @@ HELP: disabled-arm64-features
 HELP: arm64-kernel-requirements
 { $values { "word" word } { "features" sequence } }
 { $description "Returns a kernel's required-arm64-features metadata, or an empty sequence for an unannotated word. Optional kernels are private and are reached through runtime-checked public operations." } ;
+
+ARTICLE: "cpu.arm.64.features" "ARM64 runtime CPU feature detection"
+"The " { $vocab-link "cpu.arm.64.features" } " vocabulary provides runtime detection and querying of optional ARM64 CPU features and kernel feature requirements."
+{ $subsections
+    arm64-features
+    disabled-arm64-features
+    arm64-kernel-requirements
+} ;
+
+ABOUT: "cpu.arm.64.features"

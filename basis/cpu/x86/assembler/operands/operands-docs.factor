@@ -40,3 +40,5 @@ ARTICLE: "cpu.x86.assembler.operands" "CPU x86 registers and memory operands"
   n-bit-version-of
   native-version-of
 } ;
+
+ABOUT: "cpu.x86.assembler.operands"

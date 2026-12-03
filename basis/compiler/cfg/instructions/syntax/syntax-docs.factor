@@ -32,3 +32,11 @@ HELP: parse-insn-slot-specs
 { $examples
   { $example $[ parse-insn-slot-specs-code parse-insn-slot-specs-result ] }
 } ;
+
+ARTICLE: "compiler.cfg.instructions.syntax" "CFG instruction definition syntax"
+"The " { $vocab-link "compiler.cfg.instructions.syntax" } " vocabulary provides slot specification parsing words for defining CFG compiler instructions and their operand representations."
+{ $subsections
+    parse-insn-slot-specs
+} ;
+
+ABOUT: "compiler.cfg.instructions.syntax"

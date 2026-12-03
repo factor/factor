@@ -16,3 +16,14 @@ HELP: nodes>quot
 { $description "Builds a diagnostic quotation from tree IR. Consecutive data-stack shuffles are displayed by their combined effect, eliminating redundant sequences such as " { $snippet "rot -rot swap swap" } ". Calls, literals and retain-stack transfers separate these groups."
 $nl
 "The result is a debugging view and can contain symbolic operations which are not executable Factor code. Composing shuffles for this view does not modify the supplied IR." } ;
+
+ARTICLE: "compiler.tree.debugger" "High-level optimizer tree IR debugger"
+"The " { $vocab-link "compiler.tree.debugger" } " vocabulary provides debugging utilities for converting high-level tree IR nodes back into readable quotations and inspecting optimizer passes."
+{ $subsections
+    >R
+    R>
+    #>r?
+    nodes>quot
+} ;
+
+ABOUT: "compiler.tree.debugger"

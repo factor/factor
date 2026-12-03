@@ -221,3 +221,5 @@ $nl
   unqueue-graft
 }
 { $see-also "models" } ;
+
+ABOUT: "ui-control-impl"

@@ -10,3 +10,11 @@ $nl
 "Otherwise, if the transform output a new quotation, the quotation replaces the word's call site." }
 { $examples "The " { $link cond } " word compiles to efficient code because it is transformed using " { $link cond>quot } ":"
 { $code "\\ cond [ cond>quot ] 1 define-transform" } } ;
+
+ARTICLE: "stack-checker.transforms" "Compile-time code transformation support"
+"The " { $vocab-link "stack-checker.transforms" } " vocabulary provides support for defining and applying compile-time code transformations during stack effect checking."
+{ $subsections
+    define-transform
+} ;
+
+ABOUT: "stack-checker.transforms"

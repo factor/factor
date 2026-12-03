@@ -22,3 +22,5 @@ $nl
     "    <t:button t:action=\"$realm/register\">Register</t:button>"
     "</t:if>"
 } ;
+
+ABOUT: "furnace.auth.features.registration"

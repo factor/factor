@@ -12,3 +12,13 @@ HELP: CF>string
 HELP: CF>string-array
 { $values { "alien" "a " { $snippet "CFArray" } " of " { $snippet "CFString" } " instances" } { "seq" string } }
 { $description "Creates an array of Factor strings from a " { $snippet "CFArray" } " of " { $snippet "CFString" } "s." } ;
+
+ARTICLE: "core-foundation.strings" "Core Foundation string wrapper"
+"The " { $vocab-link "core-foundation.strings" } " vocabulary provides FFI bindings, encoding constants, and conversion words for the Core Foundation CFString type."
+{ $subsections
+    <CFString>
+    CF>string
+    CF>string-array
+} ;
+
+ABOUT: "core-foundation.strings"

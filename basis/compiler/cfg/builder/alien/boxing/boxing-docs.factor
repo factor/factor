@@ -39,3 +39,13 @@ HELP: box-return
 HELP: flatten-c-type
 { $values { "c-type" abstract-c-type } { "pairs" sequence } }
 { $description "pairs have shape { rep on-stack? f }" } ;
+
+ARTICLE: "compiler.cfg.builder.alien.boxing" "CFG alien value boxing and flattening"
+"The " { $vocab-link "compiler.cfg.builder.alien.boxing" } " vocabulary implements C type flattening and alien value boxing for FFI calls and returns in CFG construction."
+{ $subsections
+    box
+    box-return
+    flatten-c-type
+} ;
+
+ABOUT: "compiler.cfg.builder.alien.boxing"

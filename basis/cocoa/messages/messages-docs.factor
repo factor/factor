@@ -37,3 +37,18 @@ HELP: import-objc-class
 HELP: root-class
 { $values { "class" alien } { "root" alien } }
 { $description "Outputs the class at the root of the inheritance hierarchy for " { $snippet "class" } ". In most cases this will be the " { $snippet "NSObject" } " class." } ;
+
+ARTICLE: "cocoa.messages" "Objective-C message sending support"
+"The " { $vocab-link "cocoa.messages" } " vocabulary provides runtime support, type conversion, and stub generation for sending messages to Objective-C classes and instances."
+{ $subsections
+    send
+    super-send
+    objc-class
+    objc-meta-class
+    objc>alien-types
+    alien>objc-types
+    import-objc-class
+    root-class
+} ;
+
+ABOUT: "cocoa.messages"

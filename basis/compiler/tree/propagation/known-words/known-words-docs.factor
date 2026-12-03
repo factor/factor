@@ -36,3 +36,14 @@ HELP: fits-in-fixnum?
     "f"
   }
 } ;
+
+ARTICLE: "compiler.tree.propagation.known-words" "Type propagation rules for known words"
+"The " { $vocab-link "compiler.tree.propagation.known-words" } " vocabulary defines type, interval, and input-class propagation rules for arithmetic, bitwise, and other known library words."
+{ $subsections
+    binary-op-class
+    unary-op-class
+    number-valued
+    fits-in-fixnum?
+} ;
+
+ABOUT: "compiler.tree.propagation.known-words"

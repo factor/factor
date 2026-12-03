@@ -70,3 +70,12 @@ ARTICLE: "days" "Day names in English"
     day-name
     day-names
 } ;
+
+ARTICLE: "calendar.english" "English calendar month and day names"
+"The " { $vocab-link "calendar.english" } " vocabulary provides English names and abbreviations for months and days of the week."
+{ $subsections
+    "months"
+    "days"
+} ;
+
+ABOUT: "calendar.english"

@@ -168,3 +168,12 @@ $nl
 { $subsection define-enum }
 "Conversions between enums and integers:"
 { $subsections enum>number number>enum } ;
+
+ARTICLE: "alien.syntax" "C library interface parsing words"
+"The " { $vocab-link "alien.syntax" } " vocabulary defines parsing words for declaring C libraries, functions, callbacks, types, enums, and alien pointers."
+{ $subsections
+    "syntax-aliens"
+    "alien.enums"
+} ;
+
+ABOUT: "alien.syntax"

@@ -50,3 +50,11 @@ HELP: base16-theme
                    "tomorrow"
                    "twilight" }
 } ;
+
+ARTICLE: "ui.theme.base16" "Base16 UI color themes"
+"The " { $vocab-link "ui.theme.base16" } " vocabulary provides base16 UI color theme support by loading palette files and mapping base16 colors to theme slots."
+{ $subsections
+    base16-theme
+} ;
+
+ABOUT: "ui.theme.base16"

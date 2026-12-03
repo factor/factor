@@ -32,3 +32,5 @@ HELP: encode
 "B{ 230 136 145 231 136 177 228 189 160 }"
     }
 } ;
+
+ABOUT: "io.encodings.string"

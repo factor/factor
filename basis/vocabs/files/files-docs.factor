@@ -53,3 +53,14 @@ HELP: vocab-tests
     ]
   }
 } ;
+
+ARTICLE: "vocabs.files" "Vocabulary file listing utilities"
+"The " { $vocab-link "vocabs.files" } " vocabulary provides words for locating and listing the source, documentation, and test files belonging to a vocabulary."
+{ $subsections
+    vocab-tests-path
+    vocab-tests-dir
+    vocab-files
+    vocab-tests
+} ;
+
+ABOUT: "vocabs.files"

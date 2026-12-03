@@ -8,3 +8,12 @@ HELP: inline-recursive-word
 HELP: prepare-stack
 { $values { "word" word } { "enter-in" sequence } { "enter-out" sequence } }
 { $description "Called when an inline recursive word is compiled." } ;
+
+ARTICLE: "stack-checker.inlining" "Stack effect inference for inline words"
+"The " { $vocab-link "stack-checker.inlining" } " vocabulary handles stack effect inference for inline words and inline recursive words in the stack checker."
+{ $subsections
+    inline-recursive-word
+    prepare-stack
+} ;
+
+ABOUT: "stack-checker.inlining"

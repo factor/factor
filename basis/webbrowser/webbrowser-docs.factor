@@ -15,3 +15,12 @@ HELP: open-url
 { $description
     "Open a specified url in the default web browser."
 } ;
+
+ARTICLE: "webbrowser" "Web browser URL launcher"
+"The " { $vocab-link "webbrowser" } " vocabulary provides cross-platform words, UI operations, and a main entry point for opening URLs and pathnames in a web browser."
+{ $subsections
+    open-item
+    open-url
+} ;
+
+ABOUT: "webbrowser"

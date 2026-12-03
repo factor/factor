@@ -132,3 +132,12 @@ ARTICLE: "furnace.misc" "Miscellaneous Furnace features"
     client-state
     user-agent
 } ;
+
+ARTICLE: "furnace.utilities" "Furnace web framework utility words"
+"The " { $vocab-link "furnace.utilities" } " vocabulary provides miscellaneous helper words for URL and query manipulation, responder traversal, path resolution, and form handling in Furnace."
+{ $subsections
+    "furnace.extension-points"
+    "furnace.misc"
+} ;
+
+ABOUT: "furnace.utilities"

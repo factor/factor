@@ -25,3 +25,13 @@ HELP: gc-info
     { "return-address-count" "Number of gc callsites." }
   }
 } ;
+
+ARTICLE: "vm" "C VM structure layouts"
+"The " { $vocab-link "vm" } " vocabulary defines C struct layouts for Factor VM structures such as segments, contexts, zones, gc-info, and vm."
+{ $subsections
+    zone
+    vm
+    gc-info
+} ;
+
+ABOUT: "vm"

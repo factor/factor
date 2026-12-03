@@ -11,3 +11,11 @@ HELP: tokenize
         { { $snippet "\"foo bar\"" } " - quoted token" }
     }
 } ;
+
+ARTICLE: "simple-tokenizer" "Simple shell-style string tokenizer"
+"The " { $vocab-link "simple-tokenizer" } " vocabulary defines an EBNF-based tokenizer for splitting strings into whitespace-separated arguments with quote and escape handling."
+{ $subsections
+    tokenize
+} ;
+
+ABOUT: "simple-tokenizer"

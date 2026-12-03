@@ -38,3 +38,14 @@ ARTICLE: "browsing-help" "Browsing documentation"
   { $code "\\ + help" }
   { $code "\"io.files\" about" }
 } ;
+
+ARTICLE: "help.vocabs" "Vocabulary documentation browsing words"
+"The " { $vocab-link "help.vocabs" } " vocabulary provides words for browsing vocabularies and displaying vocabulary summaries and word listings in the help system."
+{ $subsections
+    "vocab-tags"
+    "vocab-authors"
+    "vocab-index"
+    "browsing-help"
+} ;
+
+ABOUT: "help.vocabs"

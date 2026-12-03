@@ -10,3 +10,12 @@ HELP: |CFRelease
 { $description "Marks the given Core Foundation object for release via " { $link CFRelease } " in the event of an error at the end of the enclosing " { $link with-destructors } " scope." } ;
 
 { CFRelease |CFRelease &CFRelease } related-words
+
+ARTICLE: "core-foundation" "CoreFoundation macOS FFI bindings"
+"The " { $vocab-link "core-foundation" } " vocabulary provides FFI type definitions, constants, structs, and memory-management helpers for the macOS CoreFoundation framework."
+{ $subsections
+    &CFRelease
+    |CFRelease
+} ;
+
+ABOUT: "core-foundation"

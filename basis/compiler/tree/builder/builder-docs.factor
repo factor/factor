@@ -27,3 +27,12 @@ HELP: build-sub-tree
     ]
   }
 } ;
+
+ARTICLE: "compiler.tree.builder" "High-level tree IR construction"
+"The " { $vocab-link "compiler.tree.builder" } " vocabulary constructs the compiler high-level tree IR from quotations and word definitions using stack effect inference."
+{ $subsections
+    build-tree
+    build-sub-tree
+} ;
+
+ABOUT: "compiler.tree.builder"

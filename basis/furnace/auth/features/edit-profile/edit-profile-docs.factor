@@ -22,3 +22,5 @@ $nl
     "    <t:button t:action=\"$realm/edit-profile\">Edit profile</t:button>"
     "</t:if>"
 } ;
+
+ABOUT: "furnace.auth.features.edit-profile"

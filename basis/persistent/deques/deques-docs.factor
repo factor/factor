@@ -60,3 +60,5 @@ HELP: pop-front
 HELP: pop-back
 { $values { "deque" object } { "item" object } { "newdeque" deque } }
 { $description "Creates a new deque with the backmost item removed. This takes amortized constant time with single-threaded access." } ;
+
+ABOUT: "persistent.deques"

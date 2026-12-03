@@ -18,3 +18,5 @@ HELP: with-html-entities
 { $values { "quot" "a quotation ( -- )" } }
 { $description "Calls the given quotation using HTML entity values." }
 { $see-also html-entities with-entities } ;
+
+ABOUT: "xml.entities.html"

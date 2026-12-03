@@ -10,3 +10,11 @@ HELP: switch-theme
     "To switch to a " { $link dark-theme } ":"
     { $code "USING: ui.theme ui.theme.switching ;" "dark-theme switch-theme" }
 } ;
+
+ARTICLE: "ui.theme.switching" "UI theme switching mechanism"
+"The " { $vocab-link "ui.theme.switching" } " vocabulary provides words for dynamically switching UI themes, updating default font colors and stylesheets, and activating preset modes."
+{ $subsections
+    switch-theme
+} ;
+
+ABOUT: "ui.theme.switching"

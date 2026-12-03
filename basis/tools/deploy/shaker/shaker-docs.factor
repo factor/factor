@@ -19,3 +19,14 @@ HELP: strip-c-io
 
 HELP: strip-default-methods
 { $description "In a development image, each generic has its own default method. This gives better error messages for runtime type errors, but takes up space. For deployment we merge them all together." } ;
+
+ARTICLE: "tools.deploy.shaker" "Stand-alone image tree shaker"
+"The " { $vocab-link "tools.deploy.shaker" } " vocabulary implements the tree shaker for stand-alone image deployment, stripping unused code, C I/O, and default methods."
+{ $subsections
+    (deploy)
+    remain-compiled
+    strip-c-io
+    strip-default-methods
+} ;
+
+ABOUT: "tools.deploy.shaker"

@@ -12,3 +12,5 @@ ARTICLE: "alien.complex" "C99 complex number types"
     { { $link complex-float } { "C99 or Fortran " { $snippet "complex float" } " type, converted to and from Factor " { $link complex } " values" } }
     { { $link complex-double } { "C99 or Fortran " { $snippet "complex double" } " type, converted to and from Factor " { $link complex } " values" } }
 } ;
+
+ABOUT: "alien.complex"

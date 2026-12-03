@@ -186,4 +186,5 @@ $nl
     random-bits-exact
 } ;
 
+IN: random
 ABOUT: "random"

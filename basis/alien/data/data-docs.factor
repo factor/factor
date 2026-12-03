@@ -258,3 +258,16 @@ ARTICLE: "c-out-params" "Output parameters in C"
   "1234 { c-string } [ do_frob ] with-out-parameters"
 }
 "which would put the function's return value and error string on the stack." ;
+
+ARTICLE: "alien.data" "C object and array allocation"
+"The " { $vocab-link "alien.data" } " vocabulary provides words for allocating, dereferencing, and managing C objects, pointers, and arrays."
+{ $subsections
+    "malloc"
+    "c-pointers"
+    "c-boxes"
+    "c-data"
+    "c-strings"
+    "c-out-params"
+} ;
+
+ABOUT: "alien.data"

@@ -41,3 +41,20 @@ HELP: link
 HELP: related-words
 { $values { "seq" "a sequence of words" } }
 { $description "Defines a set of related words. Each word's documentation will contain links to all other words in the set. Duplicate words are ignored, and words are not related to themselves. This replaces existing relations for the words in the set, removing obsolete reciprocal links." } ;
+
+ARTICLE: "help.topics" "Help topic and article management"
+"The " { $vocab-link "help.topics" } " vocabulary defines help topics, links, and storage words for managing and looking up help articles."
+{ $subsections
+    articles
+    no-article
+    lookup-article
+    article-title
+    article-content
+    all-articles
+    elements
+    collect-elements
+    link
+    related-words
+} ;
+
+ABOUT: "help.topics"

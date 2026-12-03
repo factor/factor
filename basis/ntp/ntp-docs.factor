@@ -10,3 +10,11 @@ HELP: <ntp>
 { $description
     "Requests the time from the specified NTP time server."
 } ;
+
+ARTICLE: "ntp" "Network Time Protocol client"
+"The " { $vocab-link "ntp" } " vocabulary implements a client for querying Network Time Protocol servers and decoding NTP timestamps and status fields."
+{ $subsections
+    <ntp>
+} ;
+
+ABOUT: "ntp"

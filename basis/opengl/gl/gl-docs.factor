@@ -87,3 +87,14 @@ ARTICLE: "opengl-modeling-transformations" "Modeling transformations"
 
 { glTranslatef glTranslated glRotatef glRotated glScalef glScaled }
 related-words
+
+ARTICLE: "opengl.gl" "OpenGL libGL FFI bindings"
+"The " { $vocab-link "opengl.gl" } " vocabulary provides FFI bindings and C type definitions for the OpenGL libGL library."
+{ $subsections
+    "opengl-low-level"
+    "opengl-specifying-vertices"
+    "opengl-geometric-primitives"
+    "opengl-modeling-transformations"
+} ;
+
+ABOUT: "opengl.gl"

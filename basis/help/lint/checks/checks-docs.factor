@@ -16,3 +16,12 @@ HELP: check-values
     "$values don't match stack effect; expected { \"x\" \"y\" }, got { \"a\" \"b\" }\n\nType :help for debugging help."
     }
 } ;
+
+ARTICLE: "help.lint.checks" "Factor documentation lint checks"
+"The " { $vocab-link "help.lint.checks" } " vocabulary defines lint check routines for validating Factor documentation examples, values, and help markup."
+{ $subsections
+    check-example
+    check-values
+} ;
+
+ABOUT: "help.lint.checks"

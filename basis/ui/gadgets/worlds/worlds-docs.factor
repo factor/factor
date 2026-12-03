@@ -156,3 +156,12 @@ $nl
     "gl-utilities"
     "text-rendering"
 } ;
+
+ARTICLE: "ui.gadgets.worlds" "Top-level UI world gadgets"
+"The " { $vocab-link "ui.gadgets.worlds" } " vocabulary implements top-level world gadgets that represent native UI windows and manage input, OpenGL contexts, and rendering."
+{ $subsections
+    "ui.gadgets.worlds-subclassing"
+    "ui-paint-custom"
+} ;
+
+ABOUT: "ui.gadgets.worlds"

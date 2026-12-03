@@ -17,3 +17,14 @@ HELP: xref-article
 { $values { "topic" "an article name or a word" } }
 { $description "Sets the " { $link article-parent } " of each child of this article." }
 $low-level-note ;
+
+ARTICLE: "help.crossref" "Help article cross-referencing utilities"
+"The " { $vocab-link "help.crossref" } " vocabulary tracks parent-child relationships, navigation paths, and sibling links between help articles."
+{ $subsections
+    article-children
+    article-parent
+    help-path
+    xref-article
+} ;
+
+ABOUT: "help.crossref"

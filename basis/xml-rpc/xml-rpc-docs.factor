@@ -76,3 +76,21 @@ $nl
 }
 "other words include"
 { $subsections post-rpc } ;
+
+ARTICLE: "xml-rpc" "XML-RPC client and server"
+"The " { $vocab-link "xml-rpc" } " vocabulary implements XML-RPC serialization, method calls, responses, faults, and client-server communication over HTTP."
+{ $subsections
+    send-rpc
+    receive-rpc
+    <base64>
+    base64
+    <rpc-method>
+    rpc-method
+    <rpc-response>
+    rpc-response
+    <rpc-fault>
+    rpc-fault
+    post-rpc
+} ;
+
+ABOUT: "xml-rpc"

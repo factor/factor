@@ -42,3 +42,19 @@ HELP: c>q
 HELP: euler
 { $values { "phi" number } { "theta" number } { "psi" number } { "q" "a quaternion" } }
 { $description "Convert a rotation given by Euler angles (phi, theta, and psi) to a quaternion." } ;
+
+ARTICLE: "math.quaternions" "Quaternion arithmetic and Euler angles"
+"The " { $vocab-link "math.quaternions" } " vocabulary implements quaternion arithmetic operations, conjugates, reciprocals, and Euler angle conversions."
+{ $subsections
+    q+
+    q-
+    q*
+    qconjugate
+    qrecip
+    q/
+    q*n
+    c>q
+    euler
+} ;
+
+ABOUT: "math.quaternions"

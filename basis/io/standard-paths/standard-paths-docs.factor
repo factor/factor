@@ -12,3 +12,13 @@ HELP: find-in-standard-login-path
 HELP: ?find-in-path
 { $values { "string" string } { "path/string" string } }
 { $description "Calls " { $link find-in-path } " and returns the original string if no executable is found." } ;
+
+ARTICLE: "io.standard-paths" "Executable and application path lookup"
+"The " { $vocab-link "io.standard-paths" } " vocabulary provides cross-platform hooks and helpers to locate executables and application bundles in system paths."
+{ $subsections
+    find-in-path
+    find-in-standard-login-path
+    ?find-in-path
+} ;
+
+ABOUT: "io.standard-paths"

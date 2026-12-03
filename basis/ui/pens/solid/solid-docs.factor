@@ -15,3 +15,12 @@ HELP: <solid>
 }
 { $description "Creates a solid pen with the given color object. This"
 " represents a solid outline or a solid fill." } ;
+
+ARTICLE: "ui.pens.solid" "Solid rectangle UI pen"
+"The " { $vocab-link "ui.pens.solid" } " vocabulary implements caching UI pens for filling and outlining solid-colored rectangles."
+{ $subsections
+    solid
+    <solid>
+} ;
+
+ABOUT: "ui.pens.solid"

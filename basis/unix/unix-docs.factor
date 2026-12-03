@@ -12,3 +12,12 @@ HELP: unix-system-call-allow-eintr
 { $notes "Suitable for close on supported Unix platforms and for kevent changelist submissions, where an EINTR result does not mean the operation should be replayed." } ;
 
 { unix-system-call unix-system-call-allow-eintr } related-words
+
+ARTICLE: "unix" "Unix library and syscall bindings"
+"The " { $vocab-link "unix" } " vocabulary provides bindings and error-checking macros for library and system calls on Unix-like systems, including EINTR retry handling."
+{ $subsections
+    unix-system-call
+    unix-system-call-allow-eintr
+} ;
+
+ABOUT: "unix"

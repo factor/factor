@@ -22,3 +22,16 @@ HELP: compile-captures
 HELP: captures-at
 { $values { "start" "a character index" } { "end" "an exclusive character index" } { "string" string } { "code" "a capture program" } { "match" regexp-match } }
 { $description "Extracts captures within an already selected whole-match span. This is an implementation word used by the main regexp vocabulary." } ;
+
+ARTICLE: "regexp.captures-vocab" "Regular expression ordered NFA captures"
+"The " { $vocab-link "regexp.captures" } " vocabulary implements an ordered NFA execution engine and compiler for numbered and named regular expression capture groups."
+{ $subsections
+    regexp-match
+    duplicate-capture-name
+    unknown-capture-group
+    inconsistent-capture-match
+    compile-captures
+    captures-at
+} ;
+
+ABOUT: "regexp.captures-vocab"

@@ -169,3 +169,25 @@ HELP: range-pattern
     { $code "USING: peg peg.parsers prettyprint ;\n\"0\" \"^0-9\" range-pattern parse => exception" }
 }
 } ;
+
+ARTICLE: "peg.parsers" "Additional PEG parser combinators"
+"The " { $vocab-link "peg.parsers" } " vocabulary provides convenience PEG parsers and combinators for lists, repetition bounds, delimited values, digits, integers, and strings."
+{ $subsections
+    1token
+    list-of
+    list-of-many
+    epsilon
+    any-char
+    exactly-n
+    at-least-n
+    at-most-n
+    from-m-to-n
+    pack
+    surrounded-by
+    digit-parser
+    integer-parser
+    string-parser
+    range-pattern
+} ;
+
+ABOUT: "peg.parsers"

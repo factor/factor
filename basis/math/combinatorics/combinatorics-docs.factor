@@ -158,3 +158,30 @@ HELP: all-selections
         "{ { 1 1 } { 1 2 } { 2 1 } { 2 2 } }"
     }
 } ;
+
+ARTICLE: "math.combinatorics" "Combinatorial permutations, combinations, and subsets"
+"The " { $vocab-link "math.combinatorics" } " vocabulary provides words for computing factorials, permutations, combinations, subsets, selections, and factoradic representations."
+{ $subsections
+    factorial
+    nPk
+    nCk
+    permutation
+    <permutations>
+    <k-permutations>
+    all-permutations
+    each-permutation
+    inverse-permutation
+    combination
+    <combinations>
+    all-combinations
+    each-combination
+    factoradic
+    >permutation
+    next-permutation
+    all-unique-permutations
+    each-unique-permutation
+    all-subsets
+    all-selections
+} ;
+
+ABOUT: "math.combinatorics"

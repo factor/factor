@@ -33,3 +33,14 @@ HELP: ini>string
 { $description
     "Encodes the specified " { $link hashtable } " as an INI configuration."
 } ;
+
+ARTICLE: "ini-file" "INI configuration file parser"
+"The " { $vocab-link "ini-file" } " vocabulary parses and serializes INI configuration files to and from Factor data structures."
+{ $subsections
+    read-ini
+    write-ini
+    string>ini
+    ini>string
+} ;
+
+ABOUT: "ini-file"

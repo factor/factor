@@ -12,3 +12,12 @@ HELP: <debugger>
 HELP: debugger-window
 { $values { "error" "an error" } { "continuation" continuation } }
 { $description "Opens a window with a description of the error." } ;
+
+ARTICLE: "ui.tools.debugger" "Graphical error debugger tool"
+"The " { $vocab-link "ui.tools.debugger" } " vocabulary implements the graphical debugger gadget and window for inspecting errors and invoking restarts."
+{ $subsections
+    <debugger>
+    debugger-window
+} ;
+
+ABOUT: "ui.tools.debugger"

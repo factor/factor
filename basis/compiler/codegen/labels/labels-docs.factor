@@ -20,3 +20,15 @@ HELP: rel-binary-literal
 HELP: resolve-label
 { $values { "label/name" { $link label } " or " { $link string } } }
 { $description "Assigns the current " { $link compiled-offset } " to the given label." } ;
+
+ARTICLE: "compiler.codegen.labels" "Relocatable code label resolution"
+"The " { $vocab-link "compiler.codegen.labels" } " vocabulary provides label definition, resolution, fixup tracking, and binary literal relocation support for machine code generation."
+{ $subsections
+    binary-literal-table
+    define-label
+    emit-binary-literals
+    rel-binary-literal
+    resolve-label
+} ;
+
+ABOUT: "compiler.codegen.labels"

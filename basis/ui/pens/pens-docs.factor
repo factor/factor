@@ -26,3 +26,5 @@ $nl
     { "Tile pens" "ui.pens.tile" }
 }
 "Custom implementations must follow the guidelines set forth in " { $link "ui-paint-custom" } "." ;
+
+ABOUT: "ui-pen-protocol"

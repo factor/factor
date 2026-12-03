@@ -39,3 +39,19 @@ HELP: set-abp
 HELP: get-abp
 { $values { "bitstream" bit-reader } { "abp" integer } }
 { $description "Returns the current position of the bit-reader's read cursor as a number of bits from the start of the stream. The position of the cursor in terms of bytes and bits can be read directly from the bit-reader tuple using " { $link byte-pos>> } " and " { $link bit-pos>> } "." } ;
+
+ARTICLE: "bitstreams" "Bit-level stream reader"
+"The " { $vocab-link "bitstreams" } " vocabulary implements LSB0 and MSB0 bit readers for peeking, reading, seeking, and aligning bit sequences from byte streams."
+{ $subsections
+    <lsb0-bit-reader>
+    <msb0-bit-reader>
+    peek
+    read
+    seek
+    align
+    enough-bits?
+    set-abp
+    get-abp
+} ;
+
+ABOUT: "bitstreams"
