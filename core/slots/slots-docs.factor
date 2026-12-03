@@ -1,7 +1,6 @@
-USING: help.markup help.syntax
-kernel quotations sequences
-generic.standard classes.builtin slots.private classes strings math
-assocs byte-arrays alien classes.tuple ;
+USING: alien arrays assocs byte-arrays classes classes.builtin
+classes.tuple generic.standard help.markup help.syntax kernel math
+quotations sequences slots.private strings words ;
 IN: slots
 
 ARTICLE: "accessors" "Slot accessors"
@@ -80,7 +79,12 @@ $nl
     { "Otherwise, a " { $link bad-initial-value } " error is thrown. In this case, an initial value must be specified explicitly using " { $link initial: } "." }
 }
 "A word can be used to check if a class has an initial value or not:"
-{ $subsections initial-value } ;
+{ $subsections
+    initial-value
+    initial-value*
+    check-initial-value
+    bad-initial-value
+} ;
 
 ARTICLE: "slots" "Low-level slot operations"
 "The " { $vocab-link "slots" } " vocabulary contains words for introspecting the slots of an object. A " { $emphasis "slot" } " is a component of an object which can store a value."
@@ -88,7 +92,25 @@ $nl
 { $link "tuples" } " are composed entirely of slots, and instances of " { $link "builtin-classes" } " consist of slots together with intrinsic data."
 $nl
 "The " { $snippet "\"slots\"" } " word property of built-in and tuple classes holds an array of " { $emphasis "slot specifiers" } " describing the slot layout of each instance."
-{ $subsections slot-spec }
+{ $subsections
+    slot-spec
+    <slot-spec>
+    make-slot
+    make-slots
+    finalize-slots
+    peel-off-name
+    peel-off-class
+    init-slot-class
+    peel-off-attributes
+    bad-slot-attribute
+}
+"Reader and writer words and their methods form classes:"
+{ $subsections
+    reader
+    reader-method
+    writer
+    writer-method
+}
 "The four words associated with a slot can be looked up in the " { $vocab-link "accessors" } " vocabulary:"
 { $subsections
     reader-word
@@ -97,15 +119,32 @@ $nl
     changer-word
 }
 "Looking up a slot by name:"
-{ $subsections slot-named }
+{ $subsections
+    slot-named
+    slot-named*
+}
+"Type checking slot values:"
+{ $subsections
+    check-slot-value
+    instance-check-quot
+    bad-slot-value
+    define-typecheck
+}
 "Defining slots dynamically:"
 { $subsections
+    define-reader-generic
     define-reader
+    reader-quot
+    reader-props
+    define-writer-generic
     define-writer
+    writer-quot
+    writer-props
     define-setter
     define-changer
     define-slot-methods
     define-accessors
+    define-protocol-slot
 }
 "Unsafe slot access:"
 { $subsections
@@ -192,3 +231,138 @@ HELP: set-slot
 HELP: slot-named
 { $values { "name" string } { "specs" { $sequence slot-spec } } { "spec/f" { $maybe slot-spec } } }
 { $description "Outputs the " { $link slot-spec } " with the given name." } ;
+
+HELP: slot-named*
+{ $values { "name" string } { "specs" { $sequence slot-spec } } { "offset" { $maybe integer } } { "spec/f" { $maybe slot-spec } } }
+{ $description "Searches " { $snippet "specs" } " for a " { $link slot-spec } " named " { $snippet "name" } ", outputting its index " { $snippet "offset" } " and the matching " { $link slot-spec } ", or " { $link f } " and " { $link f } " if not found." } ;
+
+HELP: <slot-spec>
+{ $values { "slot-spec" slot-spec } }
+{ $description "Constructs a new " { $link slot-spec } " with its " { $snippet "class" } " slot initialized to " { $link object } "." } ;
+
+HELP: reader
+{ $class-description "The class of slot reader generic words created in the " { $vocab-link "accessors" } " vocabulary." } ;
+
+HELP: reader-method
+{ $class-description "The class of methods defined on slot " { $link reader } " generic words." } ;
+
+HELP: writer
+{ $class-description "The class of slot writer generic words created in the " { $vocab-link "accessors" } " vocabulary." } ;
+
+HELP: writer-method
+{ $class-description "The class of methods defined on slot " { $link writer } " generic words." } ;
+
+HELP: reader-word
+{ $values { "name" string } { "word" word } }
+{ $description "Looks up or creates the slot reader generic word named " { $snippet "name>>" } " in the " { $vocab-link "accessors" } " vocabulary and marks it as a " { $link reader } "." } ;
+
+HELP: reader-props
+{ $values { "slot-spec" slot-spec } { "assoc" assoc } }
+{ $description "Outputs an association mapping " { $snippet "\"reading\"" } " to " { $snippet "slot-spec" } ", used as the word properties for a " { $link reader-method } "." } ;
+
+HELP: reader-quot
+{ $values { "class" class } { "slot-spec" slot-spec } { "quot" quotation } }
+{ $description "Outputs the implementation quotation for a slot reader method on " { $snippet "class" } " for " { $snippet "slot-spec" } "." }
+$low-level-note ;
+
+HELP: define-reader-generic
+{ $values { "name" string } }
+{ $description "Defines the simple generic reader word " { $snippet "name>>" } " in the " { $vocab-link "accessors" } " vocabulary." }
+$low-level-note ;
+
+HELP: writer-word
+{ $values { "name" string } { "word" word } }
+{ $description "Looks up or creates the slot writer generic word named " { $snippet "name<<" } " in the " { $vocab-link "accessors" } " vocabulary and marks it as a " { $link writer } "." } ;
+
+HELP: writer-props
+{ $values { "slot-spec" slot-spec } { "assoc" assoc } }
+{ $description "Outputs an association mapping " { $snippet "\"writing\"" } " to " { $snippet "slot-spec" } ", used as the word properties for a " { $link writer-method } "." } ;
+
+HELP: writer-quot
+{ $values { "class" class } { "slot-spec" slot-spec } { "quot" quotation } }
+{ $description "Outputs the implementation quotation for a slot writer method on " { $snippet "class" } " for " { $snippet "slot-spec" } ", checking or coercing the value via " { $link instance-check-quot } " before storing it." }
+$low-level-note ;
+
+HELP: define-writer-generic
+{ $values { "name" string } }
+{ $description "Defines the simple generic writer word " { $snippet "name<<" } " in the " { $vocab-link "accessors" } " vocabulary." }
+$low-level-note ;
+
+HELP: setter-word
+{ $values { "name" string } { "word" word } }
+{ $description "Looks up or creates the slot setter word named " { $snippet ">>name" } " in the " { $vocab-link "accessors" } " vocabulary." } ;
+
+HELP: define-setter
+{ $values { "name" string } }
+{ $description "Defines the inline setter word " { $snippet ">>name" } " in the " { $vocab-link "accessors" } " vocabulary if it is not already defined." }
+$low-level-note ;
+
+HELP: changer-word
+{ $values { "name" string } { "word" word } }
+{ $description "Looks up or creates the slot changer word named " { $snippet "change-name" } " in the " { $vocab-link "accessors" } " vocabulary." } ;
+
+HELP: define-changer
+{ $values { "name" string } }
+{ $description "Defines the inline changer word " { $snippet "change-name" } " in the " { $vocab-link "accessors" } " vocabulary if it is not already defined." }
+$low-level-note ;
+
+HELP: define-protocol-slot
+{ $values { "name" string } }
+{ $description "Defines the reader generic, writer generic, setter, and changer words for a protocol slot named " { $snippet "name" } ". This is the run-time equivalent of " { $link POSTPONE: SLOT: } "." } ;
+
+HELP: bad-slot-value
+{ $error-description "Thrown when attempting to store a value into a typed slot or construct a tuple with a value that is not an instance of the slot's declared class." } ;
+
+HELP: check-slot-value
+{ $values { "value" object } { "slot" slot-spec } }
+{ $description "Checks that " { $snippet "value" } " is an instance of the class declared on " { $snippet "slot" } "." }
+{ $errors "Throws a " { $link bad-slot-value } " error if " { $snippet "value" } " is not an instance of the slot's declared class." } ;
+
+HELP: instance-check-quot
+{ $values { "obj" classoid } { "quot" quotation } }
+{ $description "Outputs a quotation that verifies (or coerces, for classes with a " { $snippet "\"coercer\"" } " word property) that the top of the stack is an instance of " { $snippet "obj" } ", throwing " { $link bad-slot-value } " otherwise." } ;
+
+HELP: initial-value*
+{ $values { "class" classoid } { "object" object } { "?" boolean } }
+{ $description "Generic hook called by " { $link initial-value } " to compute a default initial value for " { $snippet "class" } ". Outputs the initial value and " { $link t } " if one exists, or " { $link f } " and " { $link f } " otherwise." } ;
+
+HELP: initial-value
+{ $values { "class" classoid } { "object" object } { "?" boolean } }
+{ $description "Computes the default initial value for a slot declared with " { $snippet "class" } ". Outputs the initial value and " { $link t } " if a default exists, or " { $link f } " and " { $link f } " otherwise." } ;
+
+HELP: make-slot
+{ $values { "desc" "a slot name string, attribute array, or " { $link slot-spec } } { "slot-spec" slot-spec } }
+{ $description "Converts a slot description into a validated " { $link slot-spec } "." } ;
+
+HELP: make-slots
+{ $values { "slots" sequence } { "specs" { $sequence slot-spec } } }
+{ $description "Converts a sequence of slot descriptions into a sequence of " { $link slot-spec } " instances using " { $link make-slot } "." } ;
+
+HELP: finalize-slots
+{ $values { "specs" { $sequence slot-spec } } { "base" integer } }
+{ $description "Assigns consecutive slot offsets starting at " { $snippet "base" } " to each " { $link slot-spec } " in " { $snippet "specs" } ", leaving " { $snippet "specs" } " on the stack." } ;
+
+HELP: peel-off-name
+{ $values { "slot-spec" slot-spec } { "array" array } }
+{ $description "Sets the " { $snippet "name" } " slot of " { $snippet "slot-spec" } " to the first element of " { $snippet "array" } " and leaves the rest of " { $snippet "array" } " on the stack." } ;
+
+HELP: init-slot-class
+{ $values { "slot-spec" slot-spec } { "class" classoid } }
+{ $description "Sets the " { $snippet "class" } " slot of " { $snippet "slot-spec" } " to " { $snippet "class" } " and populates its " { $snippet "initial" } " slot with the default " { $link initial-value } " of " { $snippet "class" } ", if one exists." } ;
+
+HELP: peel-off-class
+{ $values { "slot-spec" slot-spec } { "array" array } }
+{ $description "If " { $snippet "array" } " is non-empty and its first element is a " { $link classoid } ", initializes " { $snippet "slot-spec" } "'s class using " { $link init-slot-class } " and leaves the rest of " { $snippet "array" } " on the stack." } ;
+
+HELP: bad-slot-attribute
+{ $error-description "Thrown by " { $link peel-off-attributes } " when an unrecognized attribute appears in a tuple slot specification." } ;
+
+HELP: peel-off-attributes
+{ $values { "slot-spec" slot-spec } { "array" array } }
+{ $description "Consumes the next slot attribute (" { $link initial: } " or " { $link read-only } ") from " { $snippet "array" } " and applies it to " { $snippet "slot-spec" } "." }
+{ $errors "Throws " { $link bad-slot-attribute } " if an unrecognized attribute key is encountered." } ;
+
+HELP: check-initial-value
+{ $values { "slot-spec" slot-spec } }
+{ $description "Verifies that " { $snippet "slot-spec" } "'s initial value is an instance of its declared class, leaving " { $snippet "slot-spec" } " on the stack if valid." }
+{ $errors "Throws a " { $link bad-initial-value } " error if the initial value is not an instance of the slot's declared class." } ;

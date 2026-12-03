@@ -23,7 +23,10 @@ ARTICLE: "set-operations" "Operations on sets"
 "Sets can have members added or removed destructively:"
 { $subsections
     adjoin
+    ?adjoin
+    adjoin-all
     delete
+    ?delete
     clear-set
     union!
     diff!
@@ -61,6 +64,8 @@ ARTICLE: "set-operations" "Operations on sets"
 { $subsections
     within
     without
+    gather
+    adjoin-at
 } ;
 
 ARTICLE: "set-implementations" "Set implementations"
@@ -99,6 +104,11 @@ HELP: adjoin
 HELP: ?adjoin
 { $values { "elt" object } { "set" set } { "?" boolean } }
 { $description "A version of " { $link adjoin } " which returns whether the element was added to the set." } ;
+
+HELP: adjoin-all
+{ $values { "seq" sequence } { "set" set } }
+{ $description "Destructively adds every element of " { $snippet "seq" } " to " { $snippet "set" } "." }
+{ $side-effects "set" } ;
 
 HELP: delete
 { $values { "elt" object } { "set" set } }
@@ -209,6 +219,10 @@ HELP: set-like
 { $examples
     { $example "USING: sets prettyprint ;" "{ 1 2 3 } HS{ } set-like ." "HS{ 1 2 3 }" }
 } ;
+
+HELP: fast-set
+{ $values { "set" set } { "set'" set } }
+{ $contract "Converts " { $snippet "set" } " into a set representation supporting fast membership testing, or returns " { $snippet "set" } " unchanged if it already has fast lookup." } ;
 
 HELP: within
 { $values { "seq" sequence } { "set" set } { "subseq" sequence } }

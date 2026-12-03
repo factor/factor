@@ -1,4 +1,5 @@
-USING: byte-arrays help.markup help.syntax ;
+USING: byte-arrays byte-vectors classes destructors help.markup
+help.syntax ;
 IN: checksums
 
 HELP: checksum
@@ -47,6 +48,49 @@ HELP: checksum-file
     }
 } ;
 
+HELP: checksum-state
+{ $class-description "The default stateful checksum accumulator class, inheriting from " { $link disposable } ". Incoming bytes are buffered in a " { $link byte-vector } " and hashed with " { $link checksum-bytes } " when " { $link get-checksum } " is called. Checksum algorithms may subclass " { $link checksum-state } " to provide incremental hashing without buffering all input bytes." }
+{ $slots
+    { "checksum" "the checksum specifier being computed" }
+    { "bytes" { "a " { $link byte-vector } " buffering data for the default implementation" } }
+} ;
+
+HELP: new-checksum-state
+{ $values { "class" class } { "checksum-state" checksum-state } }
+{ $description "Allocates a new disposable instance of " { $snippet "class" } " (a subclass of " { $link checksum-state } ") with an empty " { $slot "bytes" } " buffer." } ;
+
+HELP: initialize-checksum-state
+{ $values { "checksum" "a checksum specifier" } { "checksum-state" checksum-state } }
+{ $contract "Creates and initializes a new " { $link checksum-state } " for incrementally computing " { $snippet "checksum" } "." } ;
+
+HELP: add-checksum-bytes
+{ $values { "checksum-state" checksum-state } { "data" "a sequence of bytes" } }
+{ $contract "Feeds the byte sequence " { $snippet "data" } " into " { $snippet "checksum-state" } " and leaves " { $snippet "checksum-state" } " on the stack." }
+{ $side-effects "checksum-state" } ;
+
+HELP: add-checksum-stream
+{ $values { "checksum-state" checksum-state } { "stream" "an input stream" } }
+{ $description "Reads all data from " { $snippet "stream" } " in blocks, feeding each block into " { $snippet "checksum-state" } " using " { $link add-checksum-bytes } ", and closes the stream." }
+{ $side-effects "checksum-state" "stream" } ;
+
+HELP: add-checksum-lines
+{ $values { "checksum-state" checksum-state } { "lines" "a sequence of sequences of bytes" } }
+{ $description "Feeds each byte sequence in " { $snippet "lines" } " into " { $snippet "checksum-state" } ", interleaved with newline bytes." }
+{ $side-effects "checksum-state" } ;
+
+HELP: add-checksum-file
+{ $values { "checksum-state" checksum-state } { "path" "a pathname specifier" } }
+{ $description "Opens the file at " { $snippet "path" } " in binary mode and feeds its contents into " { $snippet "checksum-state" } " using " { $link add-checksum-stream } "." }
+{ $side-effects "checksum-state" } ;
+
+HELP: get-checksum
+{ $values { "checksum-state" checksum-state } { "value" byte-array } }
+{ $contract "Finalizes and outputs the computed checksum value from " { $snippet "checksum-state" } "." } ;
+
+HELP: with-checksum-state
+{ $values { "checksum" "a checksum specifier" } { "quot" { $quotation ( ..a checksum-state -- ..b ) } } }
+{ $description "Initializes a checksum state for " { $snippet "checksum" } " using " { $link initialize-checksum-state } ", passes it to " { $snippet "quot" } ", and guarantees disposal of the state afterwards using " { $link with-disposal } "." } ;
+
 ARTICLE: "checksums" "Checksums"
 "A " { $emphasis "checksum" } " is a function mapping sequences of bytes to fixed-length strings. While checksums are not one-to-one, a good checksum should have a low probability of collision. Additionally, some checksum algorithms are designed to be hard to reverse, in the sense that finding an input string which hashes to a given checksum string requires a brute-force search."
 $nl
@@ -64,7 +108,10 @@ $nl
 "Checksums can also implement a stateful checksum protocol that allows users to push bytes when needed and then at a later point request the checksum value. The default implementation is not very efficient, storing all of the bytes and then calling " { $link checksum-bytes } " when " { $link get-checksum } " is requested."
 $nl
 { $subsections
+    checksum-state
+    new-checksum-state
     initialize-checksum-state
+    with-checksum-state
     add-checksum-bytes
     add-checksum-stream
     add-checksum-lines

@@ -22,6 +22,8 @@ $nl
 }
 "Creating a vector from a single element:"
 { $subsections 1vector }
+"Appending to a vector or creating one if none exists:"
+{ $subsections ?push }
 "If you don't care about initial capacity, an elegant way to create a new vector is to write:"
 { $code "V{ } clone" } ;
 

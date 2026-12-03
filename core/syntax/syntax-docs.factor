@@ -1,8 +1,8 @@
 USING: arrays assocs classes.algebra.private classes.maybe
 classes.tuple combinators command-line effects generic
 generic.math generic.single help.markup help.syntax io.pathnames
-kernel math parser sequences vocabs.loader vocabs.parser words
-words.alias words.constant words.symbol ;
+kernel math parser sequences vocabs vocabs.loader vocabs.parser
+words words.alias words.constant words.symbol ;
 IN: syntax
 
 ARTICLE: "parser-algorithm" "Parser algorithm"
@@ -167,6 +167,7 @@ ARTICLE: "syntax-words" "Word syntax"
 { $subsections
     POSTPONE: \
     POSTPONE: POSTPONE:
+    POSTPONE: W{
 }
 "The implementation of the " { $link POSTPONE: \ } " word is discussed in detail in " { $link "reading-ahead" } ". Words are documented in " { $link "words" } "." ;
 
@@ -208,6 +209,7 @@ ARTICLE: "syntax-arrays" "Array syntax"
 { $subsections
     POSTPONE: {
     POSTPONE: }
+    POSTPONE: '{
 }
 "Arrays are documented in " { $link "arrays" } "." ;
 
@@ -216,16 +218,26 @@ ARTICLE: "syntax-vectors" "Vector syntax"
 "Vectors are documented in " { $link "vectors" } "." ;
 
 ARTICLE: "syntax-hashtables" "Hashtable syntax"
-{ $subsections POSTPONE: H{ }
-{ $subsections POSTPONE: IH{ }
+{ $subsections
+    POSTPONE: H{
+    POSTPONE: 'H{
+    POSTPONE: IH{
+}
 "Hashtables are documented in " { $link "hashtables" } " and " { $vocab-link "hashtables.identity" } "." ;
 
 ARTICLE: "syntax-hash-sets" "Hash set syntax"
-{ $subsections POSTPONE: HS{ }
+{ $subsections
+    POSTPONE: HS{
+    POSTPONE: 'HS{
+}
 "Hash sets are documented in " { $link "hash-sets" } " and " { $vocab-link "hash-sets.identity" } "." ;
 
 ARTICLE: "syntax-tuples" "Tuple syntax"
-{ $subsections POSTPONE: T{ }
+{ $subsections
+    POSTPONE: T{
+    initial:
+    read-only
+}
 "Tuples are documented in " { $link "tuples" } "." ;
 
 ARTICLE: "syntax-quots" "Quotation syntax"
@@ -248,6 +260,44 @@ ARTICLE: "syntax-effects" "Stack effect syntax"
 { $subsections POSTPONE: ( }
 { $see-also "effects" "inference" "tools.inference" } ;
 
+ARTICLE: "syntax-anonymous-classes" "Anonymous class syntax"
+"Literal syntax for anonymous class expressions:"
+{ $subsections
+    POSTPONE: union{
+    POSTPONE: intersection{
+    POSTPONE: not{
+    POSTPONE: maybe{
+    POSTPONE: predicate{
+} ;
+
+ARTICLE: "syntax-misc" "Miscellaneous syntax"
+"Vocabulary literals, reloading, and parser mode:"
+{ $subsections
+    POSTPONE: VOCAB:
+    POSTPONE: REUSE:
+    POSTPONE: auto-use
+}
+"Definition and hook syntax:"
+{ $subsections
+    POSTPONE: BUILTIN:
+    POSTPONE: PRIMITIVE:
+    POSTPONE: INITIALIZED-SYMBOL:
+    POSTPONE: IDENTITY-MEMO:
+    POSTPONE: IDENTITY-MEMO::
+    POSTPONE: STARTUP-HOOK:
+    POSTPONE: SHUTDOWN-HOOK:
+}
+"Unsupported literals and version control merge conflict markers:"
+{ $subsections
+    POSTPONE: CS{
+    POSTPONE: <<<<<<<
+    POSTPONE: =======
+    POSTPONE: >>>>>>>
+    POSTPONE: <<<<<<
+    POSTPONE: ======
+    POSTPONE: >>>>>>
+} ;
+
 ARTICLE: "syntax-literals" "Literals"
 "Many different types of objects can be constructed at parse time via literal syntax. Numbers are a special case since support for reading them is built-in to the parser. All other literals are constructed via parsing words."
 $nl
@@ -268,6 +318,7 @@ $nl
     "syntax-tuples"
     "syntax-pathnames"
     "syntax-effects"
+    "syntax-anonymous-classes"
 } ;
 
 ARTICLE: "syntax" "Syntax"
@@ -278,6 +329,7 @@ ARTICLE: "syntax" "Syntax"
     "top-level-forms"
     "syntax-literals"
     "syntax-immediate"
+    "syntax-misc"
 } ;
 
 ABOUT: "syntax"
@@ -367,7 +419,7 @@ $nl
 
 { POSTPONE: { POSTPONE: V{ POSTPONE: H{ POSTPONE: HS{ POSTPONE: C{ POSTPONE: T{ POSTPONE: W{ POSTPONE: } } related-words
 
-HELP: {
+HELP: syntax:{
 { $syntax "{ elements... }" }
 { $values { "elements" "a list of objects" } }
 { $description "Marks the beginning of a literal array. Literal arrays are terminated by " { $link POSTPONE: } } "." }
@@ -1039,3 +1091,65 @@ HELP: STARTUP-HOOK:
 HELP: SHUTDOWN-HOOK:
 { $syntax "SHUTDOWN-HOOK: word/quotation" }
 { $description "Parses a word or a quotation and sets it as the shutdown hook for the current vocabulary." } ;
+
+HELP: CS{
+{ $syntax "CS{ ... }" }
+{ $description "Unsupported call stack literal syntax. Always throws an error when parsed." } ;
+
+HELP: REUSE:
+{ $syntax "REUSE: vocabulary" }
+{ $values { "vocabulary" "a vocabulary name" } }
+{ $description "Reloads " { $snippet "vocabulary" } " from disk via " { $link reload } "." } ;
+
+HELP: auto-use
+{ $syntax "auto-use" }
+{ $description "Enables " { $link auto-use? } " globally so the parser automatically adds unambiguously matching vocabularies to the search path." } ;
+
+HELP: predicate{
+{ $syntax "predicate{ class quot }" }
+{ $values { "class" "a superclass" } { "quot" "a predicate quotation" } }
+{ $description "Marks the beginning of a literal " { $link anonymous-predicate } " class. Terminated by " { $link POSTPONE: } } "." } ;
+
+HELP: '{
+{ $syntax "'{ elements... }" }
+{ $values { "elements" "a list of objects and fry placeholders" } }
+{ $description "Constructs an array at run time by splicing values from the stack into " { $link _ } " and " { $link @ } " placeholders using " { $link "fry" } ". Terminated by " { $link POSTPONE: } } "." } ;
+
+HELP: 'H{
+{ $syntax "'H{ { key value } ... }" }
+{ $values { "key" object } { "value" object } }
+{ $description "Constructs a hashtable at run time by splicing values from the stack into " { $link _ } " and " { $link @ } " placeholders using " { $link "fry" } ". Terminated by " { $link POSTPONE: } } "." } ;
+
+HELP: 'HS{
+{ $syntax "'HS{ members... }" }
+{ $values { "members" "a list of objects and fry placeholders" } }
+{ $description "Constructs a hash set at run time by splicing values from the stack into " { $link _ } " and " { $link @ } " placeholders using " { $link "fry" } ". Terminated by " { $link POSTPONE: } } "." } ;
+
+HELP: VOCAB:
+{ $syntax "VOCAB: name" }
+{ $values { "name" "a vocabulary name" } }
+{ $description "Parses a vocabulary name and appends the corresponding " { $link vocab } " or " { $link vocab-link } " (via " { $link >vocab-link } ") to the parse tree." } ;
+
+HELP: <<<<<<<
+{ $syntax "<<<<<<<" }
+{ $description "Version control merge conflict marker. Throws a " { $link version-control-merge-conflict } " error when parsed." } ;
+
+HELP: =======
+{ $syntax "=======" }
+{ $description "Version control merge conflict marker. Throws a " { $link version-control-merge-conflict } " error when parsed." } ;
+
+HELP: >>>>>>>
+{ $syntax ">>>>>>>" }
+{ $description "Version control merge conflict marker. Throws a " { $link version-control-merge-conflict } " error when parsed." } ;
+
+HELP: <<<<<<
+{ $syntax "<<<<<<" }
+{ $description "Version control merge conflict marker. Throws a " { $link version-control-merge-conflict } " error when parsed." } ;
+
+HELP: ======
+{ $syntax "======" }
+{ $description "Version control merge conflict marker. Throws a " { $link version-control-merge-conflict } " error when parsed." } ;
+
+HELP: >>>>>>
+{ $syntax ">>>>>>" }
+{ $description "Version control merge conflict marker. Throws a " { $link version-control-merge-conflict } " error when parsed." } ;

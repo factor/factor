@@ -13,9 +13,30 @@ $nl
 }
 "The underlying sequence must implement a generic word:"
 { $subsections resize }
+"Words for inspecting and resizing growable sequences:"
+{ $subsections
+    capacity
+    new-size
+    ensure
+    expand
+    contract
+}
 { $link "vectors" } " and " { $link "sbufs" } " are implemented using the resizable sequence facility." ;
 
 ABOUT: "growable"
+
+HELP: growable
+{ $class-description "A mixin class for resizable sequences backed by an underlying sequence and a fill pointer length." } ;
+
+HELP: expand
+{ $values { "len" "a non-negative integer" } { "seq" growable } }
+{ $description "Resizes the underlying storage of " { $snippet "seq" } " to have capacity " { $snippet "len" } "." }
+{ $side-effects "seq" } ;
+
+HELP: contract
+{ $values { "len" "a non-negative integer" } { "seq" growable } }
+{ $contract "Clears elements in the underlying storage of " { $snippet "seq" } " from index " { $snippet "len" } " up to the current length of " { $snippet "seq" } ", called when shortening a growable sequence." }
+{ $side-effects "seq" } ;
 
 HELP: capacity
 { $values { "seq" "a vector or string buffer" } { "n" "the capacity of the sequence" } }

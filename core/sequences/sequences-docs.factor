@@ -1978,6 +1978,128 @@ HELP: cartesian-product
 
 { cartesian-find cartesian-each cartesian-map cartesian-product cartesian-product-as } related-words
 
+HELP: immutable-sequence
+{ $class-description "A mixin class for immutable sequences. Instances implement " { $link set-nth } " by throwing an " { $link immutable } " error." } ;
+
+HELP: virtual-sequence
+{ $class-description "A mixin class for virtual sequences that delegate element access to an underlying sequence via " { $link virtual@ } " and " { $link virtual-exemplar } "." } ;
+
+HELP: wrapped-sequence
+{ $class-description "A base tuple class for virtual sequences that wrap an underlying sequence, with the following slot:"
+    { $slots
+        { "seq" "the underlying sequence" }
+    }
+} ;
+
+HELP: iota
+{ $class-description "An immutable virtual sequence of integers from 0 up to " { $snippet "n - 1" } ", with the following slot:"
+    { $slots
+        { "n" "the length of the sequence" }
+    }
+} ;
+
+HELP: lengthd
+{ $values { "seq" sequence } { "obj" object } { "n" "a non-negative integer" } }
+{ $description "Outputs the length of " { $snippet "seq" } " underneath " { $snippet "obj" } "." } ;
+
+HELP: 2length
+{ $values { "seq1" sequence } { "seq2" sequence } { "n1" "a non-negative integer" } { "n2" "a non-negative integer" } }
+{ $description "Outputs the lengths of " { $snippet "seq1" } " and " { $snippet "seq2" } "." } ;
+
+HELP: 3length
+{ $values { "seq1" sequence } { "seq2" sequence } { "seq3" sequence } { "n1" "a non-negative integer" } { "n2" "a non-negative integer" } { "n3" "a non-negative integer" } }
+{ $description "Outputs the lengths of " { $snippet "seq1" } ", " { $snippet "seq2" } ", and " { $snippet "seq3" } "." } ;
+
+HELP: new-sequence-like
+{ $values { "len-exemplar" sequence } { "type-exemplar" sequence } { "newseq" "a mutable sequence" } }
+{ $description "Outputs a new mutable sequence having the length of " { $snippet "len-exemplar" } " and the type of " { $snippet "type-exemplar" } "." } ;
+
+HELP: new-resizable-like
+{ $values { "len-exemplar" sequence } { "type-exemplar" sequence } { "newseq" "a resizable mutable sequence" } }
+{ $description "Outputs a new resizable mutable sequence with initial capacity equal to the length of " { $snippet "len-exemplar" } " and the type of " { $snippet "type-exemplar" } "." } ;
+
+HELP: from-tail
+{ $values { "seq" sequence } { "n" integer } { "n'" integer } }
+{ $description "Converts an offset " { $snippet "n" } " measured from the end of " { $snippet "seq" } " into an index from the start (" { $snippet "length - n" } "), leaving " { $snippet "seq" } " on the stack." } ;
+
+HELP: index-of-last
+{ $values { "seq" sequence } { "n" integer } }
+{ $description "Outputs the index of the last element of " { $snippet "seq" } " (one less than its length) underneath " { $snippet "seq" } "." } ;
+
+HELP: nths-of
+{ $values { "seq" sequence } { "indices" sequence } { "seq'" sequence } }
+{ $description "Outputs a sequence of elements from " { $snippet "seq" } " at the given " { $snippet "indices" } ". Same as " { $link nths } " with arguments swapped." } ;
+
+HELP: set-last
+{ $values { "elt" object } { "seq" "a mutable sequence" } }
+{ $description "Sets the last element of " { $snippet "seq" } " to " { $snippet "elt" } "." }
+{ $errors "Throws a " { $link bounds-error } " if " { $snippet "seq" } " is empty." }
+{ $side-effects "seq" } ;
+
+HELP: midpoint
+{ $values { "seq" sequence } { "n" "a non-negative integer" } }
+{ $description "Outputs half the length of " { $snippet "seq" } ", rounded down." } ;
+
+HELP: snip
+{ $values { "from" integer } { "to" integer } { "seq" sequence } { "head" sequence } { "tail" sequence } }
+{ $description "Outputs two new sequences consisting of the elements of " { $snippet "seq" } " before index " { $snippet "from" } " and from index " { $snippet "to" } " to the end." } ;
+
+HELP: snip-slice
+{ $values { "from" integer } { "to" integer } { "seq" sequence } { "head" slice } { "tail" slice } }
+{ $description "Like " { $link snip } ", except outputs " { $link slice } "s instead of copying." } ;
+
+HELP: 1surround-as
+{ $values { "seq1" sequence } { "seq2" sequence } { "exemplar" sequence } { "newseq" "a new sequence" } }
+{ $description "Surrounds " { $snippet "seq1" } " on both sides with " { $snippet "seq2" } ", outputting a new sequence of the same type as " { $snippet "exemplar" } "." } ;
+
+HELP: 1surround
+{ $values { "seq1" sequence } { "seq2" sequence } { "newseq" "a new sequence" } }
+{ $description "Surrounds " { $snippet "seq1" } " on both sides with " { $snippet "seq2" } ", outputting a new sequence of the same type as " { $snippet "seq2" } "." } ;
+
+HELP: each-from
+{ $values { "seq" sequence } { "quot" { $quotation ( ... x -- ... ) } } { "i" "a non-negative integer" } }
+{ $description "Applies " { $snippet "quot" } " to each element of " { $snippet "seq" } " starting at index " { $snippet "i" } "." } ;
+
+HELP: 2each-from
+{ $values { "seq1" sequence } { "seq2" sequence } { "quot" { $quotation ( ... elt1 elt2 -- ... ) } } { "from" "a non-negative integer" } }
+{ $description "Applies " { $snippet "quot" } " to pairs of elements from " { $snippet "seq1" } " and " { $snippet "seq2" } " starting at index " { $snippet "from" } "." } ;
+
+HELP: map-integers-from-as
+{ $values { "from" "a non-negative integer" } { "len" "a non-negative integer" } { "quot" { $quotation ( ... i -- ... elt ) } } { "exemplar" sequence } { "newseq" "a new sequence" } }
+{ $description "Applies " { $snippet "quot" } " to each integer from " { $snippet "from" } " up to " { $snippet "len - 1" } ", storing each result at its corresponding index in a new sequence of length " { $snippet "len" } " of the same type as " { $snippet "exemplar" } "." } ;
+
+HELP: map-integers-as
+{ $values { "len" "a non-negative integer" } { "quot" { $quotation ( ... i -- ... elt ) } } { "exemplar" sequence } { "newseq" "a new sequence" } }
+{ $description "Applies " { $snippet "quot" } " to each integer from 0 up to " { $snippet "len - 1" } ", collecting the results into a new sequence of the same type as " { $snippet "exemplar" } "." } ;
+
+HELP: map-integers
+{ $values { "len" "a non-negative integer" } { "quot" { $quotation ( ... i -- ... elt ) } } { "newseq" "a new array" } }
+{ $description "Applies " { $snippet "quot" } " to each integer from 0 up to " { $snippet "len - 1" } ", collecting the results into a new array." } ;
+
+HELP: selector-as
+{ $values { "quot" quotation } { "exemplar" sequence } { "selector" quotation } { "accum" "a resizable mutable sequence" } }
+{ $description "Creates a new resizable sequence based on " { $snippet "exemplar" } " and a quotation that tests each element with " { $snippet "quot" } " and pushes it onto " { $snippet "accum" } " if the test yields true." } ;
+
+HELP: collector-as
+{ $values { "quot" quotation } { "exemplar" sequence } { "quot'" quotation } { "vec" "a resizable mutable sequence" } }
+{ $description "Creates a new resizable sequence based on " { $snippet "exemplar" } " and a quotation that calls " { $snippet "quot" } " and pushes its result onto " { $snippet "vec" } "." } ;
+
+HELP: shorter
+{ $values { "seq1" sequence } { "seq2" sequence } { "seq" sequence } }
+{ $description "Outputs whichever of " { $snippet "seq1" } " or " { $snippet "seq2" } " has the smaller length, or " { $snippet "seq1" } " if their lengths are equal." } ;
+
+HELP: longer
+{ $values { "seq1" sequence } { "seq2" sequence } { "seq" sequence } }
+{ $description "Outputs whichever of " { $snippet "seq1" } " or " { $snippet "seq2" } " has the greater length, or " { $snippet "seq1" } " if their lengths are equal." } ;
+
+HELP: longer?
+{ $values { "seq1" sequence } { "seq2" sequence } { "?" boolean } }
+{ $description "Tests if " { $snippet "seq1" } " is strictly longer than " { $snippet "seq2" } "." } ;
+
+HELP: assert-sequence
+{ $values { "got" sequence } { "expected" sequence } }
+{ $description "Thrown by " { $link assert-sequence= } " when two sequences do not have equal elements." } ;
+
 ARTICLE: "sequences-unsafe" "Unsafe sequence operations"
 "The " { $link nth-unsafe } " and " { $link set-nth-unsafe } " sequence protocol bypasses bounds checks for increased performance."
 $nl
@@ -1991,9 +2113,9 @@ $nl
 
 ARTICLE: "sequence-protocol" "Sequence protocol"
 "All sequences must be instances of a mixin class:"
-{ $subsections sequence sequence? }
+{ $subsections sequence sequence? immutable-sequence immutable }
 "All sequences must know their length:"
-{ $subsections length }
+{ $subsections length lengthd 2length 3length min-length max-length sum-lengths }
 "At least one of the following two generic words must have a method for accessing elements; the " { $link sequence } " mixin has default definitions which are mutually recursive:"
 { $subsections nth nth-unsafe ?nth }
 "Note that sequences are always indexed starting from zero."
@@ -2002,15 +2124,19 @@ $nl
 { $subsections set-nth set-nth-unsafe ?set-nth }
 "If your sequence is immutable, then you must implement either " { $link set-nth } " or " { $link set-nth-unsafe } " to simply call " { $link immutable } " to signal an error."
 $nl
-"The following two generic words are optional, as not all sequences are resizable:"
-{ $subsections set-length lengthen }
-"An optional generic word for creating sequences of the same class as a given sequence:"
-{ $subsections like }
-"Optional generic words for optimization purposes:"
-{ $subsections new-sequence new-resizable }
+"The following generic words are optional, as not all sequences are resizable:"
+{ $subsections set-length lengthen shorten }
+"Optional generic words for creating sequences of the same class as a given sequence:"
+{ $subsections like clone-like }
+"Optional generic words and utilities for allocating sequences:"
+{ $subsections new-sequence new-resizable new-sequence-like new-resizable-like new-like 1sequence 2sequence 3sequence 4sequence }
+"Computing a hashcode for a sequence:"
+{ $subsections sequence-hashcode }
 { $see-also "sequences-unsafe" } ;
 
 ARTICLE: "virtual-sequences-protocol" "Virtual sequence protocol"
+"All virtual sequences are instances of a mixin class:"
+{ $subsections virtual-sequence }
 "Virtual sequences must know their length:"
 { $subsections length }
 "An exemplar of the underlying storage:"
@@ -2022,13 +2148,13 @@ ARTICLE: "virtual-sequences" "Virtual sequences"
 "A virtual sequence is an implementation of the " { $link "sequence-protocol" } " which does not store its own elements, and instead computes them, either from scratch or by retrieving them from another sequence."
 $nl
 "Implementations include the following:"
-{ $subsections reversed slice }
+{ $subsections wrapped-sequence reversed slice }
 "Virtual sequences can be implemented with the " { $link "virtual-sequences-protocol" } ", by translating an index in the virtual sequence into an index in another sequence."
 { $see-also "sequences-integers" } ;
 
 ARTICLE: "sequences-integers" "Counted loops"
 "A virtual sequence is defined for iterating over integers from zero."
-{ $subsection <iota> }
+{ $subsections iota <iota> }
 "For example, calling " { $link <iota> } " on the integer 3 produces a sequence containing the elements 0, 1, and 2. This is very useful for performing counted loops using words such as " { $link each } ":"
 { $example "USING: sequences prettyprint ; 3 <iota> [ . ] each" "0\n1\n2" }
 "A common idiom is to iterate over a sequence, while also maintaining a loop counter. This can be done using " { $link each-index } ", " { $link map-index } " and " { $link reduce-index } "."
@@ -2045,7 +2171,9 @@ $nl
 
 ARTICLE: "sequences-access" "Accessing sequence elements"
 "Element access by index, without raising exceptions:"
-{ $subsections ?nth }
+{ $subsections ?nth nths nths-of }
+"Index utilities:"
+{ $subsections from-tail index-of-last index-or-length }
 "Concise way of extracting one of the first four elements:"
 { $subsections first second third fourth ?first ?second }
 "Extracting the last element:"
@@ -2076,10 +2204,13 @@ ARTICLE: "sequences-appending" "Appending sequences"
     append
     append-as
     prepend
+    prepend-as
     3append
     3append-as
     surround
     surround-as
+    1surround
+    1surround-as
     glue
     glue-as
 }
@@ -2116,10 +2247,11 @@ $nl
     unclip-last
     cut
     cut*
+    snip
 }
 { $heading "Slice operations" }
 "The slice data type:"
-{ $subsections slice slice? }
+{ $subsections slice slice? >slice< collapse-slice check-slice slice-error }
 "Extracting a slice:"
 { $subsections
     <slice>
@@ -2131,7 +2263,7 @@ $nl
 "Removing the first or last element:"
 { $subsections rest-slice but-last-slice }
 "Taking a sequence apart into a head and a tail:"
-{ $subsections unclip-slice unclip-last-slice cut-slice }
+{ $subsections unclip-slice unclip-last-slice cut-slice cut-slice* snip-slice halves midpoint }
 "Replacing slices with new elements:"
 { $subsections replace-slice } ;
 
@@ -2139,8 +2271,11 @@ ARTICLE: "sequences-combinators" "Sequence combinators"
 "Iteration:"
 { $subsections
     each
+    each-from
     each-index
     reduce
+    reduce-index
+    binary-reduce
     interleave
 }
 "Mapping:"
@@ -2149,6 +2284,9 @@ ARTICLE: "sequences-combinators" "Sequence combinators"
     map-as
     map-index
     map-index-as
+    map-integers
+    map-integers-as
+    map-integers-from-as
     map-reduce
     accumulate
     accumulate-as
@@ -2159,6 +2297,10 @@ ARTICLE: "sequences-combinators" "Sequence combinators"
 { $subsections
     filter
     filter-as
+    reject
+    reject-as
+    sift
+    harvest
     partition
 }
 "Counting:"
@@ -2184,10 +2326,12 @@ ARTICLE: "sequences-combinators" "Sequence combinators"
     replicate-as
     produce
     produce-as
+    follow
 }
 "Math:"
 { $subsections
     sum
+    map-sum
     product
 }
 "Testing if a sequence contains elements satisfying a predicate:"
@@ -2206,11 +2350,13 @@ ARTICLE: "sequence-2combinators" "Pair-wise sequence combinators"
 "There is a set of combinators which traverse two sequences pairwise. If one sequence is shorter than the other, then only the prefix having the length of the minimum of the two is examined."
 { $subsections
     2each
+    2each-from
     2reduce
     2map
     2map-as
     2map-reduce
     2all?
+    2any?
 } ;
 
 ARTICLE: "sequence-3combinators" "Triple-wise sequence combinators"
@@ -2221,7 +2367,7 @@ ARTICLE: "sequences-tests" "Testing sequences"
 "Testing for an empty sequence:"
 { $subsections empty? }
 "Testing indices:"
-{ $subsections bounds-check? }
+{ $subsections bounds-check? bounds-check bounds-error }
 "Testing if a sequence contains an object:"
 { $subsections member? member-eq? }
 "Testing if a sequence contains a subsequence:"
@@ -2234,6 +2380,7 @@ ARTICLE: "sequences-search" "Searching sequences"
     index-from
     last-index
     last-index-from
+    indices
 }
 "Finding the start of a subsequence:"
 { $subsections
@@ -2249,6 +2396,8 @@ ARTICLE: "sequences-search" "Searching sequences"
     find-from
     find-last
     find-last-from
+    find-index
+    find-index-from
     map-find
     map-find-last
 } ;
@@ -2283,7 +2432,7 @@ ARTICLE: "sequences-destructive" "Destructive sequence operations"
     { { $link filter } { $link filter! } }
 }
 "Changing elements:"
-{ $subsections map! accumulate! accumulate*! change-nth }
+{ $subsections map! accumulate! accumulate*! change-nth set-first set-second set-third set-fourth set-last }
 "Deleting elements:"
 { $subsections
     remove!
@@ -2292,6 +2441,7 @@ ARTICLE: "sequences-destructive" "Destructive sequence operations"
     delete-slice
     delete-all
     filter!
+    reject!
 }
 "Adding elements:"
 { $subsections
@@ -2324,6 +2474,7 @@ ARTICLE: "sequences-comparing" "Comparing sequences"
     mismatch
     drop-prefix
     assert-sequence=
+    assert-sequence
 }
 "The " { $link <=> } " generic word performs lexicographic comparison when applied to sequences." ;
 
@@ -2341,6 +2492,8 @@ ARTICLE: "sequences-combinator-implementation" "Implementing sequence combinator
     selector
     selector-as
     2selector
+    push-when
+    push-either
 } ;
 
 ARTICLE: "sequences-cartesian" "Cartesian product operations"

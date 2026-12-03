@@ -1,4 +1,4 @@
-USING: help.markup help.syntax kernel sequences strings ;
+USING: help.markup help.syntax kernel math sequences strings ;
 IN: splitting
 
 ARTICLE: "sequences-split" "Splitting sequences"
@@ -17,11 +17,22 @@ ARTICLE: "sequences-split" "Splitting sequences"
     split
     split-indices
     split-slice
+    split-subseq
     split-when
     split-when-slice
+    subseq-range
+    ?snip
+    ?snip-slice
 }
-"Splitting a string into lines:"
-{ $subsections split-lines }
+"Splitting and joining lines and words:"
+{ $subsections
+    split-lines
+    join-lines
+    join-lines-as
+    split-words
+    join-words
+    join-words-as
+}
 "Replacing subsequences with another subsequence:"
 { $subsections replace } ;
 
@@ -78,6 +89,26 @@ HELP: split
 { $description "Splits " { $snippet "seq" } " at each occurrence of an element of " { $snippet "separators" } " and outputs an array of pieces. The pieces do not include the elements along which the sequence was split." }
 { $examples { $example "USING: prettyprint splitting ;" "\"hello world-how are you?\" \" -\" split ." "{ \"hello\" \"world\" \"how\" \"are\" \"you?\" }" } } ;
 
+HELP: split-slice
+{ $values { "seq" sequence } { "separators" sequence } { "pieces" "a new array" } }
+{ $description "Like " { $link split } ", except the resulting pieces are " { $link slice } "s." } ;
+
+HELP: subseq-range
+{ $values { "seq" sequence } { "subseq" sequence } { "from/f" { $maybe integer } } { "to/f" { $maybe integer } } }
+{ $description "Searches for the first occurrence of " { $snippet "subseq" } " in " { $snippet "seq" } " and outputs its start and end indices, or " { $link f } " and " { $link f } " if not found." } ;
+
+HELP: ?snip
+{ $values { "from/f" { $maybe integer } } { "to/f" { $maybe integer } } { "seq" sequence } { "before" sequence } { "after" { $maybe sequence } } }
+{ $description "If " { $snippet "from/f" } " is not " { $link f } ", calls " { $link snip } " to split " { $snippet "seq" } " into the portions before " { $snippet "from/f" } " and from " { $snippet "to/f" } " onward; otherwise outputs " { $snippet "seq" } " and " { $link f } "." } ;
+
+HELP: ?snip-slice
+{ $values { "from/f" { $maybe integer } } { "to/f" { $maybe integer } } { "seq" sequence } { "before" sequence } { "after" { $maybe slice } } }
+{ $description "Like " { $link ?snip } ", except uses " { $link snip-slice } " to return " { $link slice } "s when " { $snippet "from/f" } " is not " { $link f } "." } ;
+
+HELP: split-subseq
+{ $values { "seq" sequence } { "subseq" sequence } { "seqs" "a new array" } }
+{ $description "Splits " { $snippet "seq" } " at every occurrence of " { $snippet "subseq" } " and outputs an array of pieces as " { $link slice } "s. If " { $snippet "subseq" } " is empty, outputs a 1-element array containing " { $snippet "seq" } "." } ;
+
 HELP: ?head
 { $values { "seq" sequence } { "begin" sequence } { "newseq" "a new sequence" } { "?" boolean } }
 { $description "Tests if " { $snippet "seq" } " starts with " { $snippet "begin" } ". If there is a match, outputs the subrange of " { $snippet "seq" } " excluding " { $snippet "begin" } ", and " { $link t } ". If there is no match, outputs " { $snippet "seq" } " and " { $link f } "." } ;
@@ -125,3 +156,23 @@ HELP: replace
                "silly example is silly"
     }
 } ;
+
+HELP: join-lines-as
+{ $values { "seq" sequence } { "exemplar" sequence } }
+{ $description "Joins a sequence of sequences with newline (" { $snippet "\"\\n\"" } ") separators, outputting a new sequence of the same type as " { $snippet "exemplar" } "." } ;
+
+HELP: join-lines
+{ $values { "seq" sequence } }
+{ $description "Joins a sequence of strings with newline (" { $snippet "\"\\n\"" } ") separators into a single string." } ;
+
+HELP: split-words
+{ $values { "seq" sequence } }
+{ $description "Splits a string at each space character (" { $snippet "\" \"" } ") and outputs an array of pieces." } ;
+
+HELP: join-words-as
+{ $values { "seq" sequence } { "exemplar" sequence } }
+{ $description "Joins a sequence of sequences with space (" { $snippet "\" \"" } ") separators, outputting a new sequence of the same type as " { $snippet "exemplar" } "." } ;
+
+HELP: join-words
+{ $values { "seq" sequence } }
+{ $description "Joins a sequence of strings with space (" { $snippet "\" \"" } ") separators into a single string." } ;

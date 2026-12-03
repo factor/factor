@@ -6,6 +6,7 @@ ABOUT: "io.streams.byte-array"
 ARTICLE: "io.streams.byte-array" "Byte-array streams"
 "Byte array streams:"
 { $subsections
+    byte-reader
     <byte-reader>
     <byte-writer>
 }
@@ -13,6 +14,13 @@ ARTICLE: "io.streams.byte-array" "Byte-array streams"
 { $subsections
     with-byte-reader
     with-byte-writer
+} ;
+
+HELP: byte-reader
+{ $class-description "A seekable binary input stream that reads bytes sequentially from an underlying " { $link byte-array } "." }
+{ $slots
+    { "underlying" { "the underlying " { $link byte-array } " being read from" } }
+    { "i" "the current byte offset in the underlying byte array" }
 } ;
 
 HELP: <byte-reader>

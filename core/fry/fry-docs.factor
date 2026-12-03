@@ -1,4 +1,4 @@
-USING: help.markup help.syntax quotations kernel ;
+USING: help.markup help.syntax kernel quotations sequences words ;
 IN: fry
 
 HELP: _
@@ -24,6 +24,23 @@ HELP: '[
 
 HELP: >r/r>-in-fry-error
 { $error-description "Thrown by " { $link POSTPONE: '[ } " if the fried quotation contains calls to retain stack manipulation primitives." } ;
+
+HELP: not-in-a-fry
+{ $error-description "Thrown if a fry specifier (" { $link POSTPONE: _ } " or " { $link POSTPONE: @ } ") is executed directly outside of a fried quotation." } ;
+
+HELP: in-fry?
+{ $var-description "Boolean variable set to " { $link t } " while parsing the body of a fried quotation." } ;
+
+HELP: fry-word
+{ $class-description "Predicate class of uninterned inline words representing parsed fried quotations. Each instance stores its original source form in the " { $snippet "\"fry\"" } " word property so tools such as the prettyprinter and single-step walker can display and step over the fry form while the compiler inlines its expanded definition." } ;
+
+HELP: <fry-word>
+{ $values
+    { "source" sequence }
+    { "quot" quotation }
+    { "word" fry-word }
+}
+{ $description "Creates an uninterned inline " { $link fry-word } " whose definition is " { $snippet "quot" } " and whose " { $snippet "\"fry\"" } " word property is set to " { $snippet "source" } " (a two-element sequence of the fry opener and unexpanded body)." } ;
 
 ARTICLE: "fry.examples" "Examples of fried quotations"
 "The easiest way to understand fried quotations is to look at some examples."
@@ -97,6 +114,14 @@ $nl
 $nl
 "Fried quotations can also be constructed without using a parsing word; this is useful when meta-programming:"
 { $subsections fry }
+"Internal representation and error conditions:"
+{ $subsections
+    fry-word
+    <fry-word>
+    in-fry?
+    not-in-a-fry
+    >r/r>-in-fry-error
+}
 "Fried quotations are an abstraction on top of the " { $link "compositional-combinators" } "; their use is encouraged over the combinators, because often the fry form is shorter and clearer than the combinator form." ;
 
 ABOUT: "fry"

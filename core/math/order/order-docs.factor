@@ -124,6 +124,7 @@ ARTICLE: "math.order" "Linear order protocol"
     min
     max
     clamp
+    [-]
 }
 "Out of the above generic words, it suffices to implement " { $link <=> } " alone. The others may be provided as an optimization."
 { $subsections "math.order.example" }

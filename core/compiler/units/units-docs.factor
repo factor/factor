@@ -1,30 +1,60 @@
-USING: classes.tuple.private compiler.units.private definitions
-help.markup help.syntax kernel kernel.private parser quotations
-sequences source-files stack-checker.errors words ;
+USING: arrays classes classes.tuple.private compiler.units.private
+definitions generic help.markup help.syntax kernel kernel.private
+math parser quotations sequences sets source-files
+stack-checker.errors words ;
 IN: compiler.units
 
 ARTICLE: "compilation-units-internals" "Compilation units internals"
 "These words do not need to be called directly, and only serve to support the implementation."
 $nl
 "Compiling a set of words:"
-{ $subsections compile }
+{ $subsections
+    compile
+    without-optimizer
+    compiler-impl
+}
 "Words called to associate a definition with a compilation unit and a source file location:"
 { $subsections
+    <definitions>
     remember-definition
     remember-class
+    fake-definition
+    throw-redefine-error
 }
 "Forward reference checking (see " { $link "definition-checking" } "):"
 { $subsections forward-reference? }
-"A hook to be called at the end of the compilation unit. If the optimizing compiler is loaded, this compiles new words with the " { $link "compiler" } ":"
-{ $subsections recompile }
+"Compiler hooks called during compilation units. If the optimizing compiler is loaded, these compile new words with the " { $link "compiler" } ":"
+{ $subsections
+    recompile
+    to-recompile
+    update-call-sites
+    changed-call-sites
+    process-forgotten-words
+    filter-word-defs
+}
+"Effect counter tracking:"
+{ $subsections
+    effect-counter
+    always-bump-effect-counter?
+}
+"Definition observers:"
+{ $subsections
+    definition-observers
+    add-definition-observer
+    remove-definition-observer
+    notify-definition-observers
+    definitions-changed
+}
 "Low-level compiler interface exported by the Factor VM:"
 { $subsections modify-code-heap }
-"Variables maintaining state within a compilation unit."
+"Variables maintaining state within a compilation unit:"
 { $subsections
-  changed-definitions
-  maybe-changed
-  outdated-generics
-  outdated-tuples
+    new-definitions
+    old-definitions
+    changed-definitions
+    maybe-changed
+    outdated-generics
+    outdated-tuples
 } ;
 
 ARTICLE: "compilation-units" "Compilation units"
@@ -127,3 +157,74 @@ $nl
 HELP: compile
 { $values { "words" { $sequence word } } }
 { $description "Compiles a set of words." } ;
+
+HELP: <definitions>
+{ $values { "pair" "a two-element array of empty sets" } }
+{ $description "Creates a pair of empty sets for tracking non-class and class definitions in a compilation unit." } ;
+
+HELP: throw-redefine-error
+{ $values { "definition" "a definition specifier" } }
+{ $description "Throws a restartable " { $link redefine-error } " for " { $snippet "definition" } "." } ;
+
+HELP: fake-definition
+{ $values { "definition" "a definition specifier" } }
+{ $description "Removes " { $snippet "definition" } " from " { $link old-definitions } " so that it is not treated as removed or forward-referenced when the current source file finishes parsing." } ;
+
+HELP: remember-class
+{ $values { "class" class } { "loc" "a " { $snippet "{ path line# }" } " pair" } }
+{ $description "Saves the location of a class definition and associates it with the current source file in " { $link new-definitions } "." }
+{ $errors "Throws a " { $link redefine-error } " if the class has already been defined in the current compilation unit." } ;
+
+HELP: forward-reference?
+{ $values { "word" word } { "?" boolean } }
+{ $description "Tests whether " { $snippet "word" } " was defined in " { $link old-definitions } " and has not yet been redefined in " { $link new-definitions } "." } ;
+
+HELP: compiler-impl
+{ $var-description "Stores the current compiler implementation object used by hooks such as " { $link recompile } " and " { $link to-recompile } ", or " { $link f } " for the non-optimizing compiler." } ;
+
+HELP: update-call-sites
+{ $values { "class" class } { "generic" generic } { "words" sequence } }
+{ $contract "Hook on " { $link compiler-impl } " that returns a sequence of words calling " { $snippet "generic" } " that must be recompiled when methods on " { $snippet "class" } " change." } ;
+
+HELP: changed-call-sites
+{ $values { "class" class } { "generic" generic } }
+{ $description "Computes the call sites affected by a change to " { $snippet "generic" } " on " { $snippet "class" } " via " { $link update-call-sites } " and marks each affected word with " { $link changed-definition } "." } ;
+
+HELP: process-forgotten-words
+{ $values { "words" { $sequence word } } }
+{ $contract "Hook on " { $link compiler-impl } " called at the end of a compilation unit to clean up compiler metadata for words that have been forgotten." } ;
+
+HELP: filter-word-defs
+{ $values { "defset" set } { "words" sequence } }
+{ $description "Extracts all " { $link word } " instances from the definition set " { $snippet "defset" } "." } ;
+
+HELP: without-optimizer
+{ $values { "quot" quotation } }
+{ $description "Calls " { $snippet "quot" } " with " { $link compiler-impl } " bound to " { $link f } ", disabling the optimizing compiler." } ;
+
+HELP: definition-observers
+{ $var-description "Stores a sequence of observer objects notified via " { $link definitions-changed } " at the end of a compilation unit." } ;
+
+HELP: definitions-changed
+{ $values { "set" set } { "obj" object } }
+{ $contract "Notifies observer " { $snippet "obj" } " that the definitions in " { $snippet "set" } " were added, changed, or forgotten in a compilation unit." } ;
+
+HELP: add-definition-observer
+{ $values { "obj" object } }
+{ $description "Adds " { $snippet "obj" } " to " { $link definition-observers } " so that " { $link definitions-changed } " is called on it when definitions change." } ;
+
+HELP: remove-definition-observer
+{ $values { "obj" object } }
+{ $description "Removes " { $snippet "obj" } " from " { $link definition-observers } "." } ;
+
+HELP: notify-definition-observers
+{ $values { "set" set } }
+{ $description "Calls " { $link definitions-changed } " with " { $snippet "set" } " on every observer registered in " { $link definition-observers } "." } ;
+
+HELP: effect-counter
+{ $values { "n" integer } }
+{ $description "Outputs the current value of " { $link REDEFINITION-COUNTER } ", which is incremented whenever word stack effects may have changed." } ;
+
+HELP: always-bump-effect-counter?
+{ $values { "defspec" "a definition specifier" } { "?" boolean } }
+{ $contract "Tests whether modifying " { $snippet "defspec" } " should always increment " { $link effect-counter } "." } ;

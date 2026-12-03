@@ -1,4 +1,5 @@
-USING: assocs help.markup help.syntax kernel hashtables.private ;
+USING: assocs hashtables.private help.markup help.syntax kernel
+math sequences ;
 IN: hashtables
 
 ARTICLE: "hashtables.private" "Hashtable implementation details"
@@ -45,13 +46,19 @@ $nl
 "In certain advanced applications, this cannot be avoided and the best design involves mutating hashtable keys. In this case, a custom " { $link hashcode* } " method must be defined which only depends on immutable slots."
 $nl
 "In addition, the " { $link equal? } " and " { $link hashcode* } " methods must be congruent, and if one is defined the other should be defined also. This is documented in detail in the documentation for these respective words."
-{ $subsections hashcode hashcode* identity-hashcode } ;
+{ $subsections hashcode hashcode* identity-hashcode hash-combine } ;
 
 ARTICLE: "hashtables.utilities" "Hashtable utilities"
 "Utility words to create a new hashtable from a single key/value pair:"
 { $subsections
     associate
     ?set-at
+}
+"Validating and parsing key/value pair sequences into hashtables:"
+{ $subsections
+    parse-hashtable
+    check-hashtable
+    malformed-hashtable-pair
 } ;
 
 ABOUT: "hashtables"
@@ -129,3 +136,21 @@ HELP: >hashtable
 HELP: rehash
 { $values { "hash" hashtable } }
 { $description "Rebuild the hashtable. This word should be called if the hashcodes of the hashtable's keys have changed, or if the hashing algorithms themselves have changed, neither of which should occur during normal operation." } ;
+
+HELP: hash-combine
+{ $values { "hash1" integer } { "hash2" integer } { "newhash" integer } }
+{ $description "Combines two hashcodes into a single hashcode." } ;
+
+HELP: malformed-hashtable-pair
+{ $values { "seq" sequence } { "pair" sequence } }
+{ $description "Thrown by " { $link check-hashtable } " when an element of " { $snippet "seq" } " does not have length 2." } ;
+
+HELP: check-hashtable
+{ $values { "seq" sequence } }
+{ $description "Verifies that every element of " { $snippet "seq" } " is a 2-element sequence, outputting " { $snippet "seq" } " unchanged." }
+{ $errors "Throws " { $link malformed-hashtable-pair } " if any element does not have length 2." } ;
+
+HELP: parse-hashtable
+{ $values { "seq" sequence } { "hashtable" hashtable } }
+{ $description "Validates that every element of " { $snippet "seq" } " is a 2-element key/value pair and constructs a new " { $link hashtable } " from it." }
+{ $errors "Throws " { $link malformed-hashtable-pair } " if any element does not have length 2." } ;

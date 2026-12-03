@@ -9,7 +9,16 @@ $nl
     builtin-class
     builtin-class?
 }
+"Mapping between built-in classes and pointer type tags:"
+{ $subsections
+    builtins
+    class>type
+    type>class
+    full-cover
+}
 "See " { $link "class-index" } " for a list of built-in classes." ;
+
+ABOUT: "builtin-classes"
 
 HELP: builtin-class
 { $class-description "The class of built-in classes." }
@@ -27,3 +36,11 @@ HELP: type>class
 { $values { "n" "a non-negative integer" } { "class" class } }
 { $description "Outputs a builtin class whose instances are precisely those having a given pointer tag." }
 { $notes "The parameter " { $snippet "n" } " must be between 0 and the return value of " { $link num-types } "." } ;
+
+HELP: class>type
+{ $values { "class" builtin-class } { "n" "a non-negative integer" } }
+{ $description "Outputs the numeric pointer type tag associated with a built-in class." }
+{ $see-also type>class } ;
+
+HELP: full-cover
+{ $description "Accumulates all built-in classes into the current " { $vocab-link "make" } " sequence via class flattening, representing a full cover of all built-in types." } ;

@@ -14,9 +14,14 @@ HELP: wrapped-hashtable
 { $class-description "A hashtable that uses wrapped keys to provide a different hashcode implementation." } ;
 
 ARTICLE: "hashtables.wrapped" "Wrapped Hashtable protocol"
-"The " { $vocab-link "hashtables.wrapped" } " describes a protocol for defining hashtables that "
+"The " { $vocab-link "hashtables.wrapped" } " vocabulary describes a protocol for defining hashtables that "
 "use custom hashing algorithms."
 $nl
+"Wrapped hashtables inherit from a base class and implement a key-wrapping generic word:"
+{ $subsections
+    wrapped-hashtable
+    wrap-key
+}
 "To create a custom wrapped hashtable, you must define a wrapper for your keys (usually a tuple class)."
 " For this wrapper, you have to define the following generics:"
 { $list

@@ -1,6 +1,27 @@
-USING: kernel generic help.markup help.syntax math classes
-quotations generic.math.private ;
+USING: classes generic help.markup help.syntax kernel math
+quotations ;
 IN: generic.math
+
+ARTICLE: "generic.math" "Math method combination"
+"The " { $vocab-link "generic.math" } " vocabulary implements the double-dispatching math method combination used by binary arithmetic operators such as " { $link + } " and " { $link * } ". See " { $link POSTPONE: MATH: } " and " { $link "number-protocol" } "."
+$nl
+"Classes and combination:"
+{ $subsections
+    math-combination
+    math-generic
+    math-class
+}
+"Numerical upgrading and method generation:"
+{ $subsections
+    math-class-max
+    math-upgrade
+    math-method
+    object-method
+    default-math-method
+    no-math-method
+} ;
+
+ABOUT: "generic.math"
 
 HELP: math-class-max
 { $values { "class1" class } { "class2" class } { "class" class } }
@@ -22,6 +43,14 @@ HELP: no-math-method
 { $values { "left" object } { "right" object } { "generic" generic } }
 { $description "Throws a " { $link no-math-method } " error." }
 { $error-description "Thrown by generic words using the " { $link math-combination } " method combination if there is no suitable method defined for the two inputs." } ;
+
+HELP: default-math-method
+{ $values { "generic" generic } { "quot" quotation } }
+{ $description "Outputs a quotation that throws a " { $link no-math-method } " error for " { $snippet "generic" } "." } ;
+
+HELP: object-method
+{ $values { "generic" generic } { "quot" quotation } }
+{ $description "Outputs a quotation calling the " { $link object } " method on " { $snippet "generic" } " if one is defined, or the default error quotation from " { $link default-math-method } " otherwise." } ;
 
 HELP: math-method
 { $values { "word" generic } { "class1" class } { "class2" class } { "quot" quotation } }

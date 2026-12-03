@@ -8,15 +8,17 @@ $nl
 $nl
 "Byte arrays play a special role in the C library interface; they can be used to pass binary data back and forth between Factor and C. See " { $link "c-pointers" } "."
 $nl
-"Byte arrays form a class of objects."
+"Byte arrays form a class of objects, and implement the " { $link byte-sequence } " mixin:"
 { $subsections
     byte-array
     byte-array?
+    byte-sequence
 }
 "There are several ways to construct byte arrays."
 { $subsections
     >byte-array
     <byte-array>
+    (byte-array)
     1byte-array
     2byte-array
     3byte-array
@@ -29,6 +31,9 @@ ABOUT: "byte-arrays"
 
 HELP: byte-array
 { $class-description "The class of byte arrays. See " { $link "syntax-byte-arrays" } " for syntax and " { $link "byte-arrays" } " for general information." } ;
+
+HELP: byte-sequence
+{ $class-description "A mixin class implemented by sequences whose elements are raw bytes, such as " { $link byte-array } " and byte vectors." } ;
 
 HELP: <byte-array>
 { $values { "n" "a non-negative integer" } { "byte-array" byte-array } }

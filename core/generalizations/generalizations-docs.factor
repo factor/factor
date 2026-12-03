@@ -271,11 +271,40 @@ HELP: n*quot
 }
 { $description "Construct a quotation containing the contents of " { $snippet "seq" } " repeated " { $snippet "n" } " times." } ;
 
+HELP: call-n
+{ $values { "n" integer } }
+{ $description "A macro that calls the quotation on the top of the stack " { $snippet "n" } " times." } ;
+
+HELP: nover
+{ $values { "n" integer } }
+{ $description "A generalization of " { $link over } " and " { $link 2over } " that copies the " { $snippet "n" } " stack items below the top of the stack onto the top of the stack." } ;
+
+HELP: nbi
+{ $values { "quot1" quotation } { "quot2" quotation } { "n" integer } }
+{ $description "A generalization of " { $link bi } ", " { $link 2bi } ", and " { $link 3bi } " that applies " { $snippet "quot1" } " and " { $snippet "quot2" } " to the top " { $snippet "n" } " values on the stack." } ;
+
+HELP: nspread*
+{ $values { "m" integer } { "n" integer } }
+{ $description "A generalization of " { $link spread* } " that applies " { $snippet "n" } " quotations taken from the top of the stack to " { $snippet "n" } " consecutive groups of " { $snippet "m" } " stack values." } ;
+
+HELP: mnapply
+{ $values { "quot" quotation } { "m" integer } { "n" integer } }
+{ $description "A generalization of " { $link napply } " that applies " { $snippet "quot" } " to " { $snippet "n" } " consecutive groups of " { $snippet "m" } " stack values." } ;
+
+HELP: nbi-curry
+{ $values { "n" integer } }
+{ $description "A generalization of " { $link bi-curry } " that curries " { $snippet "n" } " stack values onto each of the two quotations at the top of the stack." } ;
+
+HELP: map-compose
+{ $values { "quots" "a sequence of quotations" } { "quot" quotation } }
+{ $description "A macro that composes " { $snippet "quot" } " onto the end of each quotation in " { $snippet "quots" } " at compile time and pushes the resulting sequence of quotations." } ;
+
 ARTICLE: "shuffle-generalizations" "Generalized shuffle words"
 { $subsections
     ndup
     dupn
     npick
+    nover
     nrot
     -nrot
     nnip
@@ -288,18 +317,25 @@ ARTICLE: "combinator-generalizations" "Generalized combinators"
 { $subsections
     ndip
     nkeep
+    nbi
     napply
+    mnapply
     ncleave
     nspread
     cleave*
     spread*
+    nspread*
     apply-curry
     cleave-curry
     spread-curry
+    nbi-curry
 } ;
 
 ARTICLE: "other-generalizations" "Additional generalizations"
 { $subsections
+    call-n
+    n*quot
+    map-compose
     ncurry
     nwith
     nsum

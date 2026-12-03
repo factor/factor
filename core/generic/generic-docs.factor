@@ -1,6 +1,7 @@
-USING: classes classes.algebra combinators effects kernel generic.hook
-generic.math generic.single generic.standard help.markup
-help.syntax math quotations words ;
+USING: assocs classes classes.algebra combinators effects
+generic.hook generic.math generic.single generic.standard
+help.markup help.syntax kernel math quotations sequences strings
+words ;
 IN: generic
 
 ARTICLE: "method-order" "Method precedence"
@@ -29,6 +30,8 @@ $nl
 { $subsections
     generic
     generic?
+    method
+    default-method
 }
 "New generic words can be defined:"
 { $subsections
@@ -36,17 +39,40 @@ $nl
     define-simple-generic
 }
 "Methods can be added to existing generic words:"
-{ $subsections create-method }
+{ $subsections
+    create-method
+    check-method
+    check-method-error
+}
 "Method definitions can be looked up:"
-{ $subsections lookup-method ?lookup-method }
+{ $subsections
+    lookup-method
+    ?lookup-method
+    method-lookup-failed
+    method-classes
+    nearest-class
+    method-for-class
+}
 "Finding the most specific method for an object:"
 { $subsections effective-method }
 "A generic word contains methods; the list of methods specializing on a class can also be obtained:"
 { $subsections implementors }
-"Low-level word which rebuilds the generic word after methods are added or removed, or the method combination is changed:"
-{ $subsections make-generic }
-"Low-level method constructor:"
-{ $subsections <method> }
+"Low-level words for rebuilding generic words and managing methods:"
+{ $subsections
+    make-generic
+    remake-generic
+    remake-generics
+    update-generic
+    with-methods
+    <method>
+    method-word-name
+    method-word-props
+    implementor-classes
+    with-implementors
+    reveal-method
+    <default-method>
+    define-default-method
+}
 "Methods may be pushed on the stack with a literal syntax:"
 { $subsections POSTPONE: M\ }
 { $see-also "see" } ;
@@ -66,7 +92,13 @@ ARTICLE: "method-combination" "Custom method combination"
 }
 "Developing a custom method combination requires that a parsing word calling " { $link define-generic } " be defined; additionally, it is a good idea to implement the " { $link "definition-protocol" } " on the class of words having this method combination, to properly support developer tools."
 $nl
-"The combination quotation passed to " { $link define-generic } " has stack effect " { $snippet "( word -- quot )" } ". It's job is to call various introspection words, including at least obtaining the set of methods defined on the generic word, then combining these methods in some way to produce a quotation."
+"Method combination protocol words:"
+{ $subsections
+    perform-combination
+    make-default-method
+    check-combination-effect
+    make-consult-quot
+}
 { $see-also "generic-introspection" } ;
 
 ARTICLE: "call-next-method" "Calling less-specific methods"
@@ -77,7 +109,12 @@ $nl
 "A lower-level word which the above expands into:"
 { $subsections (call-next-method) }
 "To look up the next applicable method reflectively:"
-{ $subsections next-method }
+{ $subsections
+    next-method
+    next-method-class
+    next-method-quot
+    next-method-quot*
+}
 "Errors thrown by improper calls to " { $link POSTPONE: call-next-method } ":"
 { $subsections
     inconsistent-next-method
@@ -202,3 +239,109 @@ HELP: make-consult-quot
 { $notes "This is already implemented for " { $snippet "standard-combination" } " and " { $snippet "hook-combination" } ", and thus only needs to be specialized if you are implementing " { $snippet "CONSULT:" } " for a different kind of combination." }
 { $heading "Reasoning" }
 "For standard method combinations, this calls the quotation to obtain the consulted object, and then executes the generic word, which naturally dispatches against the object on the stack. This is not sufficient for hook combinations, which must have the generic word executed with a variable bound to the result of the quotation. This generic is what allows for specializing the behavior of the methods that " { $snippet "CONSULT:" } " creates." ;
+
+HELP: perform-combination
+{ $values { "word" generic } { "combination" object } }
+{ $contract "Generates and defines the dispatch body of the generic word " { $snippet "word" } " according to its method combination " { $snippet "combination" } "." } ;
+
+HELP: make-default-method
+{ $values { "generic" generic } { "combination" object } { "method" quotation } }
+{ $contract "Outputs a quotation implementing the default method for " { $snippet "generic" } " under " { $snippet "combination" } ", invoked when no more specific method matches." } ;
+
+HELP: check-combination-effect
+{ $values { "combination" object } { "effect" effect } }
+{ $contract "Validates that a generic word's declared stack effect " { $snippet "effect" } " is compatible with its method combination " { $snippet "combination" } "." } ;
+
+HELP: method-lookup-failed
+{ $values { "class" class } { "generic" generic } }
+{ $description "Throws a " { $link method-lookup-failed } " error." }
+{ $error-description "Thrown by " { $link lookup-method } " when no method specializing on " { $snippet "class" } " is defined on " { $snippet "generic" } "." } ;
+
+HELP: method-classes
+{ $values { "generic" generic } { "classes" sequence } }
+{ $description "Outputs a sequence of classes for which methods are defined on " { $snippet "generic" } "." } ;
+
+HELP: nearest-class
+{ $values { "class" class } { "generic" generic } { "class/f" { $maybe class } } }
+{ $description "Outputs the most specific class with a method defined on " { $snippet "generic" } " that is a superclass of " { $snippet "class" } ", or " { $link f } " if none exists or dispatch is ambiguous." } ;
+
+HELP: method-for-class
+{ $values { "class" class } { "generic" generic } { "method/f" { $maybe method } } }
+{ $description "Outputs the most specific method on " { $snippet "generic" } " applicable to " { $snippet "class" } ", or " { $link f } " if none exists." } ;
+
+HELP: effective-method
+{ $values { "generic" generic } { "method" method } }
+{ $contract "Inspects the current stack or dynamic variables without modifying them and outputs the " { $link method } " that would execute if " { $snippet "generic" } " were called." } ;
+
+HELP: next-method-class
+{ $values { "class" class } { "generic" generic } { "class/f" { $maybe class } } }
+{ $description "Outputs the most specific class strictly less specific than " { $snippet "class" } " that defines a method on " { $snippet "generic" } ", or " { $link f } " if none exists." } ;
+
+HELP: next-method
+{ $values { "class" class } { "generic" generic } { "method/f" { $maybe method } } }
+{ $description "Outputs the next less-specific method after " { $snippet "class" } " on " { $snippet "generic" } ", or " { $link f } " if none exists." } ;
+
+HELP: next-method-quot*
+{ $values { "class" class } { "generic" generic } { "combination" object } { "quot" { $maybe quotation } } }
+{ $contract "Outputs a quotation that invokes the next less-specific method after " { $snippet "class" } " on " { $snippet "generic" } " under " { $snippet "combination" } ", or " { $link f } " if there is no next method." } ;
+
+HELP: next-method-quot
+{ $values { "method" method } { "quot" { $maybe quotation } } }
+{ $description "Outputs the cached quotation for invoking the next less-specific method from " { $snippet "method" } ", or " { $link f } " if none exists." } ;
+
+HELP: check-method-error
+{ $values { "class" object } { "generic" object } }
+{ $description "Throws a " { $link check-method-error } " error." }
+{ $error-description "Thrown by " { $link check-method } " when " { $snippet "class" } " is not a classoid or " { $snippet "generic" } " is not a generic word." } ;
+
+HELP: remake-generic
+{ $values { "generic" generic } }
+{ $description "Marks " { $snippet "generic" } " as outdated so its definition will be rebuilt by " { $link remake-generics } " at the end of the current compilation unit." }
+$low-level-note ;
+
+HELP: remake-generics
+{ $description "Rebuilds the definitions of all outdated generic words recorded by " { $link remake-generic } " using " { $link make-generic } "." }
+$low-level-note ;
+
+HELP: update-generic
+{ $values { "class" class } { "generic" generic } }
+{ $contract "Called when a method specializing on " { $snippet "class" } " is added to or removed from " { $snippet "generic" } " to mark affected generic words for rebuilding." }
+$low-level-note ;
+
+HELP: method-word-name
+{ $values { "class" class } { "generic" generic } { "string" string } }
+{ $description "Constructs the internal word name string for a method specializing on " { $snippet "class" } " for " { $snippet "generic" } "." }
+$low-level-note ;
+
+HELP: method-word-props
+{ $values { "class" class } { "generic" generic } { "assoc" assoc } }
+{ $description "Constructs the initial word properties hashtable for a method word, storing its " { $snippet "\"method-class\"" } " and " { $snippet "\"method-generic\"" } "." }
+$low-level-note ;
+
+HELP: implementor-classes
+{ $values { "obj" "a class or classoid" } { "class" sequence } }
+{ $contract "Outputs a sequence of classes whose implementor sets should record methods specializing on " { $snippet "obj" } "." }
+$low-level-note ;
+
+HELP: with-implementors
+{ $values { "class" class } { "generic" generic } { "quot" quotation } }
+{ $description "Looks up the implementor sets for all " { $link implementor-classes } " of " { $snippet "class" } " and calls " { $snippet "quot" } " with " { $snippet "generic" } " and that sequence of sets." }
+$low-level-note ;
+
+HELP: reveal-method
+{ $values { "method" method } { "classes" class } { "generic" generic } }
+{ $description "Registers " { $snippet "method" } " in the implementor map for " { $snippet "classes" } " and in " { $snippet "generic" } "'s methods table." }
+$low-level-note ;
+
+HELP: default-method
+{ $class-description "The class of default method words automatically created for generic words to handle dispatch when no user-defined method applies." } ;
+
+HELP: <default-method>
+{ $values { "generic" generic } { "combination" object } { "method" default-method } }
+{ $description "Creates and defines a " { $link default-method } " word on " { $link object } " for " { $snippet "generic" } " using " { $link make-default-method } "." }
+$low-level-note ;
+
+HELP: define-default-method
+{ $values { "generic" generic } { "combination" object } }
+{ $description "Creates a default method for " { $snippet "generic" } " via " { $link <default-method> } " and stores it in its " { $snippet "\"default-method\"" } " word property." }
+$low-level-note ;

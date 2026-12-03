@@ -14,6 +14,7 @@ $nl
     number>string
     >bin
     >oct
+    >dec
     >hex
     >base
 }
@@ -22,8 +23,26 @@ $nl
     string>number
     bin>
     oct>
+    dec>
     hex>
     base>
+}
+"Converting between integers and sequences of digits:"
+{ $subsections
+    >digits
+    digits>
+    >base-digits
+    base-digits>
+    string>digits
+}
+"Converting individual digits:"
+{ $subsections
+    >digit
+    digit>
+}
+"Error thrown when a radix is out of range:"
+{ $subsections
+    invalid-radix
 }
 "You can also input literal numbers in a different base (" { $link "syntax-integers" } ")."
 { $see-also "prettyprint-numbers" } ;

@@ -10,6 +10,11 @@ ARTICLE: "io.encodings.utf16" "UTF-16 encoding"
     utf16le
     utf16be
     utf16n
+}
+"Endianness helper and error condition:"
+{ $subsections
+    choose-utf16-endian
+    missing-bom
 } ;
 
 ABOUT: "io.encodings.utf16"
@@ -29,5 +34,12 @@ HELP: utf16
 HELP: utf16n
 { $class-description "The encoding descriptor for UTF-16 without a byte order mark in native endian order. This is useful mostly for FFI calls which take input of strings of the type " { $snippet "wchar_t*" } "." }
 { $see-also "encodings-introduction" } ;
+
+HELP: choose-utf16-endian
+{ $values { "descriptor" "either " { $link utf16le } " or " { $link utf16be } } }
+{ $description "Outputs the UTF-16 encoding descriptor matching the native byte order of the current CPU (" { $link utf16le } " on little-endian platforms and " { $link utf16be } " on big-endian platforms)." } ;
+
+HELP: missing-bom
+{ $error-description "Thrown when creating a decoder with the " { $link utf16 } " encoding descriptor and the stream does not begin with a valid UTF-16 byte order mark (" { $snippet "0xFF 0xFE" } " or " { $snippet "0xFE 0xFF" } ")." } ;
 
 { utf16 utf16le utf16be utf16n } related-words

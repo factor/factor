@@ -10,7 +10,10 @@ $nl
 "Sorting combinators take comparator quotations with stack effect " { $snippet "( elt1 elt2 -- <=> )" } ", where the output value is one of the three " { $link "order-specifiers" } "."
 $nl
 "Sorting a sequence with a custom comparator:"
-{ $subsections sort-with }
+{ $subsections
+    sort-with
+    inv-sort-with
+}
 "Sorting a sequence with common comparators:"
 { $subsections
     sort
@@ -18,8 +21,12 @@ $nl
     sort-by
     inv-sort-by
     sort-keys
+    inv-sort-keys
     sort-values
-} ;
+    inv-sort-values
+}
+"Sorting two values:"
+{ $subsections sort-pair } ;
 
 ABOUT: "sequences-sorting"
 
@@ -27,6 +34,10 @@ HELP: sort-with
 { $values { "seq" sequence } { "quot" { $quotation ( ... obj1 obj2 -- ... <=> ) } } { "sortedseq" "a new sorted sequence" } }
 { $description "Sorts the elements of " { $snippet "seq" } " into a new array using a stable sort." }
 { $notes "The algorithm used is the merge sort." } ;
+
+HELP: inv-sort-with
+{ $values { "seq" sequence } { "quot" { $quotation ( ... obj1 obj2 -- ... <=> ) } } { "sortedseq" "a new sorted sequence" } }
+{ $description "Sorts the elements of " { $snippet "seq" } " into a new array in reverse order with respect to " { $snippet "quot" } " using a stable sort." } ;
 
 HELP: sort-by
 { $values { "seq" sequence } { "quot" { $quotation ( ... elt -- ... key ) } } { "sortedseq" "a new sorted sequence" } }
@@ -40,13 +51,25 @@ HELP: sort-keys
 { $values { "obj" object } { "sortedseq" "a new sorted sequence" } }
 { $description "Sorts the elements of " { $snippet "obj" } " (converting to an alist first if not a sequence), comparing first elements of pairs using the " { $link <=> } " word." } ;
 
+HELP: inv-sort-keys
+{ $values { "obj" object } { "sortedseq" "a new sorted sequence" } }
+{ $description "Sorts the elements of " { $snippet "obj" } " (converting to an alist first if not a sequence) in descending order, comparing first elements of pairs using " { $link <=> } " inverted." } ;
+
 HELP: sort-values
 { $values { "obj" object } { "sortedseq" "a new sorted sequence" } }
 { $description "Sorts the elements of " { $snippet "obj" } " (converting to an alist first if not a sequence), comparing second elements of pairs using the " { $link <=> } " word." } ;
 
+HELP: inv-sort-values
+{ $values { "obj" object } { "sortedseq" "a new sorted sequence" } }
+{ $description "Sorts the elements of " { $snippet "obj" } " (converting to an alist first if not a sequence) in descending order, comparing second elements of pairs using " { $link <=> } " inverted." } ;
+
 HELP: sort
 { $values { "seq" sequence } { "sortedseq" "a new sorted sequence" } }
 { $description "Sorts a sequence of objects in natural order using the " { $link <=> } " word." } ;
+
+HELP: inv-sort
+{ $values { "seq" sequence } { "sortedseq" "a new sorted sequence" } }
+{ $description "Sorts a sequence of objects in reverse natural order using the " { $link >=< } " word." } ;
 
 HELP: sort-pair
 { $values { "a" object } { "b" object } { "c" object } { "d" object } }

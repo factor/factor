@@ -1,8 +1,11 @@
-USING: alien.accessors alien.c-types alien.libraries
-alien.strings alien.syntax byte-arrays eval help.markup
-help.syntax io io.backend io.encodings.utf16 io.encodings.utf8
-kernel math quotations sequences system ;
+USING: alien.c-types alien.libraries alien.strings alien.syntax
+byte-arrays eval help.markup help.syntax io io.backend
+io.encodings.utf16 io.encodings.utf8 kernel math quotations
+sequences system words ;
 IN: alien
+
+HELP: abi
+{ $class-description "The union class of supported C calling convention symbols: " { $link cdecl } ", " { $link stdcall } ", " { $link fastcall } ", " { $link thiscall } ", and " { $link mingw } "." } ;
 
 HELP: callee-cleanup?
 { $values { "abi" abi } { "?" boolean } }
@@ -42,10 +45,20 @@ HELP: element-size
 { $contract "Outputs the number of bytes used for each element of the sequence." }
 { $notes "If a sequence class implements " { $link element-size } " and " { $link >c-ptr } ", then instances of this sequence, as well as slices of this sequence, can be used as binary objects." } ;
 
-{ >c-ptr element-size byte-length } related-words
+HELP: binary-object
+{ $values { "obj" object } { "c-ptr" c-ptr } { "n" "a non-negative integer" } }
+{ $description "Outputs a pointer to the binary data of " { $snippet "obj" } " using " { $link >c-ptr } " together with its length in bytes using " { $link byte-length } "." } ;
+
+{ >c-ptr element-size byte-length binary-object } related-words
 
 HELP: alien
 { $class-description "The class of alien pointers. See " { $link "syntax-aliens" } " for syntax and " { $link "c-data" } " for general information." } ;
+
+HELP: pinned-alien
+{ $class-description "The class of " { $link alien } " pointers with no underlying Factor object (that is, whose " { $slot "underlying" } " slot is " { $link f } "), representing raw memory addresses that are not moved by the garbage collector." } ;
+
+HELP: pinned-c-ptr
+{ $class-description "The union class of " { $link pinned-alien } " and " { $link f } ", representing C pointers whose address is fixed in memory and will not be moved by the garbage collector." } ;
 
 HELP: dll
 { $class-description "The class of native library handles. See " { $link "syntax-aliens" } " for syntax and " { $link "dll.private" } " for general information."
@@ -73,9 +86,18 @@ $nl
 
 { <alien> <displaced-alien> alien-address } related-words
 
+HELP: <callback>
+{ $values { "word" word } { "return-rewind" integer } { "alien" alien } }
+{ $description "Allocates a C-callable callback stub in the callback heap for the compiled " { $snippet "word" } " and returns its function pointer as an " { $link alien } ". The " { $snippet "return-rewind" } " parameter specifies the number of stack bytes to clean up on return for callee-cleanup calling conventions, or " { $snippet "-1" } " for variadic callbacks." } ;
+
 HELP: free-callback
 { $values { "alien" alien } }
 { $description "Releases the callback heap memory allocated for an alien callback." }
+{ $warning "If the callback is invoked (either from C or Factor) after it has been freed, then Factor may crash." } ;
+
+HELP: unregister-and-free-callback
+{ $values { "alien" alien } }
+{ $description "Removes the callback from the global callbacks table and releases its callback heap memory using " { $link free-callback } "." }
 { $warning "If the callback is invoked (either from C or Factor) after it has been freed, then Factor may crash." } ;
 
 HELP: with-callback
@@ -83,6 +105,10 @@ HELP: with-callback
 { $description "Calls the quotation with an alien value on the stack which is supposed to be a callback. Resources for the callback is guaranteed to be released afterwards." } ;
 
 { <callback> free-callback unregister-and-free-callback with-callback } related-words
+
+HELP: initialize-alien
+{ $values { "symbol" "a symbol" } { "quot" quotation } }
+{ $description "Lazily initializes a global variable named by " { $snippet "symbol" } " once per session by calling " { $snippet "quot" } " (which must output a value), caching the result alongside an alien expiry check, and leaving the value on the stack. After an image save and reload, the expiry check expires and " { $snippet "quot" } " is called again on the next access." } ;
 
 HELP: alien-address
 { $values { "c-ptr" c-ptr } { "addr" "a non-negative integer" } }
@@ -164,11 +190,18 @@ ARTICLE: "alien-expiry" "Alien expiry"
 "When an image is loaded, any alien objects which persisted from the previous session are marked as having expired. This is because the C pointers they contain are almost certainly no longer valid."
 $nl
 "For this reason, the " { $link POSTPONE: ALIEN: } " word should not be used in source files, since loading the source file then saving the image will result in the literal becoming expired. Use " { $link <alien> } " instead, and ensure the word calling " { $link <alien> } " is not declared " { $link POSTPONE: flushable } "."
-{ $subsections expired? } ;
+{ $subsections
+    expired?
+    <bad-alien>
+    initialize-alien
+} ;
 
 ARTICLE: "aliens" "Alien addresses"
 "Instances of the " { $link alien } " class represent pointers to C data outside the Factor heap:"
 { $subsections
+    alien
+    pinned-alien
+    pinned-c-ptr
     <alien>
     <displaced-alien>
     alien-address
@@ -176,6 +209,13 @@ ARTICLE: "aliens" "Alien addresses"
 "Anywhere that an " { $link alien } " instance is accepted, the " { $link f } " singleton may be passed in to denote a null pointer."
 $nl
 "Usually alien objects do not have to be created and dereferenced directly; instead declaring C function parameters and return values as having a " { $link pointer } " type such as " { $snippet "void*" } " takes care of the details."
+$nl
+"Objects that expose raw binary data implement the binary object protocol:"
+{ $subsections
+    element-size
+    byte-length
+    binary-object
+}
 { $subsections
     "syntax-aliens"
     "alien-expiry"
@@ -184,36 +224,16 @@ $nl
 { $subsections "reading-writing-memory" }
 { $see-also "c-data" "c-types-specs" } ;
 
-ARTICLE: "reading-writing-memory" "Reading and writing memory directly"
-"Numerical values can be read from memory addresses and converted to Factor objects using the various typed memory accessor words:"
+ARTICLE: "alien-abi" "Calling conventions"
+"Words that call C functions, define callbacks, or invoke inline assembly take an ABI symbol specifying the calling convention:"
 { $subsections
-    alien-signed-1
-    alien-unsigned-1
-    alien-signed-2
-    alien-unsigned-2
-    alien-signed-4
-    alien-unsigned-4
-    alien-signed-cell
-    alien-unsigned-cell
-    alien-signed-8
-    alien-unsigned-8
-    alien-float
-    alien-double
-}
-"Factor numbers can also be converted to C values and stored to memory:"
-{ $subsections
-    set-alien-signed-1
-    set-alien-unsigned-1
-    set-alien-signed-2
-    set-alien-unsigned-2
-    set-alien-signed-4
-    set-alien-unsigned-4
-    set-alien-signed-cell
-    set-alien-unsigned-cell
-    set-alien-signed-8
-    set-alien-unsigned-8
-    set-alien-float
-    set-alien-double
+    abi
+    cdecl
+    stdcall
+    fastcall
+    thiscall
+    mingw
+    callee-cleanup?
 } ;
 
 ARTICLE: "alien-invoke" "Calling C from Factor"
@@ -226,14 +246,27 @@ ARTICLE: "alien-invoke" "Calling C from Factor"
 "The above parsing words create word definitions which call a lower-level word; you can use it directly, too:"
 { $subsections alien-invoke }
 "Sometimes it is necessary to invoke a C function pointer, rather than a named C function:"
-{ $subsections alien-indirect }
+{ $subsections
+    alien-indirect
+    alien-indirect-varargs
+}
+"Low-level FFI words must be compiled with the optimizing compiler:"
+{ $subsections callsite-not-compiled }
 "There are some details concerning the conversion of Factor objects to C values, and vice versa. See " { $link "c-data" } "." ;
 
 ARTICLE: "alien-callback" "Calling Factor from C"
 "Callbacks can be defined and passed to C code as function pointers; the C code can then invoke the callback and run Factor code:"
 { $subsections
     alien-callback
+    alien-callback-varargs
     POSTPONE: CALLBACK:
+}
+"Low-level callback allocation and lifecycle management:"
+{ $subsections
+    <callback>
+    free-callback
+    unregister-and-free-callback
+    with-callback
 }
 "There are some caveats concerning the conversion of Factor objects to C values, and vice versa. See " { $link "c-data" } "."
 { $see-also "byte-arrays-gc" } ;
@@ -260,8 +293,9 @@ $nl
 ARTICLE: "dll.private" "DLL handles"
 "DLL handles are a built-in class of objects which represent loaded native libraries. DLL handles are instances of the " { $link dll } " class, and have a literal syntax used for debugging printouts; see " { $link "syntax-aliens" } "."
 $nl
-"Usually one never has to deal with DLL handles directly; the C library interface creates them as required. However if direct access to these operating system facilities is required, the following primitives can be used:"
+"Usually one never has to deal with DLL handles directly; the C library interface creates them as required. However if direct access to these operating system facilities is required, the following class and primitives can be used:"
 { $subsections
+    dll
     dlopen
     dlsym
     dlclose
@@ -343,6 +377,7 @@ $nl
     "loading-libs"
     "alien-invoke"
     "alien-callback"
+    "alien-abi"
     "c-data"
     "classes.struct"
     "alien-globals"

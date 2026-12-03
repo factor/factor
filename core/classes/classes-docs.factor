@@ -17,6 +17,13 @@ $nl
     predicate?
 }
 "A predicate word holds a reference to the class it is predicating over in the " { $snippet "\"predicating\"" } " word property." $nl
+"Creating, defining, and querying class predicates:"
+{ $subsections
+    predicate-word
+    predicate-def
+    create-predicate-word
+    define-predicate
+}
 "Implementation of class reloading:"
 { $subsections reset-class forget-class forget-methods } ;
 
@@ -28,16 +35,36 @@ $nl
 "Words for working with classes are found in the " { $vocab-link "classes" } " vocabulary."
 $nl
 "Classes themselves form a class:"
-{ $subsections class? }
+{ $subsections
+    class
+    class?
+    classoid
+    classoid?
+    defining-class
+}
 "You can ask an object for its class:"
 { $subsections class-of }
 "Testing if an object is an instance of a class:"
-{ $subsections instance? }
+{ $subsections
+    instance?
+    check-instance
+    not-an-instance
+}
 "You can ask a class for its superclass:"
 { $subsections
     superclass-of
     superclasses-of
+    superclass-of?
     subclass-of?
+    bad-inheritance
+}
+"Querying class dependencies and containment:"
+{ $subsections
+    contained-classes
+    all-contained-classes
+    class-uses
+    class-usage
+    class-usages
 }
 "Class predicates can be used to test instances directly:"
 { $subsections "class-predicates" }
@@ -116,7 +143,50 @@ HELP: predicate-def
 
 HELP: predicate-word
 { $values { "word" word } { "predicate" "a predicate word" } }
-{ $description "Suffixes the word's name with \"?\" and creates a word with that name in the same vocabulary as the word itself." } ;
+{ $description "Outputs the predicate word associated with a class word." } ;
+
+HELP: create-predicate-word
+{ $values { "word" word } { "predicate" word } }
+{ $description "Creates a predicate word by appending " { $snippet "\"?\"" } " to the name of " { $snippet "word" } " in the same vocabulary as " { $snippet "word" } ", resetting it if it is not already a " { $link predicate } "." } ;
+
+HELP: predicate
+{ $class-description "The class of class membership predicate words." } ;
+
+HELP: classoid
+{ $class-description "The mixin class of class-like objects, including named classes (" { $link class } "), classes currently being defined (" { $link defining-class } "), and anonymous classes such as " { $link "maybes" } ", anonymous unions, anonymous intersections, anonymous complements, and anonymous predicates." } ;
+
+HELP: defining-class
+{ $class-description "The class of words currently in the process of being defined as classes by the parser." } ;
+
+HELP: bad-inheritance
+{ $error-description "Thrown when defining a class would create a cycle in the inheritance hierarchy because the proposed superclass is already a subclass of the class being defined." } ;
+
+HELP: not-an-instance
+{ $error-description "Thrown by " { $link check-instance } " when an object is not an instance of the expected class." } ;
+
+HELP: check-instance
+{ $values { "obj" object } { "class" classoid } }
+{ $description "Checks that " { $snippet "obj" } " is an instance of " { $snippet "class" } ", leaving " { $snippet "obj" } " on the stack if it is." }
+{ $errors "Throws a " { $link not-an-instance } " error if " { $snippet "obj" } " is not an instance of " { $snippet "class" } "." } ;
+
+HELP: superclass-of?
+{ $values { "class" class } { "superclass" class } { "?" boolean } }
+{ $description "Outputs a boolean value indicating whether " { $snippet "class" } " is a superclass of (or equal to) " { $snippet "superclass" } "." } ;
+
+HELP: all-contained-classes
+{ $values { "members" { $sequence classoid } } { "members'" { $sequence classoid } } }
+{ $description "Transitively expands " { $snippet "members" } " with " { $link contained-classes } " and outputs a deduplicated sequence of all classes contained directly or indirectly within " { $snippet "members" } "." }
+{ $see-also contained-classes } ;
+
+HELP: class-uses
+{ $values { "class" class } { "seq" { $sequence class } } }
+{ $description "Outputs a sequence of all classes that " { $snippet "class" } " directly depends on: its union members, intersection participants, and superclass." }
+{ $see-also class-usage class-usages } ;
+
+HELP: class-usages
+{ $values { "class" class } { "seq" { $sequence class } } }
+{ $description "Outputs a sequence of all classes that directly or indirectly depend on " { $snippet "class" } " (the transitive closure of " { $link class-usage } ")." }
+{ $see-also class-usage class-uses } ;
 
 HELP: superclass-of
 { $values { "class" class } { "super" class } }

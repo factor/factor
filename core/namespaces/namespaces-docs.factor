@@ -13,8 +13,10 @@ ARTICLE: "namespaces-change" "Changing variable values"
 { $subsections
     on
     off
+    +@
     inc
     dec
+    counter
     change
     change-global
     toggle
@@ -35,6 +37,7 @@ ARTICLE: "namespaces.private" "Namespace implementation details"
 { $subsections
     get-namestack
     set-namestack
+    init-namestack
     namespace
 }
 "A pair of words push and pop namespaces on the namestack."

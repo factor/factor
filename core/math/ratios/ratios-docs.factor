@@ -17,6 +17,11 @@ $nl
     numerator
     denominator
     >fraction
+    2>fraction
+}
+"Error thrown on division by zero:"
+{ $subsections
+    division-by-zero
 }
 { $see-also "syntax-ratios" } ;
 
@@ -47,3 +52,8 @@ HELP: >fraction
 HELP: 2>fraction
 { $values { "a/b" rational } { "c/d" rational } { "a" integer } { "c" integer } { "b" "a positive integer" } { "d" "a positive integer" } }
 { $description "Extracts the numerator and denominator of two rational numbers at once." } ;
+
+HELP: division-by-zero
+{ $values { "x" number } }
+{ $description "Throws a " { $link division-by-zero } " error." }
+{ $error-description "Thrown when an exact division or reciprocal operation is attempted with a denominator of zero." } ;

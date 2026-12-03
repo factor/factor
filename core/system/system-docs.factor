@@ -1,4 +1,5 @@
-USING: classes.singleton help.markup help.syntax init kernel math ;
+USING: classes.singleton help.markup help.syntax init kernel
+math strings ;
 IN: system
 
 ABOUT: "system"
@@ -14,10 +15,20 @@ ARTICLE: "system" "System interface"
     vm-path
     image-path
 }
+"Getting VM version and build information:"
+{ $subsections
+    vm-info
+    vm-version
+    vm-git-label
+    vm-git-ref
+    vm-git-id
+    vm-compiler
+    vm-compile-time
+}
 "Getting a monotonically increasing nanosecond count:"
 { $subsections nano-count }
 "Exiting the Factor VM:"
-{ $subsections exit quit } ;
+{ $subsections exit (exit) quit } ;
 
 ARTICLE: "cpu" "Processor detection"
 "Processor detection:"
@@ -26,11 +37,20 @@ ARTICLE: "cpu" "Processor detection"
 { $subsections
     x86.32
     x86.64
-    ppc
-    arm
+    arm.32
+    arm.64
+    ppc.32
+    ppc.64
+    riscv.32
+    riscv.64
 }
 "Processor families:"
-{ $subsections x86 } ;
+{ $subsections
+    x86
+    arm
+    ppc
+    riscv
+} ;
 
 ARTICLE: "os" "Operating system detection"
 "Operating system detection:"
@@ -39,12 +59,13 @@ ARTICLE: "os" "Operating system detection"
 { $subsections
     linux
     macos
+    freebsd
     windows
 }
 "Operating system families:"
 { $subsections
     unix
-    windows
+    bsd
 } ;
 
 ARTICLE: "ctrl-break" "Ctrl-Break handler"
@@ -63,11 +84,65 @@ $nl
 "Managing the Ctrl-Break handler:"
 { $subsections enable-ctrl-break disable-ctrl-break } ;
 
+HELP: x86.32
+{ $class-description "Singleton class representing the 32-bit x86 (IA-32) processor architecture." } ;
+
+HELP: x86.64
+{ $class-description "Singleton class representing the 64-bit x86 (x86-64 / AMD64) processor architecture." } ;
+
+HELP: x86
+{ $class-description "Union class of " { $link x86.32 } " and " { $link x86.64 } "." } ;
+
+HELP: arm.32
+{ $class-description "Singleton class representing the 32-bit ARM processor architecture." } ;
+
+HELP: arm.64
+{ $class-description "Singleton class representing the 64-bit ARM (AArch64) processor architecture." } ;
+
+HELP: arm
+{ $class-description "Union class of " { $link arm.32 } " and " { $link arm.64 } "." } ;
+
+HELP: ppc.32
+{ $class-description "Singleton class representing the 32-bit PowerPC processor architecture." } ;
+
+HELP: ppc.64
+{ $class-description "Singleton class representing the 64-bit PowerPC processor architecture." } ;
+
+HELP: ppc
+{ $class-description "Union class of " { $link ppc.32 } " and " { $link ppc.64 } "." } ;
+
+HELP: riscv.32
+{ $class-description "Singleton class representing the 32-bit RISC-V processor architecture." } ;
+
+HELP: riscv.64
+{ $class-description "Singleton class representing the 64-bit RISC-V processor architecture." } ;
+
+HELP: riscv
+{ $class-description "Union class of " { $link riscv.32 } " and " { $link riscv.64 } "." } ;
+
 HELP: cpu
 { $values { "class" singleton-class } }
 { $description
     "Outputs a singleton class with the name of the current CPU architecture."
 } ;
+
+HELP: windows
+{ $class-description "Singleton class representing the Microsoft Windows operating system." } ;
+
+HELP: macos
+{ $class-description "Singleton class representing the Apple macOS operating system." } ;
+
+HELP: linux
+{ $class-description "Singleton class representing the Linux operating system." } ;
+
+HELP: freebsd
+{ $class-description "Singleton class representing the FreeBSD operating system." } ;
+
+HELP: bsd
+{ $class-description "Union class of BSD operating systems, including " { $link freebsd } "." } ;
+
+HELP: unix
+{ $class-description "Union class of Unix-like operating systems, including " { $link macos } ", " { $link linux } ", " { $link freebsd } ", and " { $link bsd } "." } ;
 
 HELP: os
 { $values { "class" singleton-class } }
@@ -75,9 +150,41 @@ HELP: os
     "Outputs a singleton class with the name of the current operating system family."
 } ;
 
+HELP: vm-version
+{ $values { "string" string } }
+{ $description "Outputs the version string of the currently running Factor VM." } ;
+
+HELP: vm-git-label
+{ $values { "string" string } }
+{ $description "Outputs the Git label string recorded when the Factor VM was built, combining the branch or tag reference and commit identifier." } ;
+
+HELP: vm-git-ref
+{ $values { "string" string } }
+{ $description "Outputs the Git branch or tag reference extracted from " { $link vm-git-label } "." } ;
+
+HELP: vm-git-id
+{ $values { "string" string } }
+{ $description "Outputs the Git commit hash extracted from " { $link vm-git-label } "." } ;
+
+HELP: vm-compiler
+{ $values { "string" string } }
+{ $description "Outputs a string identifying the C++ compiler used to build the Factor VM." } ;
+
+HELP: vm-compile-time
+{ $values { "string" string } }
+{ $description "Outputs the build timestamp string of the Factor VM." } ;
+
+HELP: vm-info
+{ $values { "str" string } }
+{ $description "Outputs a formatted summary string describing the Factor VM version, CPU architecture, build number, Git revision, compile timestamp, C++ compiler, and operating system." } ;
+
 HELP: embedded?
 { $values { "?" boolean } }
 { $description "Tests if this Factor instance is embedded in another application." } ;
+
+HELP: (exit)
+{ $values { "n" "an integer exit code" } }
+{ $description "Immediately terminates the Factor process with exit status " { $snippet "n" } ", without flushing streams or running " { $link shutdown-hooks } ". User code should normally call " { $link exit } " instead." } ;
 
 HELP: exit
 { $values { "n" "an integer exit code" } }

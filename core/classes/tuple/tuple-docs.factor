@@ -1,5 +1,5 @@
 USING: arrays assocs classes classes.tuple.private
-compiler.units growable help.markup help.syntax kernel math
+compiler.units effects growable help.markup help.syntax kernel math
 sbufs sequences slots strings vectors words ;
 IN: classes.tuple
 
@@ -91,7 +91,11 @@ ARTICLE: "tuple-constructors" "Tuple constructors"
     boa
 }
 "A shortcut for defining BOA constructors:"
-{ $subsections POSTPONE: C: }
+{ $subsections
+    POSTPONE: C:
+    define-boa-word
+    boa-effect
+}
 "By convention, construction logic is encapsulated in a word named after the tuple class surrounded in angle brackets; for example, the constructor word for a " { $snippet "point" } " class might be named " { $snippet "<point>" } "."
 $nl
 "Constructors play a part in enforcing the invariant that slot values must always match slot declarations. The " { $link new } " word fills in the tuple with initial values, and " { $link boa } " ensures that the values on the stack match the corresponding slot declarations. See " { $link "tuple-declarations" } "."
@@ -192,21 +196,51 @@ $nl
     "tuple-inheritance-anti-example"
 }
 "Declaring a tuple class final prohibits other classes from subclassing it:"
-{ $subsections POSTPONE: final }
+{ $subsections
+    POSTPONE: final
+    make-final
+    final-class?
+    bad-superclass
+}
 { $see-also "call-next-method" "parameterized-constructors" "unions" "mixins" "maybes" } ;
 
 ARTICLE: "tuple-introspection" "Tuple introspection"
+"The set of tuple classes and immutable tuple classes:"
+{ $subsections
+    tuple-class
+    tuple-class?
+    immutable-tuple-class
+    all-slots
+}
 "In addition to the slot reader and writer words which " { $link POSTPONE: TUPLE: } " defines for every tuple class, it is possible to construct and take apart entire tuples in a generic way."
 { $subsections
     pack-tuple
     unpack-tuple
     tuple-slots
+    tuple>slots
     slots>tuple
+    too-many-slots
 }
-"Tuples can be compared for slot equality even if the tuple class overrides " { $link equal? } ":"
-{ $subsections tuple= }
-"Tuple classes can also be defined at run time:"
-{ $subsections define-tuple-class }
+"Tuple slots can also be queried and updated dynamically by name:"
+{ $subsections
+    ?offset-of-slot
+    offset-of-slot
+    get-slot-named
+    set-slot-named
+    set-slots
+    from-slots
+    no-slot
+}
+"Tuples can be compared for slot equality and hashed even if the tuple class overrides " { $link equal? } " or " { $link hashcode* } ":"
+{ $subsections
+    tuple=
+    tuple-hashcode
+}
+"Tuple classes can also be defined and managed at run time:"
+{ $subsections
+    define-tuple-class
+    forget-slot-accessors
+}
 { $see-also "slots" "mirrors" } ;
 
 ARTICLE: "tuple-examples" "Tuple examples"
@@ -474,3 +508,50 @@ HELP: set-slots
 HELP: from-slots
 { $values { "assoc" assoc } { "class" tuple-class } { "tuple" tuple } }
 { $description "Creates a new instance of " { $snippet "class" } " with slot values specified by " { $snippet "assoc" } "." } ;
+
+HELP: immutable-tuple-class
+{ $class-description "The class of " { $link tuple-class } " words whose effective slots are all declared " { $link read-only } "." } ;
+
+HELP: all-slots
+{ $values { "class" class } { "slots" { $sequence slot-spec } } }
+{ $description "Outputs a sequence of all effective " { $link slot-spec } " instances for " { $snippet "class" } ", including slots inherited from superclasses in superclass-to-subclass order." } ;
+
+HELP: slots>tuple
+{ $values { "seq" sequence } { "class" tuple-class } { "tuple" tuple } }
+{ $description "Creates a new instance of " { $snippet "class" } " with slot values taken from " { $snippet "seq" } ". If " { $snippet "seq" } " has fewer elements than " { $snippet "class" } " has slots, the remaining slots are filled with their initial values." }
+{ $errors "Throws " { $link too-many-slots } " if " { $snippet "seq" } " contains more elements than " { $snippet "class" } " has slots, or " { $link bad-slot-value } " if any element does not satisfy its slot's class declaration." } ;
+
+HELP: tuple>slots
+{ $values { "tuple" tuple } { "seq" sequence } { "class" tuple-class } }
+{ $description "Outputs a sequence of " { $snippet "tuple" } "'s slot values together with its tuple class." } ;
+
+HELP: too-many-slots
+{ $error-description "Thrown by " { $link slots>tuple } " and " { $link unpack-tuple } " when more slot values are supplied than the number of slots defined on the tuple class." } ;
+
+HELP: no-slot
+{ $error-description "Thrown by " { $link offset-of-slot } ", " { $link get-slot-named } ", and " { $link set-slot-named } " when a tuple does not have a slot with the requested name." } ;
+
+HELP: make-final
+{ $values { "class" tuple-class } }
+{ $description "Marks " { $snippet "class" } " as final so that it cannot be subclassed, notifying any existing subclasses. This is the run-time equivalent of " { $link POSTPONE: final } "." } ;
+
+HELP: final-class?
+{ $values { "object" object } { "?" boolean } }
+{ $description "Outputs " { $link t } " if " { $snippet "object" } " is a class that cannot be subclassed (such as a " { $link POSTPONE: final } " tuple class, any built-in class other than " { $link tuple } ", or a non-tuple class), and " { $link f } " otherwise." } ;
+
+HELP: boa-effect
+{ $values { "class" tuple-class } { "effect" effect } }
+{ $description "Outputs the stack " { $link effect } " of a BOA constructor for " { $snippet "class" } ", with one input named after each effective slot and one output named after " { $snippet "class" } "." } ;
+
+HELP: define-boa-word
+{ $values { "word" word } { "class" tuple-class } }
+{ $description "Defines " { $snippet "word" } " as an inline BOA constructor for " { $snippet "class" } " with stack effect computed by " { $link boa-effect } ". This is the run-time equivalent of " { $link POSTPONE: C: } "." } ;
+
+HELP: forget-slot-accessors
+{ $values { "class" class } { "slots" { $sequence slot-spec } } }
+{ $description "Forgets the slot reader and writer methods defined on " { $snippet "class" } " for every " { $link slot-spec } " in " { $snippet "slots" } "." }
+$low-level-note ;
+
+HELP: tuple-hashcode
+{ $values { "depth" integer } { "obj" tuple } { "hash" fixnum } }
+{ $description "Computes a hashcode for " { $snippet "obj" } " by combining its class hashcode and the recursive hashcodes of its slot values up to recursion depth " { $snippet "depth" } "." } ;

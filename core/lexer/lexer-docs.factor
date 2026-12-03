@@ -1,4 +1,5 @@
-USING: help.markup help.syntax kernel strings words quotations ;
+USING: classes help.markup help.syntax kernel math quotations
+sequences strings words ;
 IN: lexer
 
 HELP: lexer
@@ -99,19 +100,106 @@ HELP: with-lexer
 { $values { "lexer" lexer } { "quot" quotation } { "newquot" quotation } }
 { $description "Calls the quotation with the " { $link lexer } " variable set to the given lexer. The quotation can make use of words such as " { $link scan-token } ". Any errors thrown by the quotation are wrapped in " { $link lexer-error } " instances." } ;
 
+HELP: lexer-parsing-word
+{ $class-description "Records an active parsing word and its source position on the lexer's " { $snippet "parsing-words" } " stack for error reporting. It has the following slots:"
+    { $slots
+        { "word" { "the parsing " { $link word } } }
+        { "line" "the 1-based line number where the parsing word appeared" }
+        { "line-text" "the source line text" }
+        { "column" "the 0-based column position" }
+    }
+} ;
+
+HELP: push-parsing-word
+{ $values { "word" word } }
+{ $description "Records " { $snippet "word" } " and the current " { $link lexer } " position as a " { $link lexer-parsing-word } " on the lexer's parsing-word stack." } ;
+
+HELP: pop-parsing-word
+{ $description "Pops the most recent " { $link lexer-parsing-word } " from the current " { $link lexer } "'s parsing-word stack." } ;
+
+HELP: skip-shebang
+{ $values { "lexer" lexer } }
+{ $description "Advances " { $snippet "lexer" } " past any leading lines beginning with " { $snippet "#!" } "." } ;
+
+HELP: new-lexer
+{ $values { "text" "a string or sequence of lines" } { "class" class } { "lexer" lexer } }
+{ $description "Creates a new instance of lexer subclass " { $snippet "class" } " initialized with " { $snippet "text" } ", positioned at the first non-shebang line." } ;
+
+HELP: forbid-tab
+{ $values { "c" integer } }
+{ $description "Checks that character " { $snippet "c" } " is not a tab character, throwing an " { $link unexpected } " error if it is." } ;
+
+HELP: (parse-raw)
+{ $values { "lexer" lexer } { "str" string } }
+{ $description "Reads a single raw token from " { $snippet "lexer" } " starting at the current column and advances the column using " { $link skip-word } "." } ;
+
+HELP: parse-raw
+{ $values { "lexer" lexer } { "str/f" { $maybe string } } }
+{ $description "Skips blank space and empty lines and reads the next raw token from " { $snippet "lexer" } " without stripping comments, outputting " { $link f } " at end of input." } ;
+
+HELP: skip-comments
+{ $values { "lexer" lexer } { "str" string } { "str'" { $maybe string } } }
+{ $description "If " { $snippet "str" } " is " { $snippet "!" } ", discards the remainder of the current line and returns the next token from " { $snippet "lexer" } "; otherwise outputs " { $snippet "str" } "." } ;
+
+HELP: throw-unexpected-eof
+{ $values { "word" "a string or word" } }
+{ $description "Throws an " { $link unexpected-eof } " error indicating that " { $snippet "word" } " was expected before end of input." } ;
+
+HELP: expect
+{ $values { "token" string } }
+{ $description "Scans the next token from the current " { $link lexer } " and throws an " { $link unexpected } " error if it does not equal " { $snippet "token" } "." }
+$parsing-note ;
+
+HELP: lexer-dump
+{ $values { "error" lexer-error } }
+{ $description "Prints the source line and a caret pointing to the column where " { $snippet "error" } " occurred, preceded by the enclosing parsing word's line if different." } ;
+
 ARTICLE: "parser-lexer" "The lexer"
-"A variable that encapsulate internal parser state:"
+"A variable that encapsulates internal parser state:"
 { $subsections lexer }
-"Creating a default lexer:"
-{ $subsections <lexer> }
-"A word to test of the end of input has been reached:"
-{ $subsections still-parsing? }
-"A word to advance the lexer to the next line:"
-{ $subsections next-line }
+"Creating a lexer:"
+{ $subsections
+    <lexer>
+    new-lexer
+    skip-shebang
+}
+"Testing lexer state and advancing lines or columns:"
+{ $subsections
+    still-parsing?
+    still-parsing-line?
+    next-line
+    change-lexer-column
+    forbid-tab
+}
 "Two generic words to override the lexer's token boundary detection:"
 { $subsections
     skip-blank
     skip-word
 }
+"Reading tokens:"
+{ $subsections
+    (parse-raw)
+    parse-raw
+    skip-comments
+    parse-token
+    expect
+}
+"Tracking active parsing words:"
+{ $subsections
+    lexer-parsing-word
+    push-parsing-word
+    pop-parsing-word
+}
+"Lexer errors:"
+{ $subsections
+    lexer-error
+    <lexer-error>
+    lexer-dump
+    unexpected
+    unexpected-eof
+    throw-unexpected-eof
+}
 "Utility combinator:"
 { $subsections with-lexer } ;
+
+ABOUT: "parser-lexer"

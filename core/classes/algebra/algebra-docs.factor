@@ -1,6 +1,15 @@
 USING: classes classes.algebra.private classes.private help.markup
-help.syntax kernel math sequences ;
+help.syntax kernel math math.order sequences ;
 IN: classes.algebra
+
+ARTICLE: "classes.algebra" "Class algebra"
+"The " { $vocab-link "classes.algebra" } " vocabulary implements set-theoretic operations and linearization over Factor's class partial order."
+{ $subsections
+    "class-operations"
+    "class-linearization"
+} ;
+
+ABOUT: "classes.algebra"
 
 ARTICLE: "class-operations" "Class operations"
 "Set-theoretic operations on classes:"
@@ -8,9 +17,14 @@ ARTICLE: "class-operations" "Class operations"
     class=
     class<
     class<=
+    class-not
     class-and
     class-or
     classes-intersect?
+    compare-classes
+    +incomparable+
+    evaluate-class-predicate
+    only-classoid?
     flatten-class
 } ;
 
@@ -34,8 +48,10 @@ $nl
 "Operations:"
 { $subsections
     class<
+    largest-class
     sort-classes
     smallest-class
+    topological-sort-failed
 }
 "Metaclass order:"
 { $subsections rank-class } ;
@@ -76,3 +92,34 @@ HELP: smallest-class
 HELP: sort-classes
 { $values { "seq" { $sequence class } } { "newseq" { $sequence class } } }
 { $description "Outputs a linear sort of a sequence of classes. Larger classes come before their subclasses." } ;
+
+HELP: +incomparable+
+{ $description "Output by " { $link compare-classes } " and " { $link evaluate-class-predicate } " when neither class is a subclass of the other." } ;
+
+HELP: class<
+{ $values { "first" classoid } { "second" classoid } { "?" boolean } }
+{ $description "Tests if " { $snippet "first" } " is strictly more specific than " { $snippet "second" } ". Outputs " { $link t } " if " { $snippet "first" } " is a strict subset of " { $snippet "second" } ", or if they are equal as sets and " { $snippet "first" } " has a lower metaclass rank via " { $link rank-class } "." } ;
+
+HELP: class=
+{ $values { "first" classoid } { "second" classoid } { "?" boolean } }
+{ $description "Tests if " { $snippet "first" } " and " { $snippet "second" } " contain the exact same set of instances." } ;
+
+HELP: compare-classes
+{ $values { "first" classoid } { "second" classoid } { "<=>" "one of " { $link +lt+ } ", " { $link +eq+ } ", " { $link +gt+ } ", or " { $link +incomparable+ } } }
+{ $description "Compares " { $snippet "first" } " and " { $snippet "second" } " under the subset partial order " { $link class<= } ". Outputs " { $link +eq+ } " if they are equal, " { $link +lt+ } " if " { $snippet "first" } " is a strict subset of " { $snippet "second" } ", " { $link +gt+ } " if " { $snippet "second" } " is a strict subset of " { $snippet "first" } ", and " { $link +incomparable+ } " if neither is a subset of the other." } ;
+
+HELP: evaluate-class-predicate
+{ $values { "class1" classoid } { "class2" classoid } { "?" "a boolean or " { $link +incomparable+ } } }
+{ $description "Statically evaluates testing an instance of " { $snippet "class1" } " for membership in " { $snippet "class2" } ". Outputs " { $link t } " if " { $snippet "class1" } " is a subclass of " { $snippet "class2" } ", " { $link f } " if they are disjoint, and " { $link +incomparable+ } " otherwise." } ;
+
+HELP: only-classoid?
+{ $values { "obj" object } { "?" boolean } }
+{ $description "Outputs " { $link t } " if " { $snippet "obj" } " is an anonymous " { $link classoid } " (not a named " { $link class } " word), and " { $link f } " otherwise." } ;
+
+HELP: largest-class
+{ $values { "seq" { $sequence classoid } } { "n" integer } { "elt" classoid } }
+{ $description "Finds the last maximal element in " { $snippet "seq" } " with respect to " { $link class< } ", outputting its index " { $snippet "n" } " and the class " { $snippet "elt" } "." }
+{ $errors "Throws a " { $link topological-sort-failed } " error if no maximal class exists in " { $snippet "seq" } "." } ;
+
+HELP: topological-sort-failed
+{ $error-description "Thrown by " { $link largest-class } " and " { $link sort-classes } " when a sequence of classes cannot be topologically sorted because the " { $link class< } " ordering contains a cycle." } ;

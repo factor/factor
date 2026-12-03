@@ -28,7 +28,7 @@ HELP: not-a-pair
 
 ARTICLE: "alists" "Association lists"
 "An association list is an ordered sequence of key/value pairs. The explicit alist class stores an array of two-element arrays. Both assoc and sequence iteration read these stored pairs directly."
-{ $subsections alist <alist> >alist POSTPONE: AL{ }
+{ $subsections alist <alist> >alist not-a-pair POSTPONE: AL{ }
 "Use AL{ ... } literal syntax to write an explicit alist. General sequences currently also implement the assoc protocol for compatibility during migration to explicit association lists."
 $nl
 "An alist is slower to search than a hashtable for a large set of associations. Its advantages are preserving entry order and duplicate keys." ;
@@ -56,6 +56,8 @@ ARTICLE: "assocs-protocol" "Associative mapping protocol"
 { $subsections
     assoc
     assoc?
+    immutable-assoc
+    immutable-assoc-error
 }
 "All associative mappings must implement methods on the following generic words:"
 { $subsections
@@ -116,8 +118,11 @@ $nl
 { $subsections
     assoc-subset?
     assoc-intersect
+    assoc-intersect-all
     assoc-union
+    assoc-union-as
     assoc-diff
+    assoc-differ
     substitute
     extract-keys
 }
@@ -131,13 +136,17 @@ $nl
 ARTICLE: "assocs-mutation" "Storing keys and values in assocs"
 "Utility operations built up from the " { $link "assocs-protocol" } ":"
 { $subsections
+    maybe-set-at
     delete-at*
+    ?delete-at
     rename-at
     change-at
+    ?change-at
     at+
     inc-at
+    push-at
 }
-{ $see-also set-at delete-at clear-assoc push-at } ;
+{ $see-also set-at delete-at clear-assoc } ;
 
 ARTICLE: "assocs-conversions" "Associative mapping conversions"
 "Converting to other assocs:"
@@ -161,6 +170,7 @@ $nl
 { $subsections
     assoc-each
     assoc-find
+    assoc-reduce
     assoc-map
     assoc-map-as
     assoc-filter
@@ -170,6 +180,23 @@ $nl
     assoc-partition
     assoc-any?
     assoc-all?
+}
+"Operating on keys or values individually:"
+{ $subsections
+    any-key?
+    any-value?
+    all-keys?
+    all-values?
+    reduce-keys
+    reduce-values
+    sum-keys
+    sum-values
+    map-keys
+    map-values
+    filter-keys
+    filter-values
+    reject-keys
+    reject-values
 }
 "Removing empty keys or values:"
 { $subsections
@@ -183,6 +210,8 @@ $nl
     map>assoc
     map>alist
     assoc>map
+    collect-by
+    collect-by!
 }
 "Destructive combinators:"
 { $subsections
@@ -432,6 +461,16 @@ HELP: delete-at*
 { $description "Removes an entry from the assoc and outputs the previous value together with a boolean indicating whether it was present." }
 { $side-effects "assoc" } ;
 
+HELP: ?delete-at
+{ $values { "key" "a key" } { "assoc" assoc } { "value/key" "the previous value, or the key if not present" } { "?" boolean } }
+{ $description "Looks up and removes " { $snippet "key" } " from " { $snippet "assoc" } ". If the key was present, outputs its previous value and " { $link t } "; otherwise outputs " { $snippet "key" } " and " { $link f } "." }
+{ $side-effects "assoc" } ;
+
+HELP: maybe-set-at
+{ $values { "value" object } { "key" object } { "assoc" assoc } { "changed?" boolean } }
+{ $description "Stores " { $snippet "value" } " at " { $snippet "key" } " in " { $snippet "assoc" } " unless " { $snippet "key" } " is already present with an equal value. Outputs " { $link t } " if " { $snippet "assoc" } " was modified, or " { $link f } " otherwise." }
+{ $side-effects "assoc" } ;
+
 { delete-at delete-at* ?delete-at } related-words
 
 HELP: rename-at
@@ -462,6 +501,14 @@ HELP: assoc-union!
 HELP: assoc-union
 { $values { "assoc1" assoc } { "assoc2" assoc } { "union" "a new assoc" } }
 { $description "Outputs a assoc consisting of all entries from " { $snippet "assoc1" } " and " { $snippet "assoc2" } ", with entries from " { $snippet "assoc2" } " taking precedence in case the corresponding values are not equal." } ;
+
+HELP: assoc-union-as
+{ $values { "assoc1" assoc } { "assoc2" assoc } { "exemplar" assoc } { "union" "a new assoc" } }
+{ $description "Outputs an assoc of the same type as " { $snippet "exemplar" } " consisting of all entries from " { $snippet "assoc1" } " and " { $snippet "assoc2" } ", with entries from " { $snippet "assoc2" } " taking precedence for duplicate keys." } ;
+
+HELP: assoc-differ
+{ $values { "key" assoc } { "quot" quotation } }
+{ $description "Outputs a quotation taking a key and value that tests whether the key is not present in " { $snippet "key" } ". Used in the implementation of " { $link assoc-diff } " and " { $link assoc-diff! } "." } ;
 
 HELP: assoc-diff
 { $values { "assoc1" assoc } { "assoc2" assoc } { "diff" "a new assoc" } }
@@ -701,3 +748,68 @@ HELP: collect-by
                "H{\n    { 3 V{ \"one\" \"two\" } }\n    { 4 V{ \"four\" \"five\" } }\n    { 5 V{ \"three\" } }\n}"
     }
 } ;
+
+HELP: collect-by!
+{ $values { "assoc" assoc } { "seq" sequence } { "quot" { $quotation ( ... obj -- ... key ) } } }
+{ $description "Applies " { $snippet "quot" } " to each element of " { $snippet "seq" } " to compute a key and pushes each element onto the vector stored at that key in " { $snippet "assoc" } ", outputting " { $snippet "assoc" } "." }
+{ $side-effects "assoc" } ;
+
+HELP: any-key?
+{ $values { "assoc" assoc } { "quot" { $quotation ( ... key -- ... ? ) } } { "?" boolean } }
+{ $description "Tests if any key in " { $snippet "assoc" } " satisfies the predicate quotation." } ;
+
+HELP: any-value?
+{ $values { "assoc" assoc } { "quot" { $quotation ( ... value -- ... ? ) } } { "?" boolean } }
+{ $description "Tests if any value in " { $snippet "assoc" } " satisfies the predicate quotation." } ;
+
+HELP: all-keys?
+{ $values { "assoc" assoc } { "quot" { $quotation ( ... key -- ... ? ) } } { "?" boolean } }
+{ $description "Tests if all keys in " { $snippet "assoc" } " satisfy the predicate quotation." } ;
+
+HELP: all-values?
+{ $values { "assoc" assoc } { "quot" { $quotation ( ... value -- ... ? ) } } { "?" boolean } }
+{ $description "Tests if all values in " { $snippet "assoc" } " satisfy the predicate quotation." } ;
+
+HELP: assoc-reduce
+{ $values { "assoc" assoc } { "identity" object } { "quot" { $quotation ( ... prev key value -- next ) } } { "result" object } }
+{ $description "Combines entries of " { $snippet "assoc" } " with " { $snippet "quot" } ", starting from " { $snippet "identity" } ", and outputs the final result." } ;
+
+HELP: reduce-keys
+{ $values { "assoc" assoc } { "identity" object } { "quot" { $quotation ( ... prev elt -- ... next ) } } { "result" object } }
+{ $description "Combines all keys of " { $snippet "assoc" } " with " { $snippet "quot" } ", starting from " { $snippet "identity" } ", and outputs the final result." } ;
+
+HELP: reduce-values
+{ $values { "assoc" assoc } { "identity" object } { "quot" { $quotation ( ... prev elt -- ... next ) } } { "result" object } }
+{ $description "Combines all values of " { $snippet "assoc" } " with " { $snippet "quot" } ", starting from " { $snippet "identity" } ", and outputs the final result." } ;
+
+HELP: sum-keys
+{ $values { "assoc" assoc } { "n" number } }
+{ $description "Outputs the sum of all keys in " { $snippet "assoc" } "." } ;
+
+HELP: sum-values
+{ $values { "assoc" assoc } { "n" number } }
+{ $description "Outputs the sum of all values in " { $snippet "assoc" } "." } ;
+
+HELP: map-keys
+{ $values { "assoc" assoc } { "quot" { $quotation ( key -- key' ) } } }
+{ $description "Applies " { $snippet "quot" } " to each key in " { $snippet "assoc" } ", outputting a new assoc of the same type with transformed keys and unchanged values." } ;
+
+HELP: map-values
+{ $values { "assoc" assoc } { "quot" { $quotation ( value -- value' ) } } }
+{ $description "Applies " { $snippet "quot" } " to each value in " { $snippet "assoc" } ", outputting a new assoc of the same type with unchanged keys and transformed values." } ;
+
+HELP: filter-keys
+{ $values { "assoc" assoc } { "quot" { $quotation ( key -- ? ) } } { "assoc'" "a new assoc" } }
+{ $description "Outputs an assoc of the same type as " { $snippet "assoc" } " containing only entries whose keys satisfy " { $snippet "quot" } "." } ;
+
+HELP: filter-values
+{ $values { "assoc" assoc } { "quot" { $quotation ( value -- ? ) } } { "assoc'" "a new assoc" } }
+{ $description "Outputs an assoc of the same type as " { $snippet "assoc" } " containing only entries whose values satisfy " { $snippet "quot" } "." } ;
+
+HELP: reject-keys
+{ $values { "assoc" assoc } { "quot" { $quotation ( key -- ? ) } } { "assoc'" "a new assoc" } }
+{ $description "Outputs an assoc of the same type as " { $snippet "assoc" } " containing only entries whose keys do not satisfy " { $snippet "quot" } "." } ;
+
+HELP: reject-values
+{ $values { "assoc" assoc } { "quot" { $quotation ( value -- ? ) } } { "assoc'" "a new assoc" } }
+{ $description "Outputs an assoc of the same type as " { $snippet "assoc" } " containing only entries whose values do not satisfy " { $snippet "quot" } "." } ;

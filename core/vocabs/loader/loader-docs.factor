@@ -1,5 +1,5 @@
-USING: vocabs vocabs.loader.private help.markup help.syntax
-words hashtables ;
+USING: hashtables help.markup help.syntax kernel sequences
+strings vocabs vocabs.loader.private words ;
 IN: vocabs.loader
 
 ARTICLE: "add-vocab-roots" "Working with code outside of the Factor source tree"
@@ -14,11 +14,19 @@ $nl
 "The third way is to create a configuration file. You can list additional vocabulary roots in a file that Factor reads at startup:"
 { $subsections ".factor-roots" }
 "Finally, you can add vocabulary roots by calling a word from your " { $snippet ".factor-rc" } " file (see " { $link ".factor-rc" } "):"
-{ $subsections add-vocab-root } ;
+{ $subsections
+    add-vocab-root
+    add-vocab-root-hook
+} ;
 
 ARTICLE: "vocabs.roots" "Vocabulary roots"
 "The vocabulary loader searches for vocabularies in one of the root directories:"
-{ $subsections vocab-roots }
+{ $subsections
+    vocab-roots
+    default-vocab-roots
+    root-cache
+    not-found-in-roots
+}
 "The default set of roots includes the following directories in the Factor source directory:"
 { $list
     { { $snippet "core" } " - essential system vocabularies such as " { $vocab-link "parser" } " and " { $vocab-link "sequences" } ". The vocabularies in this root constitute the boot image; see " { $link "bootstrap.image" } "." }
@@ -69,6 +77,21 @@ $nl
     POSTPONE: MAIN:
     run
     runnable-vocab
+}
+"Locating vocabulary files and paths:"
+{ $subsections
+    vocab-exists?
+    find-vocab-root
+    vocab-dir
+    append-vocab-dir
+    vocab-append-path
+    vocab-source-path
+    vocab-docs-path
+}
+"Loader configuration variables:"
+{ $subsections
+    load-help?
+    check-vocab-hook
 }
 { $see-also "vocabularies" "parser" "source-files" } ;
 
@@ -136,3 +159,34 @@ HELP: vocab-source-path
 HELP: vocab-docs-path
 { $values { "vocab" "a vocabulary specifier" } { "path/f" { $maybe "a pathname string" } } }
 { $description "Outputs a pathname where the documentation for " { $snippet "vocab" } " might be found. Outputs " { $link f } " if the vocabulary does not have a directory on disk." } ;
+
+HELP: default-vocab-roots
+{ $values { "value" sequence } }
+{ $description "Constant sequence of the default vocabulary root directories (" { $snippet "resource:core" } ", " { $snippet "resource:basis" } ", " { $snippet "resource:extra" } ", and " { $snippet "work:" } ")." } ;
+
+HELP: root-cache
+{ $var-description "A hashtable caching the mapping from vocabulary names to their vocabulary root directory paths." } ;
+
+HELP: not-found-in-roots
+{ $values { "path" string } }
+{ $description "Throws a " { $link not-found-in-roots } " error." }
+{ $error-description "Thrown when a relative vocabulary path cannot be found under any directory in " { $link vocab-roots } "." } ;
+
+HELP: vocab-dir
+{ $values { "vocab" "a vocabulary specifier" } { "dir" string } }
+{ $description "Converts the name of " { $snippet "vocab" } " (stripping any " { $snippet ".private" } " suffix) into a relative directory path by replacing dots with slashes." } ;
+
+HELP: append-vocab-dir
+{ $values { "vocab" "a vocabulary specifier" } { "str/f" { $maybe string } } { "path" string } }
+{ $description "Builds a relative path for " { $snippet "vocab" } " from its dot-separated name (ignoring any " { $snippet ".private" } " suffix). If " { $snippet "str/f" } " is not " { $link f } ", appends it to the final name component as the filename." } ;
+
+HELP: vocab-exists?
+{ $values { "name" string } { "?" boolean } }
+{ $description "Tests whether " { $snippet "name" } " is a valid vocabulary name that is either already loaded or exists on disk in one of " { $link vocab-roots } "." } ;
+
+HELP: vocab-append-path
+{ $values { "vocab" "a vocabulary specifier" } { "path" string } { "newpath" { $maybe string } } }
+{ $description "Prepends the vocabulary root directory for " { $snippet "vocab" } " to " { $snippet "path" } ", or outputs " { $link f } " if " { $snippet "vocab" } " is not found in any vocabulary root." } ;
+
+HELP: check-vocab-hook
+{ $var-description "Stores a quotation with stack effect " { $snippet "( vocab -- )" } " called before loading a vocabulary to perform validation or metadata checks." } ;

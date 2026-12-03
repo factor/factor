@@ -196,6 +196,41 @@ HELP: log2
 { $description "Outputs the largest integer " { $snippet "n" } " such that " { $snippet "2^n" } " is less than or equal to " { $snippet "x" } "." }
 { $errors "Throws an error if " { $snippet "x" } " is zero or negative." } ;
 
+HELP: bit-length
+{ $values { "x" "a non-negative integer" } { "n" integer } }
+{ $description "Outputs the number of bits required to represent the non-negative integer " { $snippet "x" } " in binary, or " { $snippet "0" } " if " { $snippet "x" } " is zero." }
+{ $errors "Throws a " { $link non-negative-number-expected } " error if " { $snippet "x" } " is negative." } ;
+
+HELP: non-negative-number-expected
+{ $values { "n" number } }
+{ $description "Throws a " { $link non-negative-number-expected } " error." }
+{ $error-description "Thrown when a negative number is passed to a word that requires a non-negative number." } ;
+
+HELP: assert-non-negative
+{ $values { "n" real } }
+{ $description "Asserts that " { $snippet "n" } " is greater than or equal to zero, leaving it on the stack if so." }
+{ $errors "Throws a " { $link non-negative-number-expected } " error if " { $snippet "n" } " is negative." } ;
+
+HELP: positive-number-expected
+{ $values { "n" number } }
+{ $description "Throws a " { $link positive-number-expected } " error." }
+{ $error-description "Thrown when zero or a negative number is passed to a word that requires a strictly positive number." } ;
+
+HELP: assert-positive
+{ $values { "n" real } }
+{ $description "Asserts that " { $snippet "n" } " is strictly greater than zero, leaving it on the stack if so." }
+{ $errors "Throws a " { $link positive-number-expected } " error if " { $snippet "n" } " is zero or negative." } ;
+
+HELP: negative-number-expected
+{ $values { "n" number } }
+{ $description "Throws a " { $link negative-number-expected } " error." }
+{ $error-description "Thrown when zero or a positive number is passed to a word that requires a strictly negative number." } ;
+
+HELP: assert-negative
+{ $values { "n" real } }
+{ $description "Asserts that " { $snippet "n" } " is strictly less than zero, leaving it on the stack if so." }
+{ $errors "Throws a " { $link negative-number-expected } " error if " { $snippet "n" } " is zero or positive." } ;
+
 HELP: ?1+
 { $values { "x" { $maybe number } } { "y" number } }
 { $description "If the input is not " { $link f } ", adds one. Otherwise, outputs a " { $snippet "0" } "." } ;
@@ -486,7 +521,7 @@ HELP: all-integers-from?
     { "from" integer } { "to" integer } { "quot" quotation }
     { "?" boolean }
 }
-{ $description "Applies the quotation to each integer in " { $snippet "[from..to)" } ", returning " { $link t } " if all results are true, " and { $link f } " otherwise." } ;
+{ $description "Applies the quotation to each integer in " { $snippet "[from..to)" } ", returning " { $link t } " if all results are true, and " { $link f } " otherwise." } ;
 
 HELP: each-integer-from
 { $values
@@ -558,6 +593,35 @@ $nl
 }
 "Numbers can be compared for equality using " { $link = } ", or a less precise test which disregards types:"
 { $subsections number= }
+"Numeric classes:"
+{ $subsections
+    number
+    real
+    rational
+    fixnum
+    bignum
+}
+"Sign and zero utilities:"
+{ $subsections
+    neg?
+    fp-sign
+    until-zero
+    ?1+
+}
+"Sign assertions and errors:"
+{ $subsections
+    assert-positive
+    positive-number-expected
+    assert-non-negative
+    non-negative-number-expected
+    assert-negative
+    negative-number-expected
+}
+"Converting integers to fixnums:"
+{ $subsections
+    integer>fixnum
+    integer>fixnum-strict
+}
 { $see-also "math.floats.compare" } ;
 
 ARTICLE: "modular-arithmetic" "Modular arithmetic"
@@ -566,6 +630,8 @@ ARTICLE: "modular-arithmetic" "Modular arithmetic"
     rem
     /mod
     /i
+    simple-gcd
+    lcm
 }
 { $see-also "integer-functions" } ;
 
@@ -580,6 +646,7 @@ ARTICLE: "bitwise-arithmetic" "Bitwise arithmetic"
     2/
     2^
     bit?
+    bit-length
 }
 "Advanced topics:"
 { $subsections
@@ -587,6 +654,23 @@ ARTICLE: "bitwise-arithmetic" "Bitwise arithmetic"
     "math.bits"
 }
 { $see-also "booleans" } ;
+
+ARTICLE: "integer-combinators" "Integer combinators"
+"Combinators for iterating over ranges of integers:"
+{ $subsections
+    times
+    each-integer
+    each-integer-from
+    find-integer
+    find-integer-from
+    find-last-integer
+    all-integers?
+    all-integers-from?
+}
+"Bounded recursion helper for computing hashcodes:"
+{ $subsections
+    recursive-hashcode
+} ;
 
 ARTICLE: "arithmetic" "Arithmetic"
 "Factor attempts to preserve natural mathematical semantics for numbers. Multiplying two large integers never results in overflow, and dividing two integers yields an exact ratio. Floating point numbers are also supported, along with complex numbers."
@@ -596,6 +680,7 @@ $nl
     "number-protocol"
     "modular-arithmetic"
     "bitwise-arithmetic"
+    "integer-combinators"
 }
 { $see-also "integers" "rationals" "floats" "complex-numbers" } ;
 

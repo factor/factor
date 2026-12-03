@@ -1,21 +1,39 @@
-USING: compiler.units generic hash-sets help.markup help.syntax
-parser ;
+USING: classes compiler.units generic hash-sets help.markup
+help.syntax kernel parser sets words ;
 IN: definitions
 
 ARTICLE: "definition-protocol" "Definition protocol"
 "A common protocol is used to build generic tools for working with all definitions."
 $nl
+"Definitions implementing the protocol may participate in a mixin class:"
+{ $subsections definition-mixin }
 "Definitions must know what source file they were loaded from, and provide a way to set this:"
 { $subsections
     where
     set-where
 }
 "Definitions can be removed:"
-{ $subsections forget }
+{ $subsections
+    forget
+    forget*
+    forget-all
+}
 "Definitions must implement a few operations used for printing them in source form:"
 { $subsections
     definer
     definition
+}
+"Tracking definition changes inside a compilation unit:"
+{ $subsections
+    changed-definition
+    changed-conditionally
+    changed-effects
+    new-words
+    new-word
+    forgotten-definitions
+    forgotten-definition
+    add-to-unit
+    no-compilation-unit
 }
 { $see-also "see" } ;
 
@@ -109,3 +127,34 @@ HELP: set-where
 HELP: where
 { $values { "defspec" "a definition specifier" } { "loc" "a " { $snippet "{ path line# }" } " pair" } }
 { $description "Outputs the location of a definition. If the location is not known, will output " { $link f } "." } ;
+
+HELP: definition-mixin
+{ $class-description "A mixin class for objects that implement the " { $link "definition-protocol" } "." } ;
+
+HELP: add-to-unit
+{ $values { "key" object } { "set" { $maybe set } } }
+{ $description "Adds " { $snippet "key" } " to " { $snippet "set" } " if " { $snippet "set" } " is non-false (indicating an active compilation unit)." }
+{ $errors "Throws a " { $link no-compilation-unit } " error if " { $snippet "set" } " is " { $link f } "." } ;
+
+HELP: changed-conditionally
+{ $values { "class" class } }
+{ $description "Adds " { $snippet "class" } " to the current compilation unit's " { $link maybe-changed } " set." }
+{ $errors "Throws a " { $link no-compilation-unit } " error if called outside " { $link with-compilation-unit } "." } ;
+
+HELP: forgotten-definition
+{ $values { "defspec" "a definition specifier" } }
+{ $description "Adds " { $snippet "defspec" } " to the current compilation unit's " { $link forgotten-definitions } " set." }
+{ $errors "Throws a " { $link no-compilation-unit } " error if called outside " { $link with-compilation-unit } "." } ;
+
+HELP: forget*
+{ $values { "defspec" "a definition specifier" } }
+{ $contract "Removes " { $snippet "defspec" } " from the system without recording it in " { $link forgotten-definitions } ". User code should call " { $link forget } " instead." } ;
+
+HELP: new-words
+{ $var-description "A set containing all new words created in the current compilation unit." }
+{ $see-also new-word } ;
+
+HELP: new-word
+{ $values { "word" word } }
+{ $description "Adds " { $snippet "word" } " to the current compilation unit's " { $link new-words } " set." }
+{ $errors "Throws a " { $link no-compilation-unit } " error if called outside " { $link with-compilation-unit } "." } ;

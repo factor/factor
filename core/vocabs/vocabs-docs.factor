@@ -1,5 +1,5 @@
-USING: help.markup help.syntax strings words compiler.units
-vocabs.loader assocs ;
+USING: assocs compiler.units help.markup help.syntax kernel
+sequences strings vocabs.loader words ;
 IN: vocabs
 
 ARTICLE: "vocabularies" "Vocabularies"
@@ -11,25 +11,45 @@ $nl
 { $subsections
     vocab
     vocab?
+    <vocab>
 }
 "Various vocabulary words are overloaded to accept a " { $emphasis "vocabulary specifier" } ", which is a string naming the vocabulary, the " { $link vocab } " instance itself, or a " { $link vocab-link } ":"
 { $subsections
+    vocab-spec
     vocab-link
+    <vocab-link>
     >vocab-link
 }
-"Looking up vocabularies by name:"
-{ $subsections vocab }
 "Accessors for various vocabulary attributes:"
 { $subsections
     vocab-name
     vocab-main
     vocab-help
+    +parsing+
+    +done+
+}
+"Validating vocabulary names:"
+{ $subsections
+    check-vocab-name
+    bad-vocab-name
 }
 "Looking up existing vocabularies and creating new vocabularies:"
 { $subsections
     lookup-vocab
+    ?lookup-vocab
+    no-vocab-named
+    loaded-vocab-names
+    child-vocab?
     loaded-child-vocab-names
     create-vocab
+}
+"Loading vocabularies:"
+{ $subsections
+    load-vocab
+    ?load-vocab
+    require-all
+    require-hook
+    no-vocab
 }
 "Getting words from a vocabulary:"
 { $subsections
@@ -37,6 +57,14 @@ $nl
     vocab-words
     all-words
     words-named
+}
+"Observing vocabulary changes:"
+{ $subsections
+    vocab-observers
+    add-vocab-observer
+    remove-vocab-observer
+    notify-vocab-observers
+    vocab-changed
 }
 "Removing a vocabulary:"
 { $subsections forget-vocab }
@@ -117,3 +145,69 @@ HELP: >vocab-link
 
 HELP: runnable-vocab
 { $class-description "The class of vocabularies with a " { $slot "main" } " word." } ;
+
+HELP: +parsing+
+{ $description "Symbol stored in a vocabulary's " { $snippet "source-loaded?" } " or " { $snippet "docs-loaded?" } " slot while the corresponding file is being parsed." } ;
+
+HELP: +done+
+{ $description "Symbol stored in a vocabulary's " { $snippet "source-loaded?" } " or " { $snippet "docs-loaded?" } " slot after the corresponding file has finished loading." } ;
+
+HELP: <vocab>
+{ $values { "name" string } { "vocab" vocab } }
+{ $description "Creates a new " { $link vocab } " instance with the given name and an empty words table." } ;
+
+HELP: bad-vocab-name
+{ $values { "name" object } }
+{ $description "Throws a " { $link bad-vocab-name } " error." }
+{ $error-description "Thrown when a vocabulary name is not a string or contains invalid characters (" { $snippet ":/\\ \"" } ")." } ;
+
+HELP: check-vocab-name
+{ $values { "name" string } }
+{ $description "Validates that " { $snippet "name" } " is a legal vocabulary name, throwing a " { $link bad-vocab-name } " error otherwise." } ;
+
+HELP: <vocab-link>
+{ $values { "name" string } { "vocab-link" vocab-link } }
+{ $description "Creates a new " { $link vocab-link } " instance for the vocabulary named " { $snippet "name" } "." } ;
+
+HELP: vocab-spec
+{ $class-description "The union class of " { $link vocab } " and " { $link vocab-link } ", representing a loaded or unloaded vocabulary." } ;
+
+HELP: no-vocab-named
+{ $values { "name" string } }
+{ $description "Throws a " { $link no-vocab-named } " error." }
+{ $error-description "Thrown by " { $link ?lookup-vocab } " when no vocabulary with the given name exists in " { $link dictionary } "." } ;
+
+HELP: ?lookup-vocab
+{ $values { "vocab-spec" "a vocabulary specifier" } { "vocab" vocab } }
+{ $description "Looks up " { $snippet "vocab-spec" } " in " { $link dictionary } ", throwing a " { $link no-vocab-named } " error if it does not exist." } ;
+
+HELP: vocab-observers
+{ $var-description "Stores a sequence of observer objects notified via " { $link vocab-changed } " when vocabularies are created or forgotten." } ;
+
+HELP: vocab-changed
+{ $values { "vocab" vocab } { "obj" object } }
+{ $contract "Notifies observer " { $snippet "obj" } " that " { $snippet "vocab" } " was created or forgotten." } ;
+
+HELP: add-vocab-observer
+{ $values { "obj" object } }
+{ $description "Adds " { $snippet "obj" } " to " { $link vocab-observers } "." } ;
+
+HELP: remove-vocab-observer
+{ $values { "obj" object } }
+{ $description "Removes " { $snippet "obj" } " from " { $link vocab-observers } "." } ;
+
+HELP: notify-vocab-observers
+{ $values { "vocab" vocab } }
+{ $description "Calls " { $link vocab-changed } " with " { $snippet "vocab" } " on every observer registered in " { $link vocab-observers } "." } ;
+
+HELP: child-vocab?
+{ $values { "prefix" string } { "name" string } { "?" boolean } }
+{ $description "Tests whether " { $snippet "name" } " equals " { $snippet "prefix" } ", is a dot-separated child vocabulary of " { $snippet "prefix" } ", or " { $snippet "prefix" } " is empty." } ;
+
+HELP: require-all
+{ $values { "vocabs" { $sequence "vocabulary specifiers" } } }
+{ $description "Calls " { $link require } " on each vocabulary specifier in " { $snippet "vocabs" } "." } ;
+
+HELP: ?load-vocab
+{ $values { "name" "a vocabulary specifier" } { "vocab" vocab } }
+{ $description "Loads " { $snippet "name" } " via " { $link require } " and outputs the resulting " { $link vocab } ", throwing " { $link no-vocab-named } " if it is still not defined in " { $link dictionary } "." } ;

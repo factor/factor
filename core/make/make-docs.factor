@@ -51,6 +51,8 @@ $nl
 { $subsections
     ,,
     %%
+    ,+
+    ,%
 }
 "The collector object can be accessed directly from inside a " { $link make } ":"
 { $subsections building }

@@ -1,6 +1,7 @@
-USING: arrays compiler.units definitions help.markup help.syntax
-kernel lexer math namespaces quotations sequences source-files
-strings vectors vocabs vocabs.parser words words.symbol ;
+USING: arrays classes compiler.units definitions help.markup
+help.syntax kernel lexer math namespaces parser.notes quotations
+sequences source-files strings vectors vocabs vocabs.parser
+words words.symbol ;
 IN: parser
 
 ARTICLE: "reading-ahead" "Reading ahead"
@@ -12,12 +13,25 @@ ARTICLE: "reading-ahead" "Reading ahead"
     scan-word
     scan-datum
     scan-number
+    scan-base
     scan-object
+    scan-class
 }
 "Parsing words that return " { $link f } " on end of file:"
 { $subsections
     ?scan-token
     ?scan-datum
+}
+"Lower-level token parsing and validation:"
+{ $subsections
+    parse-word
+    parse-number
+    parse-datum
+    check-word-name
+    invalid-word-name
+    number-expected
+    bad-number
+    classoid-expected
 }
 "A simple example is the " { $link POSTPONE: \ } " word:"
 { $see POSTPONE: \ } ;
@@ -30,7 +44,12 @@ $nl
 "This word uses a utility word which recursively invokes the parser, reading objects into a new accumulator until an occurrence of " { $link POSTPONE: ] } ":"
 { $subsections parse-literal }
 "There is another, lower-level word for reading nested structure, which is also useful when called directly:"
-{ $subsections parse-until }
+{ $subsections
+    parse-until
+    (parse-until)
+    parse-quotation
+    quotation-parser
+}
 "Words such as " { $link POSTPONE: ] } " use a declaration which causes them to throw an error when an unpaired occurrence is encountered:"
 { $subsections POSTPONE: delimiter }
 { $see-also POSTPONE: { POSTPONE: H{ POSTPONE: V{ POSTPONE: W{ POSTPONE: T{ POSTPONE: } } ;
@@ -46,7 +65,10 @@ ARTICLE: "defining-words" "Defining words"
 "Colon definitions are defined in a more elaborate way:"
 { $subsections POSTPONE: : }
 "The " { $link POSTPONE: : } " word first calls " { $link scan-new } ", and then reads input until reaching " { $link POSTPONE: ; } " using a utility word:"
-{ $subsections parse-definition }
+{ $subsections
+    parse-definition
+    parse-array-def
+}
 "The " { $link POSTPONE: ; } " word is just a delimiter; an unpaired occurrence throws a parse error:"
 { $see POSTPONE: ; }
 "There are additional parsing words whose syntax is delimited by " { $link POSTPONE: ; } ", and they are all implemented by calling " { $link parse-definition } " or " { $link parse-array-def } "." ;
@@ -94,6 +116,51 @@ $nl
 $nl
 "Also, top-level forms run in a new dynamic scope, so using " { $link set } " to store values is almost always wrong, since the values will be lost after the top-level form completes. To save values computed by a top-level form, either use " { $link set-global } " or define a new word with the value." ;
 
+ARTICLE: "parser-internals" "Parser internals"
+"Source location tracking:"
+{ $subsections
+    location
+    save-location
+}
+"Executing parsing words:"
+{ $subsections
+    (execute-parsing)
+    execute-parsing
+    ?execute-parsing
+}
+"Missing word handling and auto-use support:"
+{ $subsections
+    no-word
+    no-word-restarted
+    ignore-forwards
+    private?
+    use-first-word?
+}
+"Parsing lines, streams, and files:"
+{ $subsections
+    (parse-lines)
+    parse-lines
+    parse-fresh
+    parse-stream
+    parse-file-restarts
+    parsing-file
+    finish-parsing
+    ?run-file
+    bootstrap-syntax
+}
+"Cleaning up removed definitions when reloading a source file:"
+{ $subsections
+    filter-moved
+    removed-definitions
+    removed-classes
+    forget-removed-definitions
+    reset-removed-classes
+    fix-class-words
+    forget-smudged
+}
+"Merge conflict detection:"
+{ $subsections version-control-merge-conflict } ;
+
 ARTICLE: "parser" "The parser"
 "The Factor parser reads textual representations of objects and definitions, with all syntax determined by " { $link "parsing-words" } ". The parser is implemented in the " { $vocab-link "parser" } " vocabulary, with standard syntax in the " { $vocab-link "syntax" } " vocabulary. See " { $link "syntax" } " for a description of standard syntax."
 $nl
@@ -104,6 +171,7 @@ $nl
     "eval"
     run-file
     parse-file
+    "parser-internals"
 }
 "If Factor is run from the command line with a script file supplied as an argument, the script is run using " { $link run-file } ". See " { $link "command-line" } "."
 $nl
@@ -292,3 +360,99 @@ HELP: scan-object
 { $values { "object" object } }
 { $description "Parses a literal representation of an object." }
 $parsing-note ;
+
+HELP: no-word-restarted
+{ $values { "restart-value" { $or word string } } { "word" word } }
+{ $description "Handles the value returned by a " { $link no-word-error } " restart. If " { $snippet "restart-value" } " is a word, its vocabulary is added to the search path via " { $link auto-use-vocab } "; otherwise a new deferred word with that name is created in the current vocabulary." } ;
+
+HELP: ignore-forwards
+{ $values { "seq" { $sequence word } } { "seq'" { $sequence word } } }
+{ $description "Filters out words that satisfy " { $link forward-reference? } " from " { $snippet "seq" } "." } ;
+
+HELP: private?
+{ $values { "word" word } { "?" boolean } }
+{ $description "Tests whether " { $snippet "word" } " is defined in a vocabulary whose name ends with " { $snippet ".private" } "." } ;
+
+HELP: number-expected
+{ $description "Throws a " { $link number-expected } " error." }
+{ $error-description "Thrown by " { $link parse-number } " when a token cannot be parsed as a number." } ;
+
+HELP: parse-number
+{ $values { "string" string } { "number" number } }
+{ $description "Parses " { $snippet "string" } " as a number." }
+{ $errors "Throws a " { $link number-expected } " error if " { $snippet "string" } " is not a valid number literal." } ;
+
+HELP: invalid-word-name
+{ $values { "string" string } }
+{ $description "Throws an " { $link invalid-word-name } " error." }
+{ $error-description "Thrown by " { $link check-word-name } " when a token cannot be used as a word name because it is a quote (" { $snippet "\"" } ") or parses as a number." } ;
+
+HELP: check-word-name
+{ $values { "string" string } }
+{ $description "Checks that " { $snippet "string" } " is a valid word name, throwing " { $link invalid-word-name } " if it is " { $snippet "\"" } " or parses as a number." } ;
+
+HELP: (execute-parsing)
+{ $values { "accum" vector } { "word" word } }
+{ $description "Pushes " { $snippet "word" } " onto the lexer's parsing-word stack, executes it on " { $snippet "accum" } ", and pops it from the stack." } ;
+
+HELP: execute-parsing
+{ $values { "accum" vector } { "word" word } }
+{ $description "Executes parsing word " { $snippet "word" } " on accumulator " { $snippet "accum" } ", throwing a " { $link staging-violation } " error if " { $snippet "word" } " was defined or modified in the current compilation unit." } ;
+
+HELP: ?execute-parsing
+{ $values { "word/number" { $or word number } } { "seq" sequence } }
+{ $description "If " { $snippet "word/number" } " is a parsing word, executes it with a fresh accumulator vector and outputs the resulting sequence; otherwise outputs a 1-element array containing " { $snippet "word/number" } "." } ;
+
+HELP: classoid-expected
+{ $values { "object" object } }
+{ $description "Throws a " { $link classoid-expected } " error." }
+{ $error-description "Thrown by " { $link scan-class } " when the scanned object is not a " { $link classoid } "." } ;
+
+HELP: scan-class
+{ $values { "class" classoid } }
+{ $description "Scans the next object using " { $link scan-object } " (interpreting " { $link f } " as the class " { $link POSTPONE: f } ") and validates that it is a " { $link classoid } "." }
+{ $errors "Throws a " { $link classoid-expected } " error if the scanned object is not a classoid." }
+$parsing-note ;
+
+HELP: quotation-parser
+{ $var-description "Hook variable controlling the behavior of " { $link parse-quotation } "." } ;
+
+HELP: parse-quotation
+{ $values { "quot" quotation } }
+{ $contract "Hook on " { $link quotation-parser } " that parses a quotation literal from the input stream." }
+$parsing-note ;
+
+HELP: scan-base
+{ $values { "base" integer } { "n" integer } }
+{ $description "Scans the next token and parses it as an integer in radix " { $snippet "base" } "." }
+{ $errors "Throws a " { $link bad-number } " error if the token is not a valid integer in the given base." }
+$parsing-note ;
+
+HELP: parsing-file
+{ $values { "path" string } }
+{ $description "Prints a loading message for " { $snippet "path" } " unless " { $link parser-quiet? } " is set to a true value." } ;
+
+HELP: removed-definitions
+{ $values { "set1" "a set" } { "set2" "a set" } }
+{ $description "Outputs the union of non-class and class definitions in " { $link new-definitions } " and " { $link old-definitions } ", respectively." } ;
+
+HELP: removed-classes
+{ $values { "set1" "a set" } { "set2" "a set" } }
+{ $description "Outputs the class definition sets from " { $link new-definitions } " and " { $link old-definitions } ", respectively." } ;
+
+HELP: forget-removed-definitions
+{ $description "Forgets definitions that were defined in the previous load of " { $link current-source-file } " and removed in the current parse." } ;
+
+HELP: reset-removed-classes
+{ $description "Calls " { $link forget-class } " on classes that were defined in the previous load of " { $link current-source-file } " and removed in the current parse." } ;
+
+HELP: fix-class-words
+{ $description "Resets class words whose compound definitions were removed from " { $link current-source-file } " back to symbols." } ;
+
+HELP: parse-file-restarts
+{ $values { "path" string } { "restarts" "an association list of restarts" } }
+{ $description "Builds a restart alist containing a single restart offering to load " { $snippet "path" } " again." } ;
+
+HELP: version-control-merge-conflict
+{ $description "Throws a " { $link version-control-merge-conflict } " error." }
+{ $error-description "Thrown when the parser encounters version control merge conflict markers such as " { $snippet "<<<<<<<" } ", " { $snippet "=======" } ", or " { $snippet ">>>>>>>" } "." } ;

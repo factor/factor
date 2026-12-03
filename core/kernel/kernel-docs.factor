@@ -29,6 +29,7 @@ HELP: drop  $shuffle ;
 HELP: 2drop $shuffle ;
 HELP: 3drop $shuffle ;
 HELP: 4drop $shuffle ;
+HELP: 5drop $shuffle ;
 HELP: dup   $shuffle ;
 HELP: 2dup  $shuffle ;
 HELP: 3dup  $shuffle ;
@@ -59,6 +60,9 @@ HELP: rotd  $shuffle ;
 HELP: -rotd $shuffle ;
 HELP: dupd  $shuffle ;
 HELP: swapd $shuffle ;
+
+HELP: callstack
+{ $class-description "The class of callstack snapshots returned by " { $link get-callstack } "." } ;
 
 HELP: callstack>array
 { $values { "callstack" callstack } { "array" array } }
@@ -346,6 +350,22 @@ HELP: 2keep
 HELP: 3keep
 { $values { "x" object } { "y" object } { "z" object } { "quot" { $quotation ( ..a x y z -- ..b ) } } }
 { $description "Calls a quotation with three values on the stack, restoring the values when the quotation returns." } ;
+
+HELP: 4keep
+{ $values { "w" object } { "x" object } { "y" object } { "z" object } { "quot" { $quotation ( ..a w x y z -- ..b ) } } }
+{ $description "Calls a quotation with four values on the stack, restoring the values when the quotation returns." } ;
+
+HELP: keepd
+{ $values { "x" object } { "y" object } { "quot" { $quotation ( ..a x y -- ..b ) } } }
+{ $description "Calls a quotation with two values on the stack, restoring " { $snippet "x" } " when the quotation returns." } ;
+
+HELP: keepdd
+{ $values { "x" object } { "y" object } { "z" object } { "quot" { $quotation ( ..a x y z -- ..b ) } } }
+{ $description "Calls a quotation with three values on the stack, restoring " { $snippet "x" } " when the quotation returns." } ;
+
+HELP: 2keepd
+{ $values { "x" object } { "y" object } { "z" object } { "quot" { $quotation ( ..a x y z -- ..b ) } } }
+{ $description "Calls a quotation with three values on the stack, restoring " { $snippet "x" } " and " { $snippet "y" } " when the quotation returns." } ;
 
 HELP: bi
 { $values { "x" object } { "p" { $quotation ( ..a x -- ..b ) } } { "q" { $quotation ( ..c x -- ..d ) } } }
@@ -812,6 +832,25 @@ HELP: ?call
     }
 } ;
 
+HELP: ?transmute
+{ $values
+    { "old" object }
+    { "quot" { $quotation ( old -- new/f ) } }
+    { "new/old" object }
+    { "new?" boolean }
+}
+{ $description "Calls " { $snippet "quot" } " on " { $snippet "old" } ". If " { $snippet "quot" } " outputs a true value, outputs that value and " { $link t } "; otherwise outputs " { $snippet "old" } " and " { $link f } "." } ;
+
+HELP: transmute
+{ $values
+    { "old" object }
+    { "quot" { $quotation ( old -- new/f ) } }
+    { "new/old" object }
+}
+{ $description "Calls " { $snippet "quot" } " on " { $snippet "old" } ". If " { $snippet "quot" } " outputs a true value, outputs that value; otherwise outputs " { $snippet "old" } "." } ;
+
+{ transmute ?transmute } related-words
+
 HELP: ?if
 { $values
     { "default" object } { "cond" object } { "true" object } { "false" object }
@@ -1158,6 +1197,19 @@ HELP: 2with
 }
 { $description "Partial application on the left of two parameters." } ;
 
+HELP: withd
+{ $values
+  { "param" object }
+  { "obj" object }
+  { "quot" { $quotation ( param elt1 elt2 -- ... ) } }
+  { "curried" curried }
+}
+{ $description "Like " { $link with } ", binds " { $snippet "param" } " as the leftmost argument of " { $snippet "quot" } " while leaving " { $snippet "obj" } " below the curried quotation, for a quotation expecting two additional arguments." } ;
+
+HELP: negate
+{ $values { "quot" callable } { "quot'" composed } }
+{ $description "Composes " { $link not } " onto the end of " { $snippet "quot" } ", producing a callable whose boolean result is negated." } ;
+
 HELP: compose
 { $values { "quot1" callable } { "quot2" callable } { "compose" composed } }
 { $description "Quotation composition. Outputs a " { $link callable } " which calls " { $snippet "quot1" } " followed by " { $snippet "quot2" } "." }
@@ -1253,7 +1305,9 @@ ARTICLE: "looping-combinators" "Looping combinators"
 "In most cases, loops should be written using high-level combinators (such as " { $link "sequences-combinators" } ") or tail recursion. However, sometimes, the best way to express intent is with a loop."
 { $subsections
     while
+    while*
     until
+    until*
 }
 "To execute one iteration of a loop, use the following word:"
 { $subsections do }
@@ -1312,9 +1366,11 @@ $nl
     dup
     2dup
     3dup
+    4dup
     over
     2over
     pick
+    tuck
 }
 "Permuting stack elements:"
 { $subsections
@@ -1323,6 +1379,8 @@ $nl
 "Duplicating stack elements deep in the stack:"
 { $subsections
     dupd
+    pickd
+    reach
 }
 "Permuting stack elements deep in the stack:"
 { $subsections
@@ -1330,6 +1388,8 @@ $nl
     overd
     rot
     -rot
+    roll
+    -roll
     spin
     4spin
     rotd
@@ -1337,7 +1397,9 @@ $nl
     nipd
     2nipd
     3nipd
-} ;
+}
+"Clearing the data stack:"
+{ $subsections clear } ;
 
 ARTICLE: "equality" "Equality"
 "There are two distinct notions of \"sameness\" when it comes to objects."
@@ -1345,7 +1407,10 @@ $nl
 "You can test if two references point to the same object (" { $emphasis "identity comparison" } "). This is rarely used; it is mostly useful with large, mutable objects where the object identity matters but the value is transient:"
 { $subsections eq? }
 "You can test if two objects are equal in a domain-specific sense, usually by being instances of the same class, and having equal slot values (" { $emphasis "value comparison" } "):"
-{ $subsections = }
+{ $subsections
+    =
+    same?
+}
 "A third form of equality is provided by " { $link number= } ". It compares numeric value while disregarding types."
 $nl
 "Custom value comparison methods for use with " { $link = } " can be defined on a generic word:"
@@ -1353,7 +1418,10 @@ $nl
 "Utility class:"
 { $subsections identity-tuple }
 "An object can be cloned; the clone has distinct identity but equal value:"
-{ $subsections clone } ;
+{ $subsections
+    clone
+    (clone)
+} ;
 
 ARTICLE: "assertions" "Assertions"
 "Some words to make assertions easier to enforce:"
@@ -1361,3 +1429,25 @@ ARTICLE: "assertions" "Assertions"
     assert
     assert=
 } ;
+
+ARTICLE: "kernel" "Kernel"
+"The " { $vocab-link "kernel" } " vocabulary defines the core stack shuffling words, fundamental combinators, booleans, object equality and cloning, assertions, and low-level runtime primitives."
+{ $subsections
+    "shuffle-words"
+    "combinators"
+    "callables"
+    "equality"
+    "assertions"
+}
+"Built-in tuple and callstack types:"
+{ $subsections
+    tuple
+    callstack
+    callstack>array
+}
+"Build information:"
+{ $subsections
+    build
+} ;
+
+ABOUT: "kernel"

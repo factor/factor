@@ -12,7 +12,10 @@ $nl
 "Since graphs are represented as assocs, they can be cleared out by calling " { $link clear-assoc } "."
 $nl
 "You can perform queries on a graph:"
-{ $subsections closure }
+{ $subsections
+    closure
+    closure-as
+}
 "Directed graphs are used to maintain cross-referencing information for " { $link "definitions" } "." ;
 
 ABOUT: "graphs"
@@ -31,3 +34,7 @@ HELP: remove-vertex
 HELP: closure
 { $values { "vertex" object } { "quot" { $quotation ( vertex -- edges ) } } { "set" hash-set } }
 { $description "Outputs all vertices reachable from " { $snippet "vertex" } " via edges given by the quotation. The set always includes " { $snippet "vertex" } "." } ;
+
+HELP: closure-as
+{ $values { "vertex" object } { "quot" { $quotation ( vertex -- edges ) } } { "exemplar" set } { "set" set } }
+{ $description "Outputs all vertices reachable from " { $snippet "vertex" } " via edges given by the quotation, collecting the result in a new set of the same type as " { $snippet "exemplar" } ". The set always includes " { $snippet "vertex" } "." } ;

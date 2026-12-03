@@ -14,13 +14,21 @@ $nl
 "The callable class includes words, quotations, and objects constructed with " { $link curry } " and " { $link compose } ":"
 { $subsections
     callable
+    quotation-like
 }
 "Quotations evaluate sequentially from beginning to end. Literals are pushed on the stack and words are executed. Details can be found in " { $link "evaluator" } ". Words can be placed in wrappers to suppress execution:"
 { $subsections "wrappers" }
-"Quotations implement the " { $link "sequence-protocol" } ", and existing sequences can be converted into quotations:"
+"Quotations implement the " { $link "sequence-protocol" } ", and existing sequences can be converted into quotations or composed:"
 { $subsections
     >quotation
     1quotation
+    compose-all
+}
+"Compiling and inspecting quotation machine code:"
+{ $subsections
+    jit-compile
+    quotation-compiled?
+    quotation-code
 }
 "Although quotations can be treated as sequences, the compiler will be unable to reason about quotations manipulated as sequences at runtime. " { $link "compositional-combinators" } " are provided for runtime partial application and composition of quotations." ;
 
@@ -28,6 +36,7 @@ ARTICLE: "wrappers" "Wrappers"
 "Wrappers evaluate to the object being wrapped when encountered in code. They are used to suppress the execution of " { $link "words" } " so that they can be used as values."
 { $subsections
     wrapper
+    <wrapper>
     literalize
 }
 "Wrapper literal syntax is documented in " { $link "syntax-words" } "."
@@ -83,3 +92,15 @@ HELP: literalize
 HELP: compose-all
 { $values { "seq" sequence } { "quot" quotation } }
 { $description "Returns a quotation made from " { $link compose } " called on each element of the sequence." } ;
+
+HELP: jit-compile
+{ $values { "quot" quotation } }
+{ $description "Compiles " { $snippet "quot" } " with the non-optimizing JIT compiler if it is not already compiled." } ;
+
+HELP: quotation-compiled?
+{ $values { "quot" quotation } { "?" boolean } }
+{ $description "Tests if " { $snippet "quot" } " has been compiled to machine code." } ;
+
+HELP: quotation-code
+{ $values { "quot" quotation } { "start" "the quotation's start address" } { "end" "the quotation's end address" } }
+{ $description "Outputs the memory range containing the quotation's machine code." } ;

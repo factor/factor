@@ -1,5 +1,5 @@
-USING: classes continuations help.markup help.syntax io quotations
-sequences ;
+USING: classes continuations help.markup help.syntax io kernel
+quotations sequences ;
 IN: destructors
 
 HELP: debug-leaks?
@@ -72,6 +72,48 @@ HELP: disposables
 { $var-description "Global variable holding all disposable objects which have not been disposed of yet. The " { $link new-disposable } " word adds objects here, and the " { $link dispose } " method on disposables removes them. The " { $link "tools.destructors" } " vocabulary provides some words for working with this data." }
 { $see-also "tools.destructors" } ;
 
+HELP: already-disposed
+{ $values { "disposable" "a disposable object" } }
+{ $description "Throws an " { $link already-disposed } " error." }
+{ $error-description "Thrown by " { $link check-disposed } " when an operation is attempted on a disposable object that has already been disposed." } ;
+
+HELP: already-unregistered
+{ $values { "disposable" "a disposable object" } }
+{ $description "Throws an " { $link already-unregistered } " error." }
+{ $error-description "Thrown when disposing a " { $link disposable } " that is not registered in the global " { $link disposables } " set." } ;
+
+HELP: check-disposed
+{ $values { "disposable" "a disposable object" } }
+{ $description "Checks whether " { $snippet "disposable" } " has been disposed. Throws an " { $link already-disposed } " error if its " { $slot "disposed" } " slot is true; otherwise leaves it on the stack." }
+{ $errors "Throws an " { $link already-disposed } " error if " { $snippet "disposable" } " has already been disposed." } ;
+
+HELP: if-disposed
+{ $values
+    { "disposable" "a disposable object" }
+    { "quot1" { $quotation ( ..a -- ..b ) } }
+    { "quot2" { $quotation ( ..a disposable -- ..b ) } }
+}
+{ $description "If " { $snippet "disposable" } " has already been disposed, drops it and calls " { $snippet "quot1" } "; otherwise calls " { $snippet "quot2" } " with " { $snippet "disposable" } " on the stack." } ;
+
+HELP: when-disposed
+{ $values
+    { "disposable" "a disposable object" }
+    { "quot1" { $quotation ( ..a -- ..b ) } }
+    { "quot2" { $quotation ( ..a disposable -- ..b ) } }
+}
+{ $description "Conditionally runs a quotation if " { $snippet "disposable" } " has already been disposed. Implemented in terms of " { $link if-disposed } " with an empty false branch." } ;
+
+HELP: unless-disposed
+{ $values
+    { "disposable" "a disposable object" }
+    { "quot" { $quotation ( ... disposable -- ... ) } }
+}
+{ $description "If " { $snippet "disposable" } " has not been disposed, calls " { $snippet "quot" } " with " { $snippet "disposable" } " on the stack; otherwise drops " { $snippet "disposable" } "." } ;
+
+HELP: dispose-to
+{ $values { "obj" "a disposable object" } { "accum" "a resizable sequence" } }
+{ $description "Attempts to dispose " { $snippet "obj" } " using " { $link dispose } ", catching any thrown error and pushing it onto " { $snippet "accum" } "." } ;
+
 ARTICLE: "destructors-anti-patterns" "Resource disposal anti-patterns"
 "Words which create objects corresponding to external resources should always be used with " { $link with-disposal } ". The following code is wrong:"
 { $code
@@ -85,7 +127,17 @@ ARTICLE: "destructors-using" "Using destructors"
 "Utility word for scoped disposal:"
 { $subsections with-disposal }
 "Utility word for disposing multiple objects:"
-{ $subsections dispose-each }
+{ $subsections
+    dispose-each
+    dispose-to
+}
+"Checking disposal state:"
+{ $subsections
+    check-disposed
+    if-disposed
+    when-disposed
+    unless-disposed
+}
 "Utility words for more complex disposal patterns:"
 { $subsections
     with-destructors
@@ -113,7 +165,12 @@ ARTICLE: "destructors-extending" "Writing new destructors"
 "Generic disposal word:"
 { $subsections dispose* }
 "Global set of disposable objects:"
-{ $subsections disposables } ;
+{ $subsections disposables }
+"Disposal errors:"
+{ $subsections
+    already-disposed
+    already-unregistered
+} ;
 
 ARTICLE: "destructors" "Deterministic resource disposal"
 "Operating system resources such as streams, memory mapped files, and so on are not managed by Factor's garbage collector and must be released when you are done with them. Failing to release a resource can lead to reduced performance and instability."

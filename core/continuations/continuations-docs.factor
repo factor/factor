@@ -1,5 +1,5 @@
 USING: continuations.private help.markup help.syntax kernel
-kernel.private lexer namespaces quotations sequences vectors ;
+kernel.private lexer namespaces quotations sequences strings vectors ;
 IN: continuations
 
 ARTICLE: "errors-restartable" "Restartable errors"
@@ -14,13 +14,25 @@ ARTICLE: "errors-restartable" "Restartable errors"
 }
 "The list of restarts from the most recently-thrown error is stored in a global variable:"
 { $subsections restarts }
+"Conditions and restarts:"
+{ $subsections
+    condition
+    <condition>
+    restart
+    <restart>
+    no-op-restart
+    compute-restarts
+    continue-restart
+}
 "To invoke restarts, use " { $link "debugger" } "." ;
 
 ARTICLE: "errors-post-mortem" "Post-mortem error inspection"
-"The most recently thrown error, together with the continuation at that point, are stored in a pair of global variables:"
+"The most recently thrown error, together with the continuation and thread at that point, are stored in global variables:"
 { $subsections
     error
+    original-error
     error-continuation
+    error-thread
 }
 "Developer tools for inspecting these values are found in " { $link "debugger" } "." ;
 
@@ -48,8 +60,18 @@ $nl
 "Words for establishing an error handler:"
 { $subsections
     cleanup
+    finally
     recover
     ignore-errors
+    ignore-error
+    ignore-error/f
+}
+"Unhandled error hooks and callback detection:"
+{ $subsections
+    error-in-thread
+    thread-error-hook
+    callback-error-hook
+    in-callback?
 }
 "Syntax sugar for defining errors:"
 { $subsections POSTPONE: ERROR: }
@@ -67,6 +89,8 @@ ARTICLE: "continuations.private" "Continuation implementation details"
 "A continuation is simply a tuple holding the contents of the five stacks:"
 { $subsections
     continuation
+    <continuation>
+    current-continuation
     >continuation<
 }
 "The five stacks can be read and written:"
@@ -111,7 +135,10 @@ $nl
 "And so as a higher abstraction, continuations can also be used as control-flow:"
 { $subsections
     attempt-all
+    attempt-all-error
     with-return
+    return
+    return-continuation
 }
 "Continuations serve as the building block for a number of higher-level abstractions, such as " { $link "errors" } " and " { $link "threads" } "."
 { $subsections "continuations.private" }
@@ -140,6 +167,10 @@ HELP: set-catchstack
 
 HELP: continuation
 { $class-description "The class of reified continuation objects." } ;
+
+HELP: <continuation>
+{ $values { "data" sequence } { "call" sequence } { "retain" sequence } { "name" sequence } { "catch" sequence } { "continuation" continuation } }
+{ $description "Constructs a " { $link continuation } " tuple from snapshots of the five stacks." } ;
 
 HELP: >continuation<
 { $values { "continuation" continuation } { "data" vector } { "call" vector } { "retain" vector } { "name" vector } { "catch" vector } }
@@ -172,13 +203,29 @@ HELP: error
 { $description "Global variable holding most recently thrown error." }
 { $notes "Only updated by " { $link throw } ", not " { $link rethrow } "." } ;
 
+HELP: original-error
+{ $var-description "Global variable holding the original error object passed to " { $link throw } "." } ;
+
 HELP: error-continuation
 { $description "Global variable holding current continuation of most recently thrown error." }
 { $notes "Only updated by " { $link throw } ", not " { $link rethrow } "." } ;
 
+HELP: error-thread
+{ $var-description "Global variable holding the thread in which the most recently thrown error occurred." } ;
+
 HELP: restarts
 { $var-description "Global variable holding the set of possible restarts for the most recently thrown error." }
 { $notes "Only updated by " { $link throw } ", not " { $link rethrow } "." } ;
+
+HELP: error-in-thread
+{ $values { "error" object } { "thread" object } }
+{ $contract "Called when an uncaught error escapes the catchstack of " { $snippet "thread" } ". The default method invokes the quotation stored in " { $link thread-error-hook } "." } ;
+
+HELP: thread-error-hook
+{ $var-description "Global variable holding a quotation with stack effect " { $snippet "( error thread -- * )" } " called by the default method of " { $link error-in-thread } " for uncaught errors in a thread." } ;
+
+HELP: callback-error-hook
+{ $var-description "Global variable holding a quotation with stack effect " { $snippet "( error -- * )" } " called by " { $link rethrow } " when an uncaught error occurs inside a C callback." } ;
 
 HELP: throw
 { $values { "error" object } }
@@ -306,3 +353,34 @@ HELP: restart
 { $values { "restart" restart } }
 { $description "Invokes a restart." }
 { $class-description "The class of restarts." } ;
+
+HELP: <restart>
+{ $values { "name" string } { "obj" object } { "continuation" continuation } { "restart" restart } }
+{ $description "Constructs a " { $link restart } " with a human-readable description " { $snippet "name" } ", a value " { $snippet "obj" } " to pass on resumption, and a " { $snippet "continuation" } " to resume." } ;
+
+HELP: continue-restart
+{ $values { "restart" restart } }
+{ $description "Resumes the continuation stored in " { $snippet "restart" } " with its associated value using " { $link continue-with } "." } ;
+
+HELP: no-op-restart
+{ $class-description "Singleton sentinel used as a restart's object value for informational restart entries that perform no action when selected." } ;
+
+HELP: condition
+{ $class-description "The class of restartable error conditions. Instances have the following slots:"
+    { $slots
+        { "error" "The underlying error object." }
+        { "restarts" { "A sequence of " { $snippet "{ name obj }" } " pairs describing available restarts." } }
+        { "continuation" "The continuation to resume when a restart is chosen." }
+    }
+} ;
+
+HELP: <condition>
+{ $values { "error" object } { "restarts" sequence } { "continuation" continuation } { "condition" condition } }
+{ $description "Constructs a " { $link condition } " wrapping " { $snippet "error" } " with the given sequence of " { $snippet "restarts" } " and " { $snippet "continuation" } "." } ;
+
+HELP: attempt-all-error
+{ $description "Throws an " { $link attempt-all-error } " error." }
+{ $error-description "Thrown by " { $link attempt-all } " when passed an empty sequence." } ;
+
+HELP: return-continuation
+{ $var-description "Dynamic variable bound by " { $link with-return } " to the continuation that " { $link return } " resumes." } ;

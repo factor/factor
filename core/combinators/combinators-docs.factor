@@ -69,7 +69,7 @@ ARTICLE: "dip-keep-combinators" "Preserving combinators"
 "Sometimes it is necessary to temporarily hide values on the datastack. The " { $snippet "dip" } " combinators invoke the quotation at the top of the stack, hiding some number of values:"
 { $subsections dip 2dip 3dip 4dip }
 "The " { $snippet "keep" } " combinators invoke a quotation and restore some number of values to the top of the stack:"
-{ $subsections keep 2keep 3keep } ;
+{ $subsections keep 2keep 3keep 4keep keepd keepdd 2keepd } ;
 
 ARTICLE: "curried-dataflow" "Curried dataflow combinators"
 "Curried cleave combinators:"
@@ -112,7 +112,7 @@ ARTICLE: "compositional-combinators" "Compositional combinators"
 "Fundamental operations:"
 { $subsections curry compose }
 "Derived operations:"
-{ $subsections 2curry 3curry with prepose }
+{ $subsections 2curry 3curry with 2with withd prepose }
 "These operations run in constant time, and in many cases are optimized out altogether by the " { $link "compiler" } ". " { $link "fry" } " are an abstraction built on top of these operations, and code that uses this abstraction is often clearer than direct calls to the above words."
 $nl
 "Curried dataflow combinators can be used to build more complex dataflow by combining cleave, spread and apply patterns in various ways."
@@ -128,8 +128,12 @@ ARTICLE: "booleans" "Booleans"
 { $subsections
     >boolean
     not
+    negate
     and
+    and*
     or
+    or*
+    or?
     xor
 }
 "Boolean values are most frequently used for " { $link "conditionals" } "."
@@ -170,15 +174,20 @@ ARTICLE: "conditionals" "Conditional combinators"
 "Forms abstracting a common stack shuffle pattern:"
 { $subsections if* when* unless* }
 "Another form abstracting a common stack shuffle pattern:"
-{ $subsections ?if ?when ?unless }
+{ $subsections ?if ?when ?unless ?call transmute ?transmute }
 "An " { $snippet "if" } " form with three quotations:"
-{ $subsections 1if 2if 3if }
+{ $subsections 1if 1when 1unless 2if 2when 2unless 3if 3when 3unless }
 "Words that test or guard against conditions:"
 { $subsections 1check 2check 3check 1guard 2guard 3guard }
 "Sometimes instead of branching, you just need to pick one of two values:"
-{ $subsections ? }
+{ $subsections ? most }
 "Two combinators which abstract out nested chains of " { $link if } ":"
-{ $subsections cond case }
+{ $subsections
+    cond
+    case
+    no-cond
+    no-case
+}
 { $subsections "conditionals-boolean-equivalence" }
 { $see-also "booleans" "bitwise-arithmetic" both? either? } ;
 
@@ -194,7 +203,19 @@ ARTICLE: "dataflow-combinators" "Dataflow combinators"
 
 ARTICLE: "combinators-quot" "Quotation construction utilities"
 "Some words for creating quotations which can be useful for implementing method combinations and compiler transforms:"
-{ $subsections cond>quot case>quot alist>quot } ;
+{ $subsections
+    cleave>quot
+    2cleave>quot
+    3cleave>quot
+    4cleave>quot
+    shallow-spread>quot
+    deep-spread>quot
+    cond>quot
+    case>quot
+    linear-case-quot
+    case-find
+    alist>quot
+} ;
 
 ARTICLE: "call-unsafe" "Unsafe combinators"
 "Unsafe calls declare an effect statically without any runtime checking:"
@@ -210,7 +231,7 @@ $nl
 "With these combinators, the stack effect of the expression is checked at run time."
 { $subsections POSTPONE: call( POSTPONE: execute( }
 "Note that the opening parenthesis is actually part of the word name for " { $snippet "call(" } " and " { $snippet "execute(" } "; they are parsing words, and they read a stack effect until the corresponding closing parenthesis. The underlying words are a bit more verbose, but they can be given non-constant stack effects:"
-{ $subsections call-effect execute-effect }
+{ $subsections call-effect execute-effect wrong-values }
 { $heading "Unchecked combinators" }
 { $subsections "call-unsafe" }
 { $see-also "effects" "inference" } ;
@@ -238,6 +259,7 @@ ARTICLE: "combinators" "Combinators"
     "dataflow-combinators"
     "conditionals"
     "looping-combinators"
+    to-fixed-point
     "compositional-combinators"
     "combinators.short-circuit"
     "combinators.smart"
@@ -303,6 +325,36 @@ HELP: 3cleave
 { $values { "x" object } { "y" object } { "z" object }
           { "seq" "a sequence of quotations with stack effect " { $snippet "( x y z -- ... )" } } }
 { $description "Applies each quotation to the three objects in turn." } ;
+
+HELP: 4cleave
+{ $values { "w" object } { "x" object } { "y" object } { "z" object }
+          { "seq" "a sequence of quotations with stack effect " { $snippet "( w x y z -- ... )" } } }
+{ $description "Applies each quotation to the four objects in turn." } ;
+
+HELP: cleave>quot
+{ $values { "seq" "a sequence of quotations" } { "quot" quotation } }
+{ $description "Creates a quotation from a sequence of quotations that has the same effect as " { $link cleave } "." }
+{ $see-also cleave } ;
+
+HELP: 2cleave>quot
+{ $values { "seq" "a sequence of quotations" } { "quot" quotation } }
+{ $description "Creates a quotation from a sequence of quotations that has the same effect as " { $link 2cleave } "." }
+{ $see-also 2cleave } ;
+
+HELP: 3cleave>quot
+{ $values { "seq" "a sequence of quotations" } { "quot" quotation } }
+{ $description "Creates a quotation from a sequence of quotations that has the same effect as " { $link 3cleave } "." }
+{ $see-also 3cleave } ;
+
+HELP: 4cleave>quot
+{ $values { "seq" "a sequence of quotations" } { "quot" quotation } }
+{ $description "Creates a quotation from a sequence of quotations that has the same effect as " { $link 4cleave } "." }
+{ $see-also 4cleave } ;
+
+HELP: wrong-values
+{ $values { "quot" callable } { "call-site" "a call site description or stack effect" } }
+{ $description "Throws a " { $link wrong-values } " error." }
+{ $error-description "Thrown by " { $link call-effect } " or " { $link execute-effect } " when a callable does not match its declared stack effect at run time." } ;
 
 { bi tri cleave } related-words
 
@@ -400,10 +452,25 @@ HELP: no-case
 { $description "Throws a " { $link no-case } " error." }
 { $error-description "Thrown by " { $link case } " if the object at the top of the stack does not match any case, and no default case is given." } ;
 
+HELP: shallow-spread>quot
+{ $values { "seq" sequence } { "quot" quotation } }
+{ $description "Creates a new quotation from a sequence of quotations that applies each quotation to a stack element in turn, omitting " { $link dip } " wrappers around empty quotations." }
+{ $see-also deep-spread>quot spread } ;
+
 HELP: deep-spread>quot
 { $values { "seq" sequence } { "quot" quotation } }
 { $description "Creates a new quotation from a sequence of quotations that applies each quotation to a stack element in turn." }
 { $see-also spread } ;
+
+HELP: case-find
+{ $values { "obj" object } { "assoc" "a sequence of key/quotation pairs and an optional default quotation" } { "obj'" { $maybe object } } }
+{ $description "Searches " { $snippet "assoc" } " for the first entry matching " { $snippet "obj" } " according to the rules of " { $link case } ", outputting the matching pair or default quotation, or " { $link f } " if no entry matches." }
+{ $see-also case } ;
+
+HELP: linear-case-quot
+{ $values { "default" quotation } { "assoc" "a sequence of key/quotation pairs" } { "quot" quotation } }
+{ $description "Creates a quotation implementing a linear search over " { $snippet "assoc" } " for " { $link case } ", falling back to " { $snippet "default" } " if no key matches." }
+{ $see-also case>quot } ;
 
 HELP: cond>quot
 { $values { "assoc" "a sequence of pairs of quotations" } { "quot" quotation } }

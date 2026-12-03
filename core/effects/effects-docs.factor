@@ -38,6 +38,32 @@ $nl
     <effect>
     <terminated-effect>
     <variable-effect>
+    ?terminated
+}
+"Inspecting and comparing stack effects:"
+{ $subsections
+    effect
+    stack-effect
+    effect-height
+    stack-height
+    effect=
+    effect<=
+    variable-effect?
+    bivariable-effect?
+    effect>string
+    effect>type
+    effect-in-types
+    effect-out-types
+    check-stack-effect
+    bad-stack-effect
+}
+"Transforming stack effects and shuffling sequences:"
+{ $subsections
+    add-effect-input
+    compose-effects
+    curry-effect
+    shuffle-mapping
+    shuffle
 }
 { $see-also "inference" } ;
 
@@ -145,3 +171,61 @@ HELP: effect>string
 HELP: stack-effect
 { $values { "word" word } { "effect/f" { $maybe effect } } }
 { $description "Outputs the stack effect of a word; either a stack effect declared with " { $link POSTPONE: ( } ", or an inferred stack effect (see " { $link "inference" } ")." } ;
+
+HELP: ?terminated
+{ $values { "out" sequence } { "terminated?" boolean } }
+{ $description "Checks if " { $snippet "out" } " is equal to " { $snippet "{ \"*\" }" } ". If so, outputs an empty array and " { $link t } "; otherwise outputs " { $snippet "out" } " unchanged and " { $link f } "." } ;
+
+HELP: variable-effect?
+{ $values { "effect" effect } { "?" boolean } }
+{ $description "Tests if " { $snippet "effect" } " has an input or output row variable." } ;
+
+HELP: bivariable-effect?
+{ $values { "effect" effect } { "?" boolean } }
+{ $description "Tests if " { $snippet "effect" } " has different input and output row variables." } ;
+
+HELP: effect>type
+{ $values { "obj" object } { "type" "a class or classoid" } }
+{ $contract "Extracts the declared type from a stack effect parameter " { $snippet "obj" } ". For a name-type pair, extracts the type from the second element; for a word or classoid, outputs it directly; for any other object, outputs " { $link object } "." } ;
+
+HELP: effect-in-types
+{ $values { "effect" effect } { "input-types" array } }
+{ $description "Outputs an array of input types for " { $snippet "effect" } " by applying " { $link effect>type } " to each element of its input sequence." } ;
+
+HELP: effect-out-types
+{ $values { "effect" effect } { "input-types" array } }
+{ $description "Outputs an array of output types for " { $snippet "effect" } " by applying " { $link effect>type } " to each element of its output sequence." } ;
+
+HELP: stack-height
+{ $values { "word" word } { "n" integer } }
+{ $description "Outputs the stack height change of " { $snippet "word" } "'s stack effect." } ;
+
+HELP: shuffle-mapping
+{ $values { "effect" effect } { "mapping" array } }
+{ $description "Outputs an array of indices mapping each output name of " { $snippet "effect" } " to its position in the inputs of " { $snippet "effect" } "." } ;
+
+HELP: shuffle
+{ $values { "stack" sequence } { "shuffle" effect } { "newstack" sequence } }
+{ $description "Rearranges elements of " { $snippet "stack" } " according to the mapping specified by the stack effect " { $snippet "shuffle" } "." } ;
+
+HELP: add-effect-input
+{ $values { "effect" effect } { "effect'" effect } }
+{ $description "Outputs a new stack effect with an additional input appended to the inputs of " { $snippet "effect" } "." } ;
+
+HELP: compose-effects
+{ $values { "effect1" effect } { "effect2" effect } { "effect'" effect } }
+{ $description "Outputs the combined stack effect of executing a word with stack effect " { $snippet "effect1" } " followed by a word with stack effect " { $snippet "effect2" } "." } ;
+
+HELP: curry-effect
+{ $values { "effect" effect } { "effect'" effect } }
+{ $description "Outputs the stack effect of currying one value onto a quotation with stack effect " { $snippet "effect" } "." } ;
+
+HELP: bad-stack-effect
+{ $values { "word" word } { "got" effect } { "expected" effect } }
+{ $description "Throws a " { $link bad-stack-effect } " error." }
+{ $error-description "Thrown by " { $link check-stack-effect } " when " { $snippet "word" } "'s actual stack effect " { $snippet "got" } " does not match " { $snippet "expected" } "." } ;
+
+HELP: check-stack-effect
+{ $values { "word" word } { "effect" effect } }
+{ $description "Asserts that " { $snippet "word" } "'s stack effect matches " { $snippet "effect" } " according to " { $link effect= } "." }
+{ $errors "Throws a " { $link bad-stack-effect } " error if the stack effects do not match." } ;

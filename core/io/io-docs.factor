@@ -179,6 +179,9 @@ HELP: seek-relative
 }
 { $description "Seeks to an offset from the current position of the stream pointer." } ;
 
+HELP: bad-seek-type
+{ $error-description "Thrown by " { $link stream-seek } " when given an unrecognized seek type instead of " { $link seek-absolute } ", " { $link seek-relative } ", or " { $link seek-end } "." } ;
+
 { stream-seek stream-tell stream-seekable? stream-length } related-words
 { seek-absolute seek-relative seek-end } related-words
 
@@ -289,6 +292,54 @@ HELP: with-output-stream*
 }
 { $notes "This word does not close the stream. Compare with " { $link with-output-stream } "." } ;
 
+HELP: with-error-stream
+{ $values { "stream" "an output stream" } { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with " { $link error-stream } " rebound to " { $snippet "stream" } ". The stream is closed if the quotation returns or throws an error." } ;
+
+HELP: with-error-stream*
+{ $values { "stream" "an output stream" } { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with " { $link error-stream } " rebound to " { $snippet "stream" } "." }
+{ $notes "This word does not close the stream. Compare with " { $link with-error-stream } "." } ;
+
+{ with-error-stream with-error-stream* } related-words
+
+HELP: with-output+error-stream
+{ $values { "stream" "an output stream" } { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with both " { $link output-stream } " and " { $link error-stream } " rebound to " { $snippet "stream" } ". The stream is closed if the quotation returns or throws an error." } ;
+
+HELP: with-output+error-stream*
+{ $values { "stream" "an output stream" } { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with both " { $link output-stream } " and " { $link error-stream } " rebound to " { $snippet "stream" } "." }
+{ $notes "This word does not close the stream. Compare with " { $link with-output+error-stream } "." } ;
+
+{ with-output+error-stream with-output+error-stream* } related-words
+
+HELP: with-output>error
+{ $values { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with " { $link output-stream } " rebound to the current value of " { $link error-stream } "." } ;
+
+HELP: with-error>output
+{ $values { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with " { $link error-stream } " rebound to the current value of " { $link output-stream } "." } ;
+
+{ with-output>error with-error>output } related-words
+
+HELP: with-input-output+error-streams
+{ $values { "input" "an input stream" } { "output+error" "an output stream" } { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with " { $link input-stream } " rebound to " { $snippet "input" } " and both " { $link output-stream } " and " { $link error-stream } " rebound to " { $snippet "output+error" } ". Both streams are closed if the quotation returns or throws an error." } ;
+
+HELP: with-input-output+error-streams*
+{ $values { "input" "an input stream" } { "output+error" "an output stream" } { "quot" quotation } }
+{ $description "Calls the quotation in a new dynamic scope, with " { $link input-stream } " rebound to " { $snippet "input" } " and both " { $link output-stream } " and " { $link error-stream } " rebound to " { $snippet "output+error" } "." }
+{ $notes "This word does not close the streams. Compare with " { $link with-input-output+error-streams } "." } ;
+
+{ with-input-output+error-streams with-input-output+error-streams* } related-words
+
+HELP: stream-bl
+{ $values { "stream" "an output stream" } }
+{ $description "Outputs a space character (" { $snippet "\" \"" } ") to " { $snippet "stream" } "." }
+$io-error ;
+
 HELP: bl
 { $description "Outputs a space character (" { $snippet "\" \"" } ") to " { $link output-stream } "." }
 $io-error ;
@@ -305,13 +356,47 @@ HELP: write-lines
 { $values { "seq" { $sequence string } } }
 { $description "Print lines of text to the " { $link output-stream } " until the sequence is exhausted." } ;
 
+HELP: each-stream-line
+{ $values { "stream" "an input stream" } { "quot" { $quotation ( ... line -- ... ) } } }
+{ $description "Calls the quotation with successive lines of text read from " { $snippet "stream" } " until the stream is exhausted." } ;
+
 HELP: each-line
 { $values { "quot" { $quotation ( ... line -- ... ) } } }
 { $description "Calls the quotation with successive lines of text, until the current " { $link input-stream } " is exhausted." } ;
 
+HELP: default-block-size
+{ $values { "value" integer } }
+{ $description "The default block size in elements (65536) used by block-based stream iteration words such as " { $link each-stream-block } " and " { $link each-stream-block-slice } "." } ;
+
+HELP: (each-stream-block)
+{ $values { "stream" "an input stream" } { "quot" { $quotation ( ... block -- ... ) } } { "block-size" "a positive integer" } }
+{ $description "Calls the quotation with successive blocks of at most " { $snippet "block-size" } " elements read from " { $snippet "stream" } " using " { $link stream-read-partial } ", until the stream is exhausted." } ;
+
+HELP: each-stream-block
+{ $values { "stream" "an input stream" } { "quot" { $quotation ( ... block -- ... ) } } }
+{ $description "Calls the quotation with successive blocks of data of up to " { $link default-block-size } " elements read from " { $snippet "stream" } " until the stream is exhausted." } ;
+
+HELP: (each-stream-block-slice)
+{ $values { "stream" "an input stream" } { "quot" { $quotation ( ... block-slice -- ... ) } } { "block-size" "a positive integer" } }
+{ $description "Allocates a single buffer of " { $snippet "block-size" } " elements and calls the quotation with successive slices over that buffer populated by " { $link stream-read-partial-into } ", until " { $snippet "stream" } " is exhausted." }
+{ $notes "Because the underlying buffer is reused across iterations, " { $snippet "quot" } " must copy the slice if it needs to retain the data beyond the current iteration." } ;
+
+HELP: each-stream-block-slice
+{ $values { "stream" "an input stream" } { "quot" { $quotation ( ... block-slice -- ... ) } } }
+{ $description "Calls the quotation with successive slices over a reused buffer of " { $link default-block-size } " elements read from " { $snippet "stream" } ", until the stream is exhausted." } ;
+
+HELP: each-block-slice
+{ $values { "quot" { $quotation ( ... block -- ... ) } } }
+{ $description "Calls the quotation with successive slices over a reused buffer of " { $link default-block-size } " elements read from the current " { $link input-stream } ", until the stream is exhausted." } ;
+
 HELP: each-block
 { $values { "quot" { $quotation ( ... block -- ... ) } } }
 { $description "Calls the quotation with successive blocks of data, until the current " { $link input-stream } " is exhausted." } ;
+
+HELP: stream-contents*
+{ $values { "stream" "an input stream" } { "seq" { $or string byte-array } } }
+{ $contract "Reads all remaining elements in the given stream until the stream is exhausted, without closing the stream. The type of the sequence depends on the stream's element type." }
+$io-error ;
 
 HELP: stream-contents
 { $values { "stream" "an input stream" } { "seq" { $or string byte-array } } }
@@ -371,6 +456,10 @@ $nl
     stream-seekable?
     stream-tell
     stream-seek
+    seek-absolute
+    seek-relative
+    seek-end
+    bad-seek-type
     tell-input
     tell-output
     stream-length
@@ -466,24 +555,49 @@ $nl
 { $subsections
     with-streams
     with-streams*
+}
+"The default error stream is stored in a dynamically-scoped variable:"
+{ $subsections error-stream }
+"Combinators for rebinding and redirecting the " { $link error-stream } " and " { $link output-stream } " variables:"
+{ $subsections
+    with-error-stream
+    with-error-stream*
+    with-output+error-stream
+    with-output+error-stream*
+    with-output>error
+    with-error>output
+    with-input-output+error-streams
+    with-input-output+error-streams*
 } ;
 
 ARTICLE: "stream-utils" "Stream utilities"
 "There are a few useful stream-related words which are not generic, but merely built up from the stream protocol."
 $nl
-"First, a simple composition of " { $link stream-write } " and " { $link stream-nl } ":"
-{ $subsections stream-print }
+"Simple output helpers:"
+{ $subsections
+    stream-print
+    stream-bl
+}
 "Processing lines one by one:"
 { $subsections
     stream-lines
     read-lines
+    write-lines
+    each-stream-line
     each-line
 }
 "Processing blocks of data:"
 { $subsections
     stream-contents
+    stream-contents*
     read-contents
+    default-block-size
     each-block
+    each-block-slice
+    each-stream-block
+    (each-stream-block)
+    each-stream-block-slice
+    (each-stream-block-slice)
 }
 "Copying the contents of one stream to another:"
 { $subsections

@@ -16,11 +16,18 @@ $nl
     create-word
     create-word-in
     lookup-word
+    reveal
+    check-create
+    bad-create
+    last-word
+    set-last-word
 } ;
 
 ARTICLE: "uninterned-words" "Uninterned words"
 "A word that is not a member of any vocabulary is said to be " { $emphasis "uninterned" } "."
 $nl
+"The class of uninterned words:"
+{ $subsections uninterned-word }
 "There are several ways of creating an uninterned word:"
 { $subsections
     <word>
@@ -44,6 +51,14 @@ $nl
     define-declared
     define-inline
     define-syntax
+    set-stack-effect
+    changed-effect
+    parsing-word
+}
+"Resetting word definitions and declarations:"
+{ $subsections
+    reset-word
+    reset-generic
 }
 "Word definitions must declare their stack effect. See " { $link "effects" } "."
 $nl
@@ -54,6 +69,8 @@ ARTICLE: "primitives" "Primitives"
 { $subsections
     primitive
     primitive?
+    ensure-primitive
+    invalid-primitive
 } ;
 
 ARTICLE: "deferred" "Deferred words and mutual recursion"
@@ -67,7 +84,11 @@ $nl
     deferred?
 }
 "Deferred words throw an error when called:"
-{ $subsections undefined }
+{ $subsections
+    undefined
+    undefined-word
+    undefined-def
+}
 "Deferred words are just compound definitions in disguise. The following two lines are equivalent:"
 { $code
     "DEFER: foo"
@@ -84,6 +105,22 @@ ARTICLE: "declarations" "Compiler declarations"
     POSTPONE: flushable
     POSTPONE: recursive
 }
+"Programmatically querying and setting declarations:"
+{ $subsections
+    inline?
+    make-inline
+    cannot-be-inline
+    recursive?
+    inline-recursive?
+    make-recursive
+    flushable?
+    make-flushable
+    foldable?
+    make-foldable
+    deprecated?
+    make-deprecated
+    delimiter?
+}
 "It is entirely up to the programmer to ensure that the word satisfies the contract of a declaration. Furthermore, if a generic word is declared " { $link POSTPONE: foldable } " or " { $link POSTPONE: flushable } ", all methods must satisfy the contract. Unspecified behavior may result if a word does not follow the contract of one of its declarations."
 { $see-also "effects" } ;
 
@@ -91,7 +128,11 @@ ARTICLE: "word-props" "Word properties"
 "Each word has a hashtable of properties."
 { $subsections
     word-prop
+    word-prop?
     set-word-prop
+    change-word-prop
+    remove-word-prop
+    remove-word-props
 }
 "The stack effect of the above two words is designed so that it is most convenient when " { $snippet "name" } " is a literal pushed on the stack right before executing this word."
 $nl
@@ -202,8 +243,24 @@ $nl
 ARTICLE: "word.private" "Word implementation details"
 "The " { $snippet "def" } " slot of a word holds a " { $link quotation } " instance that is called when the word is executed."
 $nl
-"A primitive to get the memory range storing the machine code for a word:"
-{ $subsections word-code } ;
+"Primitives to inspect machine code for a word:"
+{ $subsections
+    word-code
+    word-optimized?
+}
+"Subwords, parent words, and cross-referencing:"
+{ $subsections
+    subwords
+    parent-word
+    crossref?
+}
+"Bootstrap support:"
+{ $subsections
+    bootstrapping?
+    if-bootstrapping
+    target-word
+    bootstrap-word
+} ;
 
 ARTICLE: "words.introspection" "Word introspection"
 "Word introspection facilities and implementation details are found in the " { $vocab-link "words" } " vocabulary."
@@ -470,3 +527,84 @@ HELP: define-inline
 { $description "Defines a word and makes it " { $link POSTPONE: inline } "." }
 { $notes "This word must be called from inside " { $link with-compilation-unit } "." }
 { $side-effects "word" } ;
+
+HELP: word-optimized?
+{ $values { "word" word } { "?" boolean } }
+{ $description "Tests whether " { $snippet "word" } " is currently compiled by the optimizing compiler." } ;
+
+HELP: change-word-prop
+{ $values { "word" word } { "prop" "a property name" } { "quot" { $quotation ( ..a value -- ..b newvalue ) } } }
+{ $description "Applies " { $snippet "quot" } " to the current value of property " { $snippet "prop" } " on " { $snippet "word" } " and stores the resulting value back into the word's properties hashtable." }
+{ $side-effects "word" } ;
+
+HELP: undefined-word
+{ $values { "word" word } }
+{ $description "Throws an " { $link undefined-word } " error." }
+{ $error-description "Thrown by " { $link undefined } " when an undefined or deferred word is executed." } ;
+
+HELP: undefined-def
+{ $values { "quot" quotation } }
+{ $description "Outputs the default definition quotation used for deferred words, which throws an " { $link undefined-word } " error when called." } ;
+
+HELP: invalid-primitive
+{ $values { "vocabulary" string } { "word" word } { "effect" effect } }
+{ $description "Throws an " { $link invalid-primitive } " error." }
+{ $error-description "Thrown by " { $link ensure-primitive } " when a " { $link POSTPONE: PRIMITIVE: } " declaration does not match an existing VM primitive's vocabulary, primitive status, or declared stack effect." } ;
+
+HELP: ensure-primitive
+{ $values { "vocabulary" string } { "word" word } { "effect" effect } }
+{ $description "Checks that " { $snippet "word" } " is a VM primitive defined in " { $snippet "vocabulary" } " with declared stack effect " { $snippet "effect" } "." }
+{ $errors "Throws an " { $link invalid-primitive } " error if the check fails." } ;
+
+HELP: if-bootstrapping
+{ $values { "true" quotation } { "false" quotation } }
+{ $description "Calls " { $snippet "true" } " if " { $link bootstrapping? } " is set to a true value, or " { $snippet "false" } " otherwise." } ;
+
+HELP: crossref?
+{ $values { "word" word } { "?" boolean } }
+{ $contract "Tests whether " { $snippet "word" } " should be included in cross-referencing metadata. By default, returns " { $link t } " for interned words that have not been forgotten." } ;
+
+HELP: parent-word
+{ $values { "word" word } { "word/f" { $maybe word } } }
+{ $contract "Outputs the parent word of a generated subword (such as the generic word of a method), or " { $link f } " if " { $snippet "word" } " has no parent word." } ;
+
+HELP: set-stack-effect
+{ $values { "word" word } { "effect" effect } }
+{ $description "Sets the " { $snippet "\"declared-effect\"" } " property of " { $snippet "word" } " to " { $snippet "effect" } ". If the effect changed, calls " { $link changed-effect } " on " { $snippet "word" } " and its " { $link subwords } "." }
+{ $side-effects "word" } ;
+
+HELP: word-prop?
+{ $values { "obj" object } { "string" string } { "?" boolean } }
+{ $description "Tests whether " { $snippet "obj" } " is a " { $link word } " with a true value for the word property named " { $snippet "string" } "." } ;
+
+HELP: recursive?
+{ $values { "obj" object } { "?" boolean } }
+{ $description "Tests whether " { $snippet "obj" } " is a word declared " { $link POSTPONE: recursive } "." } ;
+
+HELP: inline-recursive?
+{ $values { "obj" object } { "?" boolean } }
+{ $description "Tests whether " { $snippet "obj" } " is a word declared both " { $link POSTPONE: inline } " and " { $link POSTPONE: recursive } "." } ;
+
+HELP: cannot-be-inline
+{ $values { "word" word } }
+{ $description "Throws a " { $link cannot-be-inline } " error." }
+{ $error-description "Thrown when an attempt is made to declare a word " { $link POSTPONE: inline } " that cannot be inlined." } ;
+
+HELP: flushable?
+{ $values { "word" word } { "?" boolean } }
+{ $contract "Tests whether " { $snippet "word" } " or its " { $link parent-word } " is declared " { $link POSTPONE: flushable } "." } ;
+
+HELP: foldable?
+{ $values { "word" word } { "?" boolean } }
+{ $contract "Tests whether " { $snippet "word" } " or its " { $link parent-word } " is declared " { $link POSTPONE: foldable } "." } ;
+
+HELP: uninterned-word
+{ $class-description "The class of uninterned words whose " { $snippet "vocabulary" } " slot is " { $link f } "." } ;
+
+HELP: bad-create
+{ $values { "name" object } { "vocab" object } }
+{ $description "Throws a " { $link bad-create } " error." }
+{ $error-description "Thrown by " { $link check-create } " when " { $link create-word } " is called with a non-string word name or an invalid vocabulary." } ;
+
+HELP: parsing-word
+{ $class-description "The class of parsing words whose " { $snippet "\"parsing\"" } " word property is set." } ;
