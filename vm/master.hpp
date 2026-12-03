@@ -27,6 +27,7 @@
 
 // C++ headers
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <deque>
 #include <list>
