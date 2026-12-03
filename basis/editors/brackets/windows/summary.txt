@@ -1,0 +1,1 @@
+Windows Adobe Brackets editor integration

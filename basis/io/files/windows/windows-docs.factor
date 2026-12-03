@@ -11,3 +11,8 @@ HELP: open-read
     "T{ win32-file { handle ALIEN: 234 } { ptr 0 } }"
   }
 } ;
+
+ARTICLE: "io.files.windows" "Windows file I/O implementation"
+"The " { $vocab-link "io.files.windows" } " vocabulary implements Windows file I/O using Win32 APIs and handle wrappers. It defines the win32-file tuple, file creation flags, sharing modes, and resource disposal behavior." ;
+
+ABOUT: "io.files.windows"

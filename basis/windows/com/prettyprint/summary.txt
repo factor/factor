@@ -1,0 +1,1 @@
+Prettyprinting support for Windows GUID values

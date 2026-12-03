@@ -26,3 +26,8 @@ COM-INTERFACE: IInherited ISimple {9620ecec-8438-423b-bb14-86f835aa40dd}
     int getX ( )
     void setX ( int newX ) ;
 " } ;
+
+ARTICLE: "windows.com.syntax" "Windows COM interface syntax"
+"The " { $vocab-link "windows.com.syntax" } " vocabulary provides parsing words and macros for defining Windows COM interfaces. It maintains registered interface definitions and generates stdcall indirect method invocations." ;
+
+ABOUT: "windows.com.syntax"

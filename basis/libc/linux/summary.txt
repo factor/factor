@@ -1,0 +1,1 @@
+Linux C library error constants

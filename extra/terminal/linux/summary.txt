@@ -1,0 +1,1 @@
+Linux terminal window dimension queries

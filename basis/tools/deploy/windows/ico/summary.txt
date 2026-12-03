@@ -1,0 +1,1 @@
+Windows ICO icon format structures for deployment

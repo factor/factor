@@ -14,3 +14,8 @@ HELP: proc-pid-contents
 HELP: string>pid-stat
 { $values { "string" string } { "stat" pid-stat } }
 { $description "Parses the contents of a process stat file, preserving spaces, newlines, and parentheses in its filename field. The filename includes the surrounding parentheses used by procfs." } ;
+
+ARTICLE: "unix.linux.proc" "Linux proc filesystem parsers"
+"The " { $vocab-link "unix.linux.proc" } " vocabulary provides parsers for files in the Linux /proc filesystem. It defines data structures and parsing words for entries such as /proc/cmdline and processor information." ;
+
+ABOUT: "unix.linux.proc"

@@ -1,0 +1,1 @@
+Windows executable and application directory lookup

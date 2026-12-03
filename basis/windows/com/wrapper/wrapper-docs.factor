@@ -41,3 +41,8 @@ HELP: com-wrap
 
 HELP: com-wrapper
 { $class-description "The tuple class used to store COM wrapper information. Objects of this class should be treated as opaque by user code. A com-wrapper can be constructed using the " { $link <com-wrapper> } " constructor and applied to a Factor object using " { $link com-wrap } ". When no longer needed, release the com-wrapper's internally allocated data with " { $link dispose } "." } ;
+
+ARTICLE: "windows.com.wrapper" "Windows COM object wrapper"
+"The " { $vocab-link "windows.com.wrapper" } " vocabulary allows wrapping Factor objects as implementations of Windows COM interfaces. It manages disposable wrapper instances, callback tables, and virtual method tables." ;
+
+ABOUT: "windows.com.wrapper"

@@ -1,0 +1,1 @@
+Windows read-only attribute removal for file erasure

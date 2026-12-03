@@ -1,0 +1,1 @@
+Windows GDI+ API bindings

@@ -1,0 +1,1 @@
+Windows web browser launcher implementation

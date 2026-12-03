@@ -1,0 +1,1 @@
+Windows build automation for third-party libraries
