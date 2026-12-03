@@ -1,4 +1,4 @@
-VM_OBJ_PREFIX = vm\
+VM_OBJ_PREFIX = vm/
 VM_OBJ_SUFFIX = .obj
 !INCLUDE vm\sources.mk
 
@@ -185,7 +185,7 @@ vm\tests\windows_io.obj: vm\tests\windows_io.cpp vm\io.cpp vm\*.hpp
 	cl $(CXX_FLAGS) /Fovm\tests\windows_io.obj /c vm\tests\windows_io.cpp
 
 windows-io-tests.exe: vm\tests\windows_io.obj $(DLL_OBJS)
-	link $(LINK_FLAGS) /out:windows-io-tests.exe /SUBSYSTEM:console vm\tests\windows_io.obj $(DLL_OBJS:vm\io.obj=)
+	link $(LINK_FLAGS) /out:windows-io-tests.exe /SUBSYSTEM:console vm\tests\windows_io.obj $(DLL_OBJS:vm/io.obj=)
 
 vm\tests\windows_code_heap.obj: vm\tests\windows_code_heap.cpp vm\*.hpp
 	cl $(CXX_FLAGS) /Fovm\tests\windows_code_heap.obj /c vm\tests\windows_code_heap.cpp
