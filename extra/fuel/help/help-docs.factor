@@ -21,3 +21,8 @@ HELP: vocab-element
 HELP: get-vocabs/tag
 { $values { "tag" string } { "element" sequence } }
 { $description "Creates help markup for a page listing all vocabs with a given tag." } ;
+
+ARTICLE: "fuel.help" "FUEL documentation lookup backend"
+"The " { $vocab-link "fuel.help" } " vocabulary provides the help and documentation lookup backend for FUEL, the Factor Emacs development environment. It builds navigation breadcrumbs and resolves parent article hierarchies for vocabularies and handbook topics." ;
+
+ABOUT: "fuel.help"

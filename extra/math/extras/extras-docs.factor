@@ -94,3 +94,8 @@ HELP: round-away-from-zero
 HELP: kahan-sum
 { $values { "seq" sequence } { "n" float } }
 { $description "Calculates the summation of the sequence using the Kahan summation algorithm." } ;
+
+ARTICLE: "math.extras" "Additional special mathematical functions"
+"The " { $vocab-link "math.extras" } " vocabulary provides additional mathematical functions, including Stirling numbers, Bernoulli numbers, and a Ramanujan approximation function." ;
+
+ABOUT: "math.extras"

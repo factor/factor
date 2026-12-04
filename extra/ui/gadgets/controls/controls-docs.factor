@@ -69,3 +69,8 @@ HELP: IMG-BTN:
 HELP: output-model
 { $values { "gadget" gadget } { "model" model } }
 { $description "Returns the model a gadget uses for output. Often the same as " { $link model>> } } ;
+
+ARTICLE: "ui.gadgets.controls" "Model-driven UI control gadgets"
+"The " { $vocab-link "ui.gadgets.controls" } " vocabulary provides UI gadgets with expanded model integration, including model-backed buttons and customizable table gadgets." ;
+
+ABOUT: "ui.gadgets.controls"

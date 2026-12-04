@@ -17,3 +17,8 @@ $nl
 "Any real interval contains a unique simplest rational; in particular note "
 "that 0/1 is the simplest rational of all."
 } ;
+
+ARTICLE: "math.approx" "Rational number approximation utilities"
+"The " { $vocab-link "math.approx" } " vocabulary provides functions for approximating rational numbers, including finding the simplest rational value within a given numeric interval." ;
+
+ABOUT: "math.approx"

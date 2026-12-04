@@ -59,3 +59,8 @@ HELP: current-coro
 { $description "Variable which contains the currently executing coroutine, or " { $link f } " if none is executing. User code should treat this variable as read-only." }
 { $see-also cocreate coresume coyield }
 ;
+
+ARTICLE: "coroutines" "Continuation-based coroutines implementation"
+"The " { $vocab-link "coroutines" } " vocabulary implements cooperative coroutines using continuations. It provides words for creating and resuming coroutine objects while managing entry and exit continuation state." ;
+
+ABOUT: "coroutines"

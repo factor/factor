@@ -184,3 +184,5 @@ HELP: with-imap-settings
 { $description "Logs into the IMAP server with the provided settings. The quotation should contain code to execute once authentication has aloready occurred." } ;
 
 { with-imap with-imap-settings } related-words
+
+ABOUT: "imap"

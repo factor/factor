@@ -13,3 +13,8 @@ HELP: ydec-file
 HELP: invalid-yenc
 { $values { "reason" string } }
 { $description "Thrown when a yEnc envelope is missing required size, part or marker information, or fails size, range or CRC32 validation." } ;
+
+ARTICLE: "yenc" "Binary yEnc encoding and decoding"
+"The " { $vocab-link "yenc" } " vocabulary implements encoding and decoding for the yEnc format with configurable line lengths and CRC32 support." ;
+
+ABOUT: "yenc"

@@ -12,3 +12,8 @@ HELP: >ratio
 HELP: next-approx
 { $values { "seq" "a mutable sequence" } }
 { $description "Compute the next step in continued fraction calculation." } ;
+
+ARTICLE: "math.continued-fractions" "Continued fraction rational approximations"
+"The " { $vocab-link "math.continued-fractions" } " vocabulary implements continued fraction operations for iteratively converting floating-point values into rational approximations within a specified error tolerance." ;
+
+ABOUT: "math.continued-fractions"

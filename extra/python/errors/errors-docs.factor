@@ -29,3 +29,8 @@ HELP: unsteal-ref
 { $values { "ref" "a python object" } }
 { $description
   "Unsteals a reference. Used by wrappers that call Python functions that steal references. Functions such as " { $link PyTuple_SetItem } " takes ownership of the references passed in and relieves Factor of its burden to decrement them." } ;
+
+ARTICLE: "python.errors" "Python FFI error and reference handling"
+"The " { $vocab-link "python.errors" } " vocabulary provides error checking and Python reference counting helpers for the Python FFI interface, fetching Python exceptions and managing object references." ;
+
+ABOUT: "python.errors"

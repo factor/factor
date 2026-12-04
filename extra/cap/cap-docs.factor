@@ -14,3 +14,7 @@ HELP: screenshot
   }
   { $notes "If the current " { $link gl-scale-factor } " is " { $snippet "2.0" } ", then the " { $snippet "2x" } " slot in the resulting " { $link image } " will be " { $link t } "." } ;
 
+ARTICLE: "cap" "Factor OpenGL screenshot capture"
+"The " { $vocab-link "cap" } " vocabulary provides utilities for capturing and displaying screenshots of Factor windows. It reads pixel data directly from the OpenGL framebuffer into an image buffer." ;
+
+ABOUT: "cap"

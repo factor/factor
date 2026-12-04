@@ -65,3 +65,8 @@ HELP: comma-list
 { $example "USING: lists.lazy parser-combinators parser-combinators.simple prettyprint ;" "\"1,2,3,4\" integer-parser comma-list parse-1 ." "{ 1 2 3 4 }" } } ;
 
 { $see-also digit-parser integer-parser string-parser bold-parser italic-parser comma-list } related-words
+
+ARTICLE: "parser-combinators.simple" "Simple parser combinator utilities"
+"The " { $vocab-link "parser-combinators.simple" } " vocabulary provides common basic parser combinators built on the parser-combinators vocabulary, including digit, integer, quoted string, bold, italic, and comma-separated list parsers." ;
+
+ABOUT: "parser-combinators.simple"

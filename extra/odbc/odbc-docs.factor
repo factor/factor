@@ -134,3 +134,8 @@ HELP: odbc-queries
 { $examples { $code "\"DSN=snowflake; UID=sheeple; PWD=sekrit\"
 { \"select 1\" \"select 2\" \"select 3\" } odbc-queries" } }
 { $see-also odbc-init odbc-connect odbc-disconnect odbc-prepare odbc-free-statement odbc-execute odbc-next-row odbc-number-of-columns odbc-describe-column odbc-get-field odbc-get-row-fields odbc-get-all-rows odbc-query } ;
+
+ARTICLE: "odbc" "Open Database Connectivity FFI bindings"
+"The " { $vocab-link "odbc" } " vocabulary provides cross-platform FFI bindings to the ODBC database connectivity API, loading platform-appropriate driver manager libraries and defining core SQL C types." ;
+
+ABOUT: "odbc"

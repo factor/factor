@@ -79,3 +79,8 @@ HELP: datastack-states
 { f }"
     }
 } ;
+
+ARTICLE: "continuations.extras" "Extra datastack continuation utilities"
+"The " { $vocab-link "continuations.extras" } " vocabulary provides additional continuation utilities for executing quotations against explicit data stacks and capturing resulting stack states." ;
+
+ABOUT: "continuations.extras"

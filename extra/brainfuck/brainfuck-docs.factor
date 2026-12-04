@@ -47,3 +47,8 @@ HELP: get-brainfuck
 { $values { "code" string } { "result" string } }
 { $description "Returns the output from a brainfuck program as a result string." }
 { $see-also run-brainfuck } ;
+
+ARTICLE: "brainfuck" "Brainfuck programming language interpreter"
+"The " { $vocab-link "brainfuck" } " vocabulary implements support for the Brainfuck programming language. It models the instruction pointer and byte-indexed memory tape along with core tape and I/O operations." ;
+
+ABOUT: "brainfuck"

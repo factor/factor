@@ -2,6 +2,7 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: byte-arrays classes classes.struct help.markup help.syntax kernel math
 quotations strings tools.image ;
+IN: tools.image
 
 HELP: compressable-image
 { $class-description "predicate class to indicate compressable images" } ;
@@ -185,3 +186,8 @@ HELP: valid-header?
     { "?" boolean }
 }
 { $description "Is it a valid header?" } ;
+
+ARTICLE: "tools.image" "Factor image in-memory representation"
+"The " { $vocab-link "tools.image" } " vocabulary defines constants and C struct layouts representing Factor VM image headers and footers in memory." ;
+
+ABOUT: "tools.image"

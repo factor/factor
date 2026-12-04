@@ -16,3 +16,8 @@ HELP: when-positive
     { $example "USING: math math.combinators prettyprint ;" "1.5 [ 1 + ] when-positive ." "2.5" }
     { $example "USING: math math.combinators prettyprint ;" "-1 [ 1 + ] when-positive ." "-1" }
 } ;
+
+ARTICLE: "math.combinators" "Numeric sign conditional combinators"
+"The " { $vocab-link "math.combinators" } " vocabulary provides conditional combinators for branching on whether a number is positive or negative while preserving the value on the stack." ;
+
+ABOUT: "math.combinators"

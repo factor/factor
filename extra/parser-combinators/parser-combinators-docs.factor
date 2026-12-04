@@ -24,3 +24,8 @@ HELP: any-char-parser
     "result of the parse." }
 { $examples
 { $example "USING: lists.lazy parser-combinators prettyprint ;" "\"foo\" any-char-parser parse-1 ." "102" } } ;
+
+ARTICLE: "parser-combinators" "Haskell-style lazy parser combinators"
+"The " { $vocab-link "parser-combinators" } " vocabulary implements Haskell-style lazy parser combinators, defining the generic parse protocol, parse result structures, and single-result parsing helpers." ;
+
+ABOUT: "parser-combinators"

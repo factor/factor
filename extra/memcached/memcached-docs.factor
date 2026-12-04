@@ -121,3 +121,8 @@ HELP: m/quit
 { $description
     "Close the connection to the " { $link memcached-server } "."
 } ;
+
+ARTICLE: "memcached" "Memcached distributed cache client"
+"The " { $vocab-link "memcached" } " vocabulary provides client access to the memcached distributed memory object caching system, including binary connection scoping and protocol error types." ;
+
+ABOUT: "memcached"

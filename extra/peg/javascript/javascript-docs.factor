@@ -12,3 +12,8 @@ HELP: parse-javascript
     "Parse the input string using the JavaScript parser. Throws an error if "
     "the string does not contain valid JavaScript. Returns the abstract syntax tree "
     "if successful." } ;
+
+ARTICLE: "peg.javascript" "PEG-based JavaScript parser"
+"The " { $vocab-link "peg.javascript" } " vocabulary implements a JavaScript parser using PEG grammars and defines AST tuple types for JavaScript language constructs." ;
+
+ABOUT: "peg.javascript"

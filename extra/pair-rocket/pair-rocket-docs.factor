@@ -13,3 +13,8 @@ H{ \"foo\" => 1 \"bar\" => 2 } ."
 "H{ { \"foo\" 1 } { \"bar\" 2 } }" }
 }
 ;
+
+ARTICLE: "pair-rocket" "Pair rocket literal syntax"
+"The " { $vocab-link "pair-rocket" } " vocabulary defines the => parsing word for constructing two-element key-value pairs inline within literal associative structures." ;
+
+ABOUT: "pair-rocket"

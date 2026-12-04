@@ -34,3 +34,8 @@ HELP: rom-root
 { $link load-rom* } "."
 }
 { $see-also load-rom load-rom* } ;
+
+ARTICLE: "cpu.8080.emulator" "Intel 8080 CPU emulator"
+"The " { $vocab-link "cpu.8080.emulator" } " vocabulary implements an Intel 8080 microprocessor emulator. It defines the CPU state tuple with registers, memory, and cycle tracking, along with generic hardware port and video update hooks." ;
+
+ABOUT: "cpu.8080.emulator"

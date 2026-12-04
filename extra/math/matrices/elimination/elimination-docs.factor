@@ -48,3 +48,8 @@ HELP: leading
   { "elt" "the first non-zero element, or " { $link f } "." }
 }
 { $description "Find the first non-zero element of a sequence." } ;
+
+ARTICLE: "math.matrices.elimination" "Linear equation matrix elimination"
+"The " { $vocab-link "math.matrices.elimination" } " vocabulary provides matrix row manipulation and elimination primitives for solving systems of linear equations." ;
+
+ABOUT: "math.matrices.elimination"

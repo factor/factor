@@ -17,3 +17,8 @@ HELP: random-boids-in
 HELP: simulate
 { $values { "boids" sequence } { "behaviors" sequence } { "dt" number } }
 { $description "Advances a flock within the default 512 by 512 area. Use " { $link simulate-in } " for another size." } ;
+
+ARTICLE: "boids.simulation" "Boids 2D flocking simulation"
+"The " { $vocab-link "boids.simulation" } " vocabulary implements a two-dimensional boids artificial life simulation for bird flocking behavior. It defines boid and behavior data structures along with vector math and proximity helpers." ;
+
+ABOUT: "boids.simulation"

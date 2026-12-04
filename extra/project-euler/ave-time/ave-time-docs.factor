@@ -20,3 +20,8 @@ HELP: ave-time
     "Now we define a word and compile it with the optimizing word compiler. This results in faster execution:"
     { $unchecked-example ": foo 1000000 0 [ + ] reduce ;" "\\ foo compile" "[ foo drop ] 10 ave-time" "202 ms ave run time - 22.73 SD (10 trials)" }
 } ;
+
+ARTICLE: "project-euler.ave-time" "Project Euler execution time averaging"
+"The " { $vocab-link "project-euler.ave-time" } " vocabulary provides benchmarking utilities for Project Euler solutions that run multiple trials and report the mean execution time and standard deviation." ;
+
+ABOUT: "project-euler.ave-time"

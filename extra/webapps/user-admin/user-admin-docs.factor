@@ -20,3 +20,5 @@ ARTICLE: "webapps.user-admin" "Furnace user administration tool"
 { $subsections can-administer-users? }
 "To make an existing user an administrator, call the following word in a " { $link with-db } " scope:"
 { $subsections make-admin } ;
+
+ABOUT: "webapps.user-admin"

@@ -12,3 +12,7 @@ HELP: <runge-kutta>
     { $code "USING: math.runge-kutta math.runge-kutta.examples ;" "rabinovich-fabrikant." }
 } ;
 
+ARTICLE: "math.runge-kutta" "Multidimensional Runge-Kutta ODE solver"
+"The " { $vocab-link "math.runge-kutta" } " vocabulary implements a multidimensional Runge-Kutta numerical integrator using the Runge-Kutta-Fehlberg tableau and adaptive error tolerance constants." ;
+
+ABOUT: "math.runge-kutta"

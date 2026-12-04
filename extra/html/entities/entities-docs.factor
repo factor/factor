@@ -18,3 +18,8 @@ HELP: html-unescape
                "\"x &lt; 2 &amp;&amp y &gt; 5\" html-unescape ."
                "\"x < 2 && y > 5\"" }
 } ;
+
+ARTICLE: "html.entities" "HTML entity escaping utilities"
+"The " { $vocab-link "html.entities" } " vocabulary provides HTML entity escaping and character reference support, converting reserved characters such as ampersands, angle brackets, and quotes into their corresponding HTML entities." ;
+
+ABOUT: "html.entities"

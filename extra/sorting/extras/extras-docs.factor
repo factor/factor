@@ -8,3 +8,8 @@ HELP: map-sort
 HELP: compare-with
 { $values { "quots" { $sequence { $quotation ( obj -- key ) } } } }
 { $description "Generate a chained comparator using the specified " { $snippet "quots" } " sequence of comparators." } ;
+
+ARTICLE: "sorting.extras" "Extended sorting and binary search"
+"The " { $vocab-link "sorting.extras" } " vocabulary provides additional sorting and binary search utilities including index sorting, key-mapped sorting, bisection, and sorted insertion." ;
+
+ABOUT: "sorting.extras"

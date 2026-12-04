@@ -114,3 +114,5 @@ $nl
     "\n--- Data stack:\nt"
   }
 } ;
+
+ABOUT: "hashcash"

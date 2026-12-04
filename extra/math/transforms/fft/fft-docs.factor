@@ -8,3 +8,8 @@ HELP: fft
 HELP: ifft
 { $values { "seq" sequence } { "seq'" sequence } }
 { $description "Computes the inverse discrete Fourier transform of a nonempty sequence, normalized by its length. The input is not modified. Uses the same decomposition as " { $link fft } "." } ;
+
+ARTICLE: "math.transforms.fft" "Fast Fourier transform implementation"
+"The " { $vocab-link "math.transforms.fft" } " vocabulary implements forward and inverse discrete Fourier transforms, combining a direct algorithm with the recursive Cooley-Tukey fast Fourier transform." ;
+
+ABOUT: "math.transforms.fft"

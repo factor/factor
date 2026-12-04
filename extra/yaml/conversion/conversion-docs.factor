@@ -8,3 +8,8 @@ HELP: yaml-merge
 
 HELP: yaml-value
 { $var-description "Represents a !!value key in a yaml document." } ;
+
+ARTICLE: "yaml.conversion" "YAML type conversion and tag resolution"
+"The " { $vocab-link "yaml.conversion" } " vocabulary implements YAML 1.2 core schema tag resolution patterns and type conversions for the libyaml-based YAML parser and emitter." ;
+
+ABOUT: "yaml.conversion"

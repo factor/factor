@@ -12,3 +12,8 @@ HELP: text-to-pdf
 HELP: file-to-pdf
 { $values { "path" string } { "encoding" "an encoding" } }
 { $description "Converts " { $snippet "path" } " into a PDF, saving to " { $snippet "path.pdf" } "." } ;
+
+ARTICLE: "pdf" "PDF file creation utilities"
+"The " { $vocab-link "pdf" } " vocabulary provides words for creating PDF documents by converting text lines or files into formatted PDF output." ;
+
+ABOUT: "pdf"

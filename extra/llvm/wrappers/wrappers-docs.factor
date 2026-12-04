@@ -10,3 +10,8 @@ HELP: <provider>
 HELP: <engine>
 { $values { "module" module } { "engine" engine } }
 { $description "Creates a engine from a given module. The engine takes ownership of the module and disposes it." } ;
+
+ARTICLE: "llvm.wrappers" "Disposable LLVM C API wrappers"
+"The " { $vocab-link "llvm.wrappers" } " vocabulary provides disposable Factor wrappers and error-handling helpers around LLVM C API objects such as modules and module providers." ;
+
+ABOUT: "llvm.wrappers"

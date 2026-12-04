@@ -9,3 +9,8 @@ HELP: wasd-near-plane
   { "world" wasd-world }
   { "near-plane" float }
 } { $description "Near plane of the 3d world." } ;
+
+ARTICLE: "gpu.util.wasd" "First-person camera scene scaffolding"
+"The " { $vocab-link "gpu.util.wasd" } " vocabulary provides scaffolding for GPU demo worlds explored with first-person WASD controls. It defines a game world subclass tracking camera position and orientation alongside configurable near plane, far plane, speed, and mouse scaling generics." ;
+
+ABOUT: "gpu.util.wasd"

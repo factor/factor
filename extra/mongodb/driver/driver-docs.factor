@@ -272,3 +272,8 @@ HELP: with-db
   { "quot" "quotation to execute with the given mdb instance as context" }
 }
 { $description "executes a quotation with the given mdb instance in its context" } ;
+
+ARTICLE: "mongodb.driver" "MongoDB document database driver"
+"The " { $vocab-link "mongodb.driver" } " vocabulary provides a Factor driver for the MongoDB document-oriented database, defining connection pools, cursors, collections, and index specifications." ;
+
+ABOUT: "mongodb.driver"

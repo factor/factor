@@ -18,3 +18,8 @@ HELP: load-module
     "T{ module { value ALIEN: 1be7120 } }"
   }
 } ;
+
+ARTICLE: "llvm.reader" "LLVM bitcode module reader"
+"The " { $vocab-link "llvm.reader" } " vocabulary provides functions for parsing LLVM bitcode from memory buffers or files into managed LLVM module wrapper objects." ;
+
+ABOUT: "llvm.reader"

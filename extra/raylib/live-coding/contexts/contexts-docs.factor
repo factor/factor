@@ -16,3 +16,8 @@ HELP: with-context-restored
 HELP: with-saved-context
 { $values { "quot" quotation } }
 { $description "Captures the current context and calls the quotation with it released, restoring it on both normal and exceptional return." } ;
+
+ARTICLE: "raylib.live-coding.contexts" "Raylib live-coding OpenGL contexts"
+"The " { $vocab-link "raylib.live-coding.contexts" } " vocabulary provides cross-platform OpenGL context management hooks and combinators for Raylib live coding across macOS, Windows, and Unix systems." ;
+
+ABOUT: "raylib.live-coding.contexts"

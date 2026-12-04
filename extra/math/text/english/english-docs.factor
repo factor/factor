@@ -16,3 +16,8 @@ HELP: ordinal-suffix
         "\"783rd\""
     }
 } ;
+
+ARTICLE: "math.text.english" "English integer text conversion"
+"The " { $vocab-link "math.text.english" } " vocabulary converts integers into written English text using word tables for small numbers, tens, and large scale names." ;
+
+ABOUT: "math.text.english"

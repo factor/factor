@@ -141,3 +141,8 @@ HELP: all-suffixes
 
 HELP: suffixes
 { $class-description "Class that represents the suffixes of a sequence." } ;
+
+ARTICLE: "grouping.extras" "Additional sequence grouping utilities"
+"The " { $vocab-link "grouping.extras" } " vocabulary provides additional sequence grouping and slicing utilities, including clump and group mapping words, group padding, and a lazy sequence wrapper for all prefixes." ;
+
+ABOUT: "grouping.extras"

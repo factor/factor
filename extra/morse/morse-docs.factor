@@ -31,3 +31,8 @@ HELP: play-as-morse*
 HELP: play-as-morse
 { $values { "str" "A string of ascii characters which can be translated into morse code" } }
 { $description "Plays a string as morse code" } ;
+
+ARTICLE: "morse" "Morse code converter and player"
+"The " { $vocab-link "morse" } " vocabulary converts text to and from Morse code and synthesizes audio playback using OpenAL." ;
+
+ABOUT: "morse"

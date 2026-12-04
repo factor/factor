@@ -267,3 +267,8 @@ HELP: list-transactions
     "This requires a patched bitcoin server so may not work with old or unpatched "
     "servers."
 } ;
+
+ARTICLE: "bitcoin.client" "Bitcoin RPC server client"
+"The " { $vocab-link "bitcoin.client" } " vocabulary provides a client for retrieving information from a Bitcoin server over HTTP and JSON. It includes configuration accessors for the server host, port, user, and password." ;
+
+ABOUT: "bitcoin.client"

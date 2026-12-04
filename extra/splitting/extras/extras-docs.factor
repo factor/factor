@@ -20,3 +20,8 @@ HELP: split-find
 { $description "Splits a sequence into slices using the provided quotation to find split points." } ;
 
 { split-when-harvest split-when-slice-harvest } related-words
+
+ARTICLE: "splitting.extras" "Extended sequence splitting utilities"
+"The " { $vocab-link "splitting.extras" } " vocabulary provides additional sequence splitting words for partitioning sequences and slices using predicates, separator sets, or search quotations." ;
+
+ABOUT: "splitting.extras"

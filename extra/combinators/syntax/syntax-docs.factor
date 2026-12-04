@@ -54,3 +54,7 @@ HELP: n||[
 HELP: |
 { $description "Delimiter in combinator syntax expressions." } ;
 
+ARTICLE: "combinators.syntax" "Syntactic sugar for combinators"
+"The " { $vocab-link "combinators.syntax" } " vocabulary provides syntactic sugar for writing common combinator expressions. It introduces parsing helpers and delimiter syntax for cleave-style quotation blocks." ;
+
+ABOUT: "combinators.syntax"

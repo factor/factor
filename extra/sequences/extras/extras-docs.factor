@@ -1485,3 +1485,8 @@ HELP: exchange-subseq
 }
 { $side-effects "seq" }
 { $see-also exchange } ;
+
+ARTICLE: "sequences.extras" "Extended sequence manipulation utilities"
+"The " { $vocab-link "sequences.extras" } " vocabulary provides additional, less commonly needed sequence operations that elaborate on standard sequence words, such as safe subsequence extraction and subsequence enumeration." ;
+
+ABOUT: "sequences.extras"

@@ -1,6 +1,6 @@
 ! Copyright (C) 2009 Bruno Deferrari
 ! See https://factorcode.org/license.txt for BSD license.
-USING: help.syntax ;
+USING: help.markup help.syntax ;
 IN: irc.client.chats
 
 HELP: irc-client "IRC Client object" ;
@@ -20,3 +20,8 @@ HELP: irc-end "Message sent when the client isn't running anymore, the chat shou
 HELP: irc-disconnected "Message sent to notify chats that connection was lost." ;
 
 HELP: irc-connected "Message sent to notify chats that a connection with the irc server was established." ;
+
+ARTICLE: "irc.client.chats" "IRC client chat objects"
+"The " { $vocab-link "irc.client.chats" } " vocabulary defines the core chat object types and constructors for the IRC client framework, representing server, channel, and private nick conversations backed by message mailboxes." ;
+
+ABOUT: "irc.client.chats"

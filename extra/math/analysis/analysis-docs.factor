@@ -17,3 +17,8 @@ HELP: exp-int
 HELP: stirling-fact
 { $values { "n" integer } { "fact" integer } }
 { $description "James Stirling's factorial approximation." } ;
+
+ARTICLE: "math.analysis" "Complex analysis special functions"
+"The " { $vocab-link "math.analysis" } " vocabulary provides special functions from complex analysis, including Lanczos approximation implementations of the gamma and log-gamma functions." ;
+
+ABOUT: "math.analysis"

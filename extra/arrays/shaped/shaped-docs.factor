@@ -97,3 +97,9 @@ ARTICLE: "arrays.shaped.numpy" "NumPy-style shaped-array operations"
 { $subsections >shaped-array reshape shaped-slice-view shaped-permute shaped-transpose shaped-sum shaped-mean shaped-min shaped-max shaped-matmul }
 "A shaped array is a flat sequence for Factor's sequence protocol: length is its total element count. Access shape for dimensions. Reduction and vector-dot results remain shaped arrays, with an empty shape for scalars. Ordinary reshape shares data but creates new shape metadata; reshaping a virtual view materializes its logical row-major elements. Basic views share data. Cloning copies storage and shape metadata; cloning a view materializes its logical row-major elements. Arithmetic and reductions allocate fresh output. "
 "Zero-rank axis reductions use f or an empty axis sequence. Slicing currently excludes advanced indexing, ellipsis, and new-axis insertion. Numeric dtype selection, out/where/initial reduction arguments, Fortran-order reshape, and optimized BLAS kernels are outside this API." ;
+
+ARTICLE: "arrays.shaped" "Shaped multidimensional arrays"
+"The " { $vocab-link "arrays.shaped" } " vocabulary implements shaped multidimensional arrays with broadcast arithmetic, slicing, reshaping, axis reductions, and batched matrix multiplication."
+{ $subsections "arrays.shaped.numpy" } ;
+
+ABOUT: "arrays.shaped"

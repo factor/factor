@@ -14,3 +14,8 @@ HELP: best-holdem-hand
 HELP: <deck>
 { $values { "deck" sequence } }
 { $description "Returns a vector containing a standard, shuffled deck of 52 cards." } ;
+
+ARTICLE: "poker" "Cactus Kev poker hand evaluator"
+"The " { $vocab-link "poker" } " vocabulary implements a poker hand evaluator using bitfield card representations based on Cactus Kev's algorithm with Senzee perfect hash optimization." ;
+
+ABOUT: "poker"

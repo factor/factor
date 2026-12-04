@@ -13,4 +13,7 @@ HELP: successor
     "If the increment generates a carry, the character to the left of it is incremented. This process repeats until there is no carry, adding an additional character if necessary."
 } ;
 
+ARTICLE: "successor" "Alphanumeric string successor calculation"
+"The " { $vocab-link "successor" } " vocabulary computes the next alphanumeric string value with carry propagation across digits and uppercase or lowercase letters." ;
 
+ABOUT: "successor"

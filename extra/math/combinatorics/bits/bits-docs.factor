@@ -8,3 +8,8 @@ HELP: next-permutation-bits
 HELP: all-permutation-bits
 { $values { "bit-count" integer } { "bits" integer } { "seq" sequence } }
 { $description "Generates all permutations of numbers with a given bit-count and number of bits." } ;
+
+ARTICLE: "math.combinatorics.bits" "Bitwise permutation generation combinators"
+"The " { $vocab-link "math.combinatorics.bits" } " vocabulary provides bitwise permutation functions and iteration combinators for generating, mapping, filtering, and searching fixed-bit-count integer permutations." ;
+
+ABOUT: "math.combinatorics.bits"

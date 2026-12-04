@@ -110,3 +110,8 @@ HELP: kMDItems
 
 HELP: kMDItems.
 { $description "Prints a table of all the available kMDItemAttributes." } ;
+
+ARTICLE: "spotlight" "Spotlight search utilities for macOS"
+"The " { $vocab-link "spotlight" } " vocabulary provides utilities for constructing and running macOS Spotlight search queries." ;
+
+ABOUT: "spotlight"
