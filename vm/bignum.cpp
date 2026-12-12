@@ -131,8 +131,8 @@ static inline uint64_t invert_limb_64(uint64_t d) {
   uint64_t v1 = (v0 << 11) - ((v0 * v0 * d40) >> 40) - 1;
   uint64_t v2 = (v1 << 13) + ((v1 * ((UINT64_C(1) << 60) - v1 * d40)) >> 47);
   uint64_t e = (UINT64_C(0) - v2 * d63) + (v2 >> 1) * d0;
-  uint64_t v3 = (v2 << 31) + (uint64_t)(((unsigned __int128)v2 * e) >> 65);
-  unsigned __int128 prod = (unsigned __int128)v3 * d;
+  uint64_t v3 = (v2 << 31) + (uint64_t)(((bignum_utwodigit_type)v2 * e) >> 65);
+  bignum_utwodigit_type prod = (bignum_utwodigit_type)v3 * d;
   uint64_t hi = (uint64_t)(prod >> 64);
   uint64_t lo = (uint64_t)prod;
   if (hi < ~d || ~lo >= d)
@@ -147,8 +147,8 @@ static inline uint64_t udiv_qrnnd_preinv(uint64_t u1, uint64_t u0,
                                          uint64_t d, uint64_t inv,
                                          uint64_t* rem_out) {
   FACTOR_ASSERT((d >> 63) == 1 && u1 < d);
-  unsigned __int128 prod =
-      (unsigned __int128)inv * u1 + (((unsigned __int128)u1 << 64) | u0);
+  bignum_utwodigit_type prod =
+      (bignum_utwodigit_type)inv * u1 + (((bignum_utwodigit_type)u1 << 64) | u0);
   uint64_t q1 = (uint64_t)(prod >> 64);
   uint64_t q0 = (uint64_t)prod;
   q1 += 1;
@@ -1283,7 +1283,7 @@ void factor_vm::bignum_divide_unsigned_normalized(bignum* u, bignum* v,
   // v1 is normalized to BIGNUM_DIGIT_LENGTH (62 bits), so v1 << 2 has bit 63 set.
   const uint64_t v1_norm = (uint64_t)v1 << 2;
   const uint64_t v1_inv = invert_limb_64(v1_norm);
-  const unsigned __int128 v2_128 = (unsigned __int128)(uint64_t)v2;
+  const bignum_utwodigit_type v2_128 = (uint64_t)v2;
 
   while (u_scan_limit < u_scan) {
     uint64_t uj = (uint64_t)(*--u_scan);
@@ -1302,8 +1302,9 @@ void factor_vm::bignum_divide_unsigned_normalized(bignum* u, bignum* v,
     }
 
     while (rhat < (uint64_t)BIGNUM_RADIX) {
-      unsigned __int128 prod = (unsigned __int128)guess * v2_128;
-      unsigned __int128 comparand = ((unsigned __int128)rhat << BIGNUM_DIGIT_LENGTH) | uj2;
+      bignum_utwodigit_type prod = guess * v2_128;
+      bignum_utwodigit_type comparand =
+          ((bignum_utwodigit_type)rhat << BIGNUM_DIGIT_LENGTH) | uj2;
       if (prod <= comparand)
         break;
       guess -= 1;
@@ -1377,7 +1378,8 @@ bignum_digit_type factor_vm::bignum_divide_subtract(
   uint64_t g = (uint64_t)guess;
   bignum_digit_type borrow = 0;
   while (v_scan < v_end) {
-    unsigned __int128 prod = (unsigned __int128)(uint64_t)(*v_scan++) * g;
+    bignum_utwodigit_type prod =
+        (bignum_utwodigit_type)(uint64_t)(*v_scan++) * g;
     bignum_digit_type prod_low = (bignum_digit_type)(prod & BIGNUM_DIGIT_MASK);
     bignum_digit_type prod_high = (bignum_digit_type)(prod >> BIGNUM_DIGIT_LENGTH);
     bignum_digit_type diff = (*u_scan) - prod_low - borrow;
