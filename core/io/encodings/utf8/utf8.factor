@@ -163,6 +163,35 @@ M: utf8 decode-contents
 M: utf8 encode-char
     drop char>utf8 ;
 
+: put-utf8-byte ( ba j byte -- ba j' )
+    2over swap set-nth-unsafe 1 fixnum+fast ; inline
+
+: string>utf8-bytes ( string -- byte-array )
+    { string } declare
+    dup length 4 fixnum*fast (byte-array)
+    0 rot [
+        dup 127 fixnum<= [
+            put-utf8-byte
+        ] [
+            dup 0x7FF fixnum<= [
+                dup [ -6 fixnum-shift-fast 0b11000000 fixnum-bitor put-utf8-byte ] dip
+                0b111111 fixnum-bitand 0b10000000 fixnum-bitor put-utf8-byte
+            ] [
+                dup 0xFFFF fixnum<= [
+                    dup [ -12 fixnum-shift-fast 0b11100000 fixnum-bitor put-utf8-byte ] dip
+                    dup [ -6 fixnum-shift-fast 0b111111 fixnum-bitand 0b10000000 fixnum-bitor put-utf8-byte ] dip
+                    0b111111 fixnum-bitand 0b10000000 fixnum-bitor put-utf8-byte
+                ] [
+                    dup [ -18 fixnum-shift-fast 0b11110000 fixnum-bitor put-utf8-byte ] dip
+                    dup [ -12 fixnum-shift-fast 0b111111 fixnum-bitand 0b10000000 fixnum-bitor put-utf8-byte ] dip
+                    dup [ -6 fixnum-shift-fast 0b111111 fixnum-bitand 0b10000000 fixnum-bitor put-utf8-byte ] dip
+                    0b111111 fixnum-bitand 0b10000000 fixnum-bitor put-utf8-byte
+                ] if
+            ] if
+        ] if
+    ] each
+    swap resize-byte-array ;
+
 GENERIC#: encode-string-utf8 1 ( string stream -- )
 
 M: object encode-string-utf8
@@ -170,7 +199,7 @@ M: object encode-string-utf8
 
 M: string encode-string-utf8
     over aux>>
-    [ call-next-method ]
+    [ [ string>utf8-bytes ] dip stream-write ]
     [ [ string>byte-array-fast ] dip stream-write ] if ; inline
 
 M: utf8 encode-string drop encode-string-utf8 ;

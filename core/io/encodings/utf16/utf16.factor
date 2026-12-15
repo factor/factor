@@ -1,8 +1,8 @@
 ! Copyright (C) 2006, 2009 Daniel Ehrenberg.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.accessors byte-arrays io io.encodings
-kernel math math.private sequences sequences.private strings
-strings.private ;
+kernel kernel.private math math.private sequences
+sequences.private strings strings.private ;
 IN: io.encodings.utf16
 
 SINGLETON: utf16be
@@ -102,6 +102,127 @@ M: utf16be encode-char
 M: utf16le encode-char
     drop char>utf16le ;
 
+: put-utf16-byte ( ba j byte -- ba j' )
+    2over swap set-nth-unsafe 1 fixnum+fast ; inline
+
+: put-u16le ( ba j h -- ba j' )
+    dup [ 0xff fixnum-bitand put-utf16-byte ] dip
+    -8 fixnum-shift-fast 0xff fixnum-bitand put-utf16-byte ; inline
+
+: put-u16be ( ba j h -- ba j' )
+    dup [ -8 fixnum-shift-fast 0xff fixnum-bitand put-utf16-byte ] dip
+    0xff fixnum-bitand put-utf16-byte ; inline
+
+: string>utf16le-bytes ( string -- byte-array )
+    { string } declare
+    dup length 4 fixnum*fast (byte-array)
+    0 rot [
+        dup 0xFFFF fixnum<= [
+            put-u16le
+        ] [
+            0x10000 fixnum-fast
+            dup [ -10 fixnum-shift-fast 0xD800 fixnum-bitor put-u16le ] dip
+            0x3FF fixnum-bitand 0xDC00 fixnum-bitor put-u16le
+        ] if
+    ] each
+    swap resize-byte-array ;
+
+: string>utf16be-bytes ( string -- byte-array )
+    { string } declare
+    dup length 4 fixnum*fast (byte-array)
+    0 rot [
+        dup 0xFFFF fixnum<= [
+            put-u16be
+        ] [
+            0x10000 fixnum-fast
+            dup [ -10 fixnum-shift-fast 0xD800 fixnum-bitor put-u16be ] dip
+            0x3FF fixnum-bitand 0xDC00 fixnum-bitor put-u16be
+        ] if
+    ] each
+    swap resize-byte-array ;
+
+: next-u16le ( i ba -- i' w/f )
+    2dup length fixnum< [
+        2dup length 1 fixnum-fast fixnum< [
+            [ drop 2 fixnum+fast ]
+            [ [ nth-unsafe ] [ [ 1 fixnum+fast ] dip nth-unsafe 8 fixnum-shift-fast ] 2bi fixnum-bitor ] 2bi
+        ] [
+            drop 1 fixnum+fast replacement-char
+        ] if
+    ] [ drop f ] if ; inline
+
+: next-u16be ( i ba -- i' w/f )
+    2dup length fixnum< [
+        2dup length 1 fixnum-fast fixnum< [
+            [ drop 2 fixnum+fast ]
+            [ [ nth-unsafe 8 fixnum-shift-fast ] [ [ 1 fixnum+fast ] dip nth-unsafe ] 2bi fixnum-bitor ] 2bi
+        ] [
+            drop 1 fixnum+fast replacement-char
+        ] if
+    ] [ drop f ] if ; inline
+
+: utf16-surrogate-pair ( w1 w2 -- ch )
+    [ 0x3FF fixnum-bitand 10 fixnum-shift-fast ]
+    [ 0x3FF fixnum-bitand ] bi* fixnum-bitor 0x10000 fixnum+fast ; inline
+
+: utf16le-decode-surrogate ( ba i w -- ba i' ch )
+    dup 0xFC00 fixnum-bitand 0xD800 eq? [
+        [ over next-u16le ] dip swap
+        dup [ dup 0xFC00 fixnum-bitand 0xDC00 eq? ] [ f ] if [
+            utf16-surrogate-pair
+        ] [
+            2drop replacement-char
+        ] if
+    ] [
+        drop replacement-char
+    ] if ; inline
+
+: utf16be-decode-surrogate ( ba i w -- ba i' ch )
+    dup 0xFC00 fixnum-bitand 0xD800 eq? [
+        [ over next-u16be ] dip swap
+        dup [ dup 0xFC00 fixnum-bitand 0xDC00 eq? ] [ f ] if [
+            utf16-surrogate-pair
+        ] [
+            2drop replacement-char
+        ] if
+    ] [
+        drop replacement-char
+    ] if ; inline
+
+: (utf16le-decode-loop) ( str j ba i -- j' )
+    over next-u16le [
+        dup 0xF800 fixnum-bitand 0xD800 eq? [ utf16le-decode-surrogate ] when
+        -rot
+        [ rot swapd [ set-string-nth ] 2keep swap 1 fixnum+fast ] 2dip
+        (utf16le-decode-loop)
+    ] [ 2drop nip ] if* ; inline recursive
+
+: (utf16be-decode-loop) ( str j ba i -- j' )
+    over next-u16be [
+        dup 0xF800 fixnum-bitand 0xD800 eq? [ utf16be-decode-surrogate ] when
+        -rot
+        [ rot swapd [ set-string-nth ] 2keep swap 1 fixnum+fast ] 2dip
+        (utf16be-decode-loop)
+    ] [ 2drop nip ] if* ; inline recursive
+
+: utf16le-bytes>string ( byte-array -- string )
+    { byte-array } declare
+    dup length 1 fixnum+fast -1 fixnum-shift-fast 0 <string>
+    swap over [ 0 swap 0 (utf16le-decode-loop) ] dip
+    resize-string dup reset-string-hashcode ;
+
+: utf16be-bytes>string ( byte-array -- string )
+    { byte-array } declare
+    dup length 1 fixnum+fast -1 fixnum-shift-fast 0 <string>
+    swap over [ 0 swap 0 (utf16be-decode-loop) ] dip
+    resize-string dup reset-string-hashcode ;
+
+M: utf16le decode-contents
+    drop stream-contents* dup [ B{ } like utf16le-bytes>string ] [ drop "" ] if ;
+
+M: utf16be decode-contents
+    drop stream-contents* dup [ B{ } like utf16be-bytes>string ] [ drop "" ] if ;
+
 : ascii-char>utf16-byte-array ( off n byte-array string -- )
     overd string-nth-fast -rot
     [ 2 fixnum*fast rot fixnum+fast ] dip
@@ -123,7 +244,7 @@ M: object encode-string-utf16le
 
 M: string encode-string-utf16le
     over aux>>
-    [ call-next-method ]
+    [ [ string>utf16le-bytes ] dip stream-write ]
     [ ascii-string>utf16le ] if ; inline
 
 M: utf16le encode-string drop encode-string-utf16le ;
@@ -135,7 +256,7 @@ M: object encode-string-utf16be
 
 M: string encode-string-utf16be
     over aux>>
-    [ call-next-method ]
+    [ [ string>utf16be-bytes ] dip stream-write ]
     [ ascii-string>utf16be ] if ; inline
 
 M: utf16be encode-string drop encode-string-utf16be ;
