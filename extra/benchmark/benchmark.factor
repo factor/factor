@@ -3,12 +3,13 @@
 USING: arrays assocs command-line continuations debugger
 formatting help.markup io io.styles kernel math memory
 namespaces sequences tools.profiler.sampling tools.test
-tools.time vocabs.hierarchy vocabs.loader ;
+tools.time vocabs vocabs.hierarchy vocabs.loader ;
 IN: benchmark
 
 SYMBOL: benchmarks-disabled?
 
 : run-timing-benchmark ( vocab -- time )
+    dup require compact-gc
     5 swap '[ gc [ _ run ] benchmark ] replicate minimum ;
 
 : run-profile-benchmark ( vocab -- profile )
