@@ -71,13 +71,31 @@ M: ##dispatch generate-insn
         ] when
     ] when ;
 
+HOOK: generate-insns cpu ( insns -- )
+
+M: object generate-insns [ generate-insn ] each ;
+
+! Batch only consecutive clears within one basic block.
+M:: arm.64 generate-insns ( insns -- )
+    0 :> i!
+    [ i insns length < ] [
+        i insns nth :> insn
+        insn ##clear? [
+            i 1 + insns [ ##clear? not ] find-from drop
+            insns length or :> end
+            i end insns <slice> [ loc>> ] map %clear-slots
+            end i!
+        ] [
+            insn generate-insn
+            i 1 + i!
+        ] if
+    ] while ;
+
 : generate-block ( bb -- )
     flush-literal-pools-if-needed
     [ basic-block set ]
     [ lookup-label resolve-label ]
-    [
-        instructions>> [ generate-insn ] each
-    ] tri ;
+    [ instructions>> generate-insns ] tri ;
 
 : check-fixup ( seq -- )
     length data-alignment get mod 0 assert= ;

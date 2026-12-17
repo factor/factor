@@ -249,6 +249,8 @@ HOOK: %peek cpu ( vreg loc -- )
 HOOK: %replace cpu ( vreg loc -- )
 HOOK: %replace-imm cpu ( src loc -- )
 HOOK: %clear cpu ( loc -- )
+HOOK: %clear-slots cpu ( locs -- )
+M: object %clear-slots [ %clear ] each ;
 HOOK: %inc cpu ( loc -- )
 
 HOOK: stack-frame-size cpu ( stack-frame -- n )

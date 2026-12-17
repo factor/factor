@@ -194,7 +194,32 @@ M: arm.64 %replace-imm
         ] }
     } cond %replace ;
 
-M: arm.64 %clear [ 297 ] dip %replace-imm ;
+: load-clear-value ( -- ) temp2 297 tag-fixnum MOV ;
+
+M: arm.64 %clear load-clear-value temp2 swap %replace ;
+
+! Slots grow down from DS or RS. STP takes the lower address and
+! a signed seven-bit offset in cells. Keep the original store order.
+:: clear-pair? ( a b -- ? )
+    a ds-loc? b ds-loc? =
+    a n>> b n>> 1 + = and
+    a n>> neg -64 63 between? and ;
+
+M:: arm.64 %clear-slots ( locs -- )
+    locs empty? [ load-clear-value ] unless
+    0 :> i!
+    [ i locs length < ] [
+        i locs nth :> loc
+        i 1 + locs length < [
+            loc i 1 + locs nth clear-pair?
+        ] [ f ] if [
+            temp2 temp2 loc ds-loc? DS RS ? loc n>> cells neg [+] STP
+            i 2 + i!
+        ] [
+            temp2 loc %replace
+            i 1 + i!
+        ] if
+    ] while ;
 
 M: arm.64 %inc
     [ ds-loc? DS RS ? dup ] [ n>> cells ] bi

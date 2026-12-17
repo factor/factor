@@ -2,7 +2,7 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.accessors alien.data arrays byte-arrays compiler.cfg
 compiler.cfg.comparisons compiler.cfg.instructions compiler.cfg.registers
-compiler.codegen.gc-maps compiler.codegen.labels
+compiler.codegen compiler.codegen.gc-maps compiler.codegen.labels
 compiler.codegen.relocation compiler.test
 cpu.architecture cpu.arm.64 cpu.arm.64.assembler.registers kernel
 kernel.private locals make math math.floats.env math.vectors math.vectors.conversion
@@ -512,6 +512,52 @@ USE: math.private
 USE: alien
 QUALIFIED-WITH: alien.c-types c
 QUALIFIED-WITH: cpu.arm.64.assembler a
+
+! A run shares one tagged 297. Only adjacent cells on the same stack
+! can use STP. Check the -512 byte encoding limit and scalar fallback.
+{ t } [
+    [ { D: 2 D: 1 D: 0 R: 1 R: 0 } %clear-slots ] B{ } make
+    [
+        X15 0x1290 a:MOV
+        X15 X15 X21 -16 a:[+] a:STP
+        X15 X21 a:[] a:STR
+        X15 X15 X22 -8 a:[+] a:STP
+    ] B{ } make =
+] unit-test
+
+{ t } [
+    [ { D: 64 D: 63 D: 65 D: 64 } %clear-slots ] B{ } make
+    [
+        X15 0x1290 a:MOV
+        X15 X15 X21 -512 a:[+] a:STP
+        X15 D: 65 %replace
+        X15 D: 64 %replace
+    ] B{ } make =
+] unit-test
+
+{ t } [
+    [ { D: 3 R: 2 R: 0 } %clear-slots ] B{ } make
+    [ X15 0x1290 a:MOV X15 D: 3 %replace X15 R: 2 %replace X15 R: 0 %replace ]
+    B{ } make =
+] unit-test
+
+! The default emitter still issues each clear separately.
+{ t } [
+    [
+        { T{ ##clear f D: 1 } T{ ##clear f D: 0 } }
+        M\ object generate-insns execute
+    ] B{ } make
+    [ D: 1 %clear D: 0 %clear ] B{ } make =
+] unit-test
+
+! An intervening write can clobber the temporary.
+{ t } [
+    [
+        { T{ ##clear f D: 1 } T{ ##replace-imm f 42 D: 2 }
+          T{ ##clear f D: 0 } } generate-insns
+    ] B{ } make
+    [ D: 1 %clear 42 D: 2 %replace-imm D: 0 %clear ] B{ } make =
+] unit-test
 
 : acquire-uint ( ptr -- n )
     c:uint { c:void* } cdecl [ W0 X0 a:LDAR ] alien-assembly ;
