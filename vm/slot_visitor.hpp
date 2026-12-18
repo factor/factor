@@ -872,8 +872,80 @@ template <typename Fixup>
 template <typename TargetGeneration>
 void slot_visitor<Fixup>::cheneys_algorithm(TargetGeneration* gen, cell scan) {
   while (scan && scan < gen->here) {
-    visit_object((object*)scan);
-    scan = gen->next_object_after(scan);
+    object* obj = (object*)scan;
+    cell obj_type = obj->type();
+    cell size;
+    cell sc;
+    switch (obj_type) {
+      case ARRAY_TYPE: {
+        cell cap = array_capacity((array*)obj);
+        size = align(sizeof(array) + cap * sizeof(cell), data_alignment);
+        sc = 1 + cap;
+        break;
+      }
+      case TUPLE_TYPE: {
+        tuple_layout* lay = (tuple_layout*)UNTAG(((tuple*)obj)->layout);
+        cell tsz = untag_fixnum(lay->size);
+        size = align(sizeof(tuple) + tsz * sizeof(cell), data_alignment);
+        sc = 1 + tsz;
+        break;
+      }
+      case BIGNUM_TYPE:
+        size = align(sizeof(bignum) + array_capacity((bignum*)obj) * sizeof(cell), data_alignment);
+        sc = 0;
+        break;
+      case BYTE_ARRAY_TYPE:
+        size = align(sizeof(byte_array) + array_capacity((byte_array*)obj), data_alignment);
+        sc = 0;
+        break;
+      case STRING_TYPE:
+        size = align(sizeof(string) + untag_fixnum(((string*)obj)->length), data_alignment);
+        sc = 3;
+        break;
+      case CALLSTACK_TYPE:
+        size = align(sizeof(callstack) + untag_fixnum(((callstack*)obj)->length), data_alignment);
+        sc = 0;
+        break;
+      case QUOTATION_TYPE:
+        size = align(sizeof(quotation), data_alignment);
+        sc = 3;
+        break;
+      case WORD_TYPE:
+        size = align(sizeof(word), data_alignment);
+        sc = 8;
+        break;
+      case FLOAT_TYPE:
+        size = align(sizeof(boxed_float), data_alignment);
+        sc = 0;
+        break;
+      case ALIEN_TYPE:
+        size = align(sizeof(alien), data_alignment);
+        sc = 2;
+        break;
+      case WRAPPER_TYPE:
+        size = align(sizeof(wrapper), data_alignment);
+        sc = 1;
+        break;
+      case DLL_TYPE:
+        size = align(sizeof(dll), data_alignment);
+        sc = 1;
+        break;
+      default:
+        size = obj->size();
+        sc = obj->slot_count();
+        break;
+    }
+    if (obj_type == CALLSTACK_TYPE) {
+      visit_callstack_object((callstack*)obj);
+    } else {
+      if (sc > 0) {
+        cell* st = (cell*)obj + 1;
+        visit_object_array(st, st + sc);
+      }
+      if (obj_type == ALIEN_TYPE)
+        ((alien*)obj)->update_address();
+    }
+    scan += size;
   }
 }
 
