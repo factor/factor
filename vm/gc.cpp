@@ -32,14 +32,14 @@ void gc_event::ended_gc(factor_vm* parent) {
 
 gc_state::gc_state(gc_op op, factor_vm* parent) : op(op) {
   if (parent->gc_events) {
-    event = new gc_event(op, parent);
+    event = new (event_storage) gc_event(op, parent);
   } else
     event = NULL;
 }
 
 gc_state::~gc_state() {
   if (event) {
-    delete event;
+    event->~gc_event();
     event = NULL;
   }
 }

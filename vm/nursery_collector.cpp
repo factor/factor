@@ -14,13 +14,8 @@ struct nursery_copier : no_fixup {
       return obj;
     }
 
-    // The while-loop is a needed micro-optimization.
-    while (obj->forwarding_pointer_p()) {
-      obj = obj->forwarding_pointer();
-    }
-
-    if (!nursery->contains_p(obj)) {
-      return obj;
+    if (obj->forwarding_pointer_p()) {
+      return obj->forwarding_pointer();
     }
 
     cell size = obj->size();

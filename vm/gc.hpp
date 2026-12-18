@@ -45,6 +45,7 @@ struct gc_event {
 struct gc_state {
   gc_op op;
   gc_event* event;
+  alignas(gc_event) unsigned char event_storage[sizeof(gc_event)];
 
   gc_state(gc_op op, factor_vm* parent);
   ~gc_state();
