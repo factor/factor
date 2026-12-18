@@ -294,15 +294,25 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
     each_code_block(pic_finder);
   }
 
+  cell dirty_min = ~(cell)0;
+  cell dirty_max = 0;
   auto word_updater = [&](code_block* block, cell size) {
-    (void)size;
     if (reset_inline_caches && !redefined_words && block->pic_p()) {
       blanket_pics.push_back(block);
       return;
     }
-    update_word_references(block, reset_inline_caches, stale_ptr);
+    if (update_word_references(block, reset_inline_caches, stale_ptr, false)) {
+      cell b_start = (cell)block;
+      cell b_end = b_start + size;
+      if (b_start < dirty_min)
+        dirty_min = b_start;
+      if (b_end > dirty_max)
+        dirty_max = b_end;
+    }
   };
   each_code_block(word_updater);
+  if (dirty_max > dirty_min)
+    factor::flush_icache(dirty_min, dirty_max - dirty_min);
 
   // Free invalidated PICs only after all call sites have been patched so
   // code_block_owner() never reads from freed memory.

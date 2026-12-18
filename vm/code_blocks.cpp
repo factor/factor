@@ -114,10 +114,11 @@ bool factor_vm::pic_references_words(code_block* compiled,
   return stale;
 }
 
-void factor_vm::update_word_references(
+bool factor_vm::update_word_references(
     code_block* compiled,
     bool reset_inline_caches,
-    const std::unordered_set<code_block*>* stale_pics) {
+    const std::unordered_set<code_block*>* stale_pics,
+    bool flush_icache_p) {
   // Most blocks already point at the correct entry points, so only store
   // when the value changes and only flush the icache when a store happened.
   bool modified = false;
@@ -169,8 +170,9 @@ void factor_vm::update_word_references(
     }
   };
   compiled->each_instruction_operand(visit_func);
-  if (modified)
+  if (modified && flush_icache_p)
     compiled->flush_icache();
+  return modified;
 }
 
 struct internal_vm_symbol {
@@ -397,12 +399,14 @@ struct initial_code_block_visitor {
 };
 
 // Perform all fixups on a code block
-void factor_vm::initialize_code_block(code_block* compiled, cell literals) {
+void factor_vm::initialize_code_block(code_block* compiled, cell literals,
+                                      bool flush_icache_p) {
   // Resolves relocations by writing instruction operands into the code heap.
   jit_writable_scope jit_writable;
   initial_code_block_visitor visitor(this, literals);
   compiled->each_instruction_operand(visitor);
-  compiled->flush_icache();
+  if (flush_icache_p)
+    compiled->flush_icache();
 
   // next time we do a minor GC, we have to trace this code block, since
   // the newly-installed instruction operands might point to literals in
@@ -433,9 +437,23 @@ void factor_vm::code_length_error(cell code_length) {
 }
 
 void factor_vm::initialize_uninitialized_code_blocks() {
+  if (code->uninitialized_blocks.empty())
+    return;
+  jit_writable_scope jit_writable;
+  cell dirty_min = ~(cell)0;
+  cell dirty_max = 0;
   FACTOR_FOR_EACH(code->uninitialized_blocks) {
-    initialize_code_block(iter->first, iter->second);
+    code_block* cb = iter->first;
+    initialize_code_block(cb, iter->second, false);
+    cell cb_start = (cell)cb;
+    cell cb_end = cb_start + cb->size();
+    if (cb_start < dirty_min)
+      dirty_min = cb_start;
+    if (cb_end > dirty_max)
+      dirty_max = cb_end;
   }
+  if (dirty_max > dirty_min)
+    factor::flush_icache(dirty_min, dirty_max - dirty_min);
   code->uninitialized_blocks.clear();
 }
 

@@ -232,6 +232,21 @@ template <typename Fixup> void slot_visitor<Fixup>::visit_all_roots() {
   FACTOR_FOR_EACH(parent->data_root_ranges) {
     visit_object_array(iter->first, iter->second);
   }
+  fixnum jit_depth = atomic::load(&parent->current_jit_count);
+  if (jit_depth > 0) {
+    size_t limit = std::min((size_t)jit_depth, parent->jit_buffers.size());
+    for (size_t ji = 0; ji < limit; ji++) {
+      auto& scratch = parent->jit_buffers[ji];
+      if (!scratch.parameters.empty()) {
+        visit_object_array(scratch.parameters.data(),
+                           scratch.parameters.data() + scratch.parameters.size());
+      }
+      if (!scratch.literals.empty()) {
+        visit_object_array(scratch.literals.data(),
+                           scratch.literals.data() + scratch.literals.size());
+      }
+    }
+  }
 
   if (parent->callbacks->allocator->occupied_space() > 0) {
     auto callback_slot_visitor = [&](code_block* stub, cell size) {
@@ -671,10 +686,14 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
     if (di + 8 <= last_deck) {
       uint64_t w;
       memcpy(&w, &decks[di], sizeof(w));
-      if ((w & mask_word) == 0) {
+      uint64_t m = w & mask_word;
+      if (m == 0) {
         di += 8;
         continue;
       }
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+      di += (cell)(__builtin_ctzll(m) >> 3);
+#endif
     }
 
     if (decks[di] & mask) {

@@ -4,10 +4,8 @@ struct jit {
   data_root<object> owner;
   std::vector<uint8_t>* code;
   std::vector<uint8_t>* relocation;
-  data_root<object> parameters_elements;
-  cell parameters_count;
-  data_root<object> literals_elements;
-  cell literals_count;
+  std::vector<cell>* parameters;
+  std::vector<cell>* literals;
   factor_vm* parent;
 
   jit(cell owner, factor_vm* parent);
@@ -16,24 +14,13 @@ struct jit {
   void emit_relocation(cell relocation_template);
   void emit(cell code_template);
 
-  void add_to_growable(data_root<object>& elements, cell& count, cell elt);
-  void append_to_growable(data_root<object>& elements, cell& count,
-                          array* source);
-  cell trim_growable(data_root<object>& elements, cell count);
+  void append_cells(std::vector<cell>* dst, array* source);
 
-  // Allocates memory
-  void parameter(cell p) {
-    add_to_growable(parameters_elements, parameters_count, p);
-  }
+  void parameter(cell p) { parameters->push_back(p); }
+  void literal(cell lit) { literals->push_back(lit); }
 
-  // Allocates memory
-  void literal(cell lit) {
-    add_to_growable(literals_elements, literals_count, lit);
-  }
-  // Allocates memory
   void emit_with_literal(cell code_template_, cell literal_);
 
-  // Allocates memory
   void push(cell lit) {
     emit_with_literal(parent->special_objects[JIT_PUSH_LITERAL], lit);
   }

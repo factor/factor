@@ -230,6 +230,8 @@ struct factor_vm {
   struct jit_scratch {
     std::vector<uint8_t> code;
     std::vector<uint8_t> relocation;
+    std::vector<cell> parameters;
+    std::vector<cell> literals;
   };
   std::deque<jit_scratch> jit_buffers;
 
@@ -693,9 +695,10 @@ struct factor_vm {
   cell compute_entry_point_pic_tail_address(cell w_);
   cell compute_external_address(instruction_operand op);
 
-  void update_word_references(
+  bool update_word_references(
       code_block* compiled, bool reset_inline_caches,
-      const std::unordered_set<code_block*>* stale_pics);
+      const std::unordered_set<code_block*>* stale_pics = NULL,
+      bool flush_icache_p = true);
   bool pic_references_words(code_block* compiled, const std::set<cell>& words);
   void undefined_symbol();
   cell compute_dlsym_address(array* literals, cell index, bool toc);
@@ -703,7 +706,8 @@ struct factor_vm {
                                code_block* compiled,
                                array* parameters,
                                cell index);
-  void initialize_code_block(code_block* compiled, cell literals);
+  void initialize_code_block(code_block* compiled, cell literals,
+                             bool flush_icache_p = true);
   void fixup_labels(array* labels, code_block* compiled);
   code_block* allot_code_block(cell size, code_block_type type);
   code_block* add_code_block(code_block_type type, cell code_, cell labels_,

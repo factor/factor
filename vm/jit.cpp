@@ -11,10 +11,8 @@ jit::jit(cell owner, factor_vm* vm)
     : owner(owner, vm),
       code(NULL),
       relocation(NULL),
-      parameters_elements(false_object, vm),
-      parameters_count(0),
-      literals_elements(false_object, vm),
-      literals_count(0),
+      parameters(NULL),
+      literals(NULL),
       parent(vm) {
   fixnum depth = atomic::fetch_add(&parent->current_jit_count, 1);
   FACTOR_ASSERT(depth >= 0);
@@ -24,64 +22,29 @@ jit::jit(cell owner, factor_vm* vm)
   auto& scratch = parent->jit_buffers[(size_t)depth];
   scratch.code.clear();
   scratch.relocation.clear();
+  scratch.parameters.clear();
+  scratch.literals.clear();
   code = &scratch.code;
   relocation = &scratch.relocation;
+  parameters = &scratch.parameters;
+  literals = &scratch.literals;
 }
 
 jit::~jit() {
+  parameters->clear();
+  literals->clear();
   fixnum old_count = atomic::fetch_subtract(&parent->current_jit_count, 1);
   FACTOR_ASSERT(old_count >= 1);
   (void)old_count;
 }
 
-void jit::add_to_growable(data_root<object>& elements, cell& count, cell elt_) {
-  data_root<object> elt(elt_, parent);
-  if (!to_boolean(elements.value())) {
-    elements.set_value(tag<array>(parent->allot_array(10, false_object)));
-  } else {
-    array* arr = elements.as<array>().untagged();
-    if (count == array_capacity(arr)) {
-      elements.set_value(
-          tag<array>(parent->reallot_array(arr, count * 2)));
-    }
-  }
-  parent->set_array_nth(elements.as<array>().untagged(), count++, elt.value());
-}
-
-void jit::append_to_growable(data_root<object>& elements, cell& count,
-                             array* source_) {
-  cell src_cap = array_capacity(source_);
+void jit::append_cells(std::vector<cell>* dst, array* source) {
+  cell src_cap = array_capacity(source);
   if (src_cap == 0)
     return;
-  data_root<array> source(source_, parent);
-  cell needed = count + src_cap;
-  if (!to_boolean(elements.value())) {
-    elements.set_value(
-        tag<array>(parent->allot_array(std::max((cell)10, needed), false_object)));
-  } else {
-    array* arr = elements.as<array>().untagged();
-    cell cur_cap = array_capacity(arr);
-    if (needed > cur_cap) {
-      cell new_cap = std::max(cur_cap * 2, needed);
-      elements.set_value(tag<array>(parent->reallot_array(arr, new_cap)));
-    }
-  }
-  array* dest = elements.as<array>().untagged();
-  cell* dest_start = dest->data() + count;
-  memcpy(dest_start, source->data(), src_cap * sizeof(cell));
-  if (!parent->nursery.contains_p(dest))
-    parent->write_barrier((object*)dest_start, src_cap * sizeof(cell));
-  count = needed;
-}
-
-cell jit::trim_growable(data_root<object>& elements, cell count) {
-  if (count == 0 || !to_boolean(elements.value()))
-    return false_object;
-  array* arr = elements.as<array>().untagged();
-  if (array_capacity(arr) != count) {
-    elements.set_value(tag<array>(parent->reallot_array(arr, count)));
-  }
-  return elements.value();
+  size_t old_size = dst->size();
+  dst->resize(old_size + src_cap);
+  memcpy(dst->data() + old_size, source->data(), src_cap * sizeof(cell));
 }
 
 void jit::emit_relocation(cell relocation_template_) {
@@ -117,53 +80,62 @@ void jit::emit(cell code_template_) {
   }
 }
 
-// Allocates memory
 void jit::emit_with_literal(cell code_template_, cell argument_) {
-  data_root<array> code_template(code_template_, parent);
   literal(argument_);
-  emit(code_template.value());
+  emit(code_template_);
 }
 
-// Allocates memory
 bool jit::emit_subprimitive(cell word_, bool tail_call_p, bool stack_frame_p) {
-  data_root<word> word(word_, parent);
-  data_root<array> code_template(word->subprimitive, parent);
-  append_to_growable(parameters_elements, parameters_count,
-                     untag<array>(array_nth(code_template.untagged(), 0)));
-  append_to_growable(literals_elements, literals_count,
-                     untag<array>(array_nth(code_template.untagged(), 1)));
-  emit(array_nth(code_template.untagged(), 2));
+  word* w = untag<word>(word_);
+  array* code_template = untag<array>(w->subprimitive);
+  append_cells(parameters, untag<array>(array_nth(code_template, 0)));
+  append_cells(literals, untag<array>(array_nth(code_template, 1)));
+  emit(array_nth(code_template, 2));
 
-  if (array_capacity(code_template.untagged()) == 5) {
+  if (array_capacity(code_template) == 5) {
     if (tail_call_p) {
       if (stack_frame_p)
         emit(parent->special_objects[JIT_EPILOG]);
-      emit(array_nth(code_template.untagged(), 4));
+      emit(array_nth(code_template, 4));
       return true;
     } else
-      emit(array_nth(code_template.untagged(), 3));
+      emit(array_nth(code_template, 3));
   }
   return false;
 }
 
-// Allocates memory (trim, add_code_block_from_buffer)
+// Allocates memory (exact-sized params/lits arrays + add_code_block_from_buffer)
 code_block* jit::to_code_block(code_block_type type, cell frame_size,
                                bool relocate) {
   // Emit dummy GC info (aligned to data_alignment with trailing 4 zero bytes)
   size_t pad = alignment_for((cell)code->size() + 4, data_alignment);
   code->resize(code->size() + pad + sizeof(uint32_t), 0);
 
-  trim_growable(parameters_elements, parameters_count);
-  trim_growable(literals_elements, literals_count);
-  cell params_cell =
-      parameters_count ? parameters_elements.value() : false_object;
-  cell lits_cell =
-      literals_count ? literals_elements.value() : false_object;
+  cell params_cell = false_object;
+  if (!parameters->empty()) {
+    cell pcnt = (cell)parameters->size();
+    array* parr = parent->allot_uninitialized_array<array>(pcnt);
+    memcpy(parr->data(), parameters->data(), pcnt * sizeof(cell));
+    if (!parent->nursery.contains_p(parr))
+      parent->write_barrier((object*)parr->data(), pcnt * sizeof(cell));
+    params_cell = tag<array>(parr);
+  }
+  data_root<object> params_root(params_cell, parent);
+
+  cell lits_cell = false_object;
+  if (!literals->empty()) {
+    cell lcnt = (cell)literals->size();
+    array* larr = parent->allot_uninitialized_array<array>(lcnt);
+    memcpy(larr->data(), literals->data(), lcnt * sizeof(cell));
+    if (!parent->nursery.contains_p(larr))
+      parent->write_barrier((object*)larr->data(), lcnt * sizeof(cell));
+    lits_cell = tag<array>(larr);
+  }
 
   return parent->add_code_block_from_buffer(
       type, code->data(), (cell)code->size(), owner.value(),
       relocation->data(), (cell)relocation->size(),
-      params_cell, lits_cell, frame_size, relocate);
+      params_root.value(), lits_cell, frame_size, relocate);
 }
 
 }
