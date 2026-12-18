@@ -24,8 +24,18 @@ static FILE* factor_std_stream(FILE* handle, const char* mode) {
 void factor_vm::prepare_boot_image() {
   std::cout << "*** Stage 2 early init... " << std::flush;
 
-  // Compile all words.
-  data_root<array> words(instances(WORD_TYPE), this);
+  // Collect all words directly from tenured (boot image just loaded; nursery & aging are empty).
+  std::vector<cell> word_vec;
+  word_vec.reserve(4096);
+  auto word_collector = [&](object* obj, cell size) {
+    (void)size;
+    if (obj->type() == WORD_TYPE)
+      word_vec.push_back(tag_dynamic(obj));
+  };
+  data->tenured->iterate(word_collector, no_fixup());
+  data_root<array> words(allot_uninitialized_array<array>(word_vec.size()), this);
+  if (!word_vec.empty())
+    memcpy(words->data(), word_vec.data(), word_vec.size() * sizeof(cell));
 
   cell n_words = array_capacity(words.untagged());
   for (cell i = 0; i < n_words; i++) {
@@ -36,16 +46,17 @@ void factor_vm::prepare_boot_image() {
   }
   update_code_heap_words(true);
 
-  // Initialize all quotations
-  data_root<array> quotations(instances(QUOTATION_TYPE), this);
-
-  cell n_quots = array_capacity(quotations.untagged());
-  for (cell i = 0; i < n_quots; i++) {
-    data_root<quotation> quot(array_nth(quotations.untagged(), i), this);
-
-    if (!quot->entry_point)
-      quot->entry_point = lazy_jit_compile_entry_point();
-  }
+  // Initialize all boot-image quotations in-place in tenured (zero GC, zero array alloc).
+  cell ljep = lazy_jit_compile_entry_point();
+  auto quot_patcher = [&](object* obj, cell size) {
+    (void)size;
+    if (obj->type() == QUOTATION_TYPE) {
+      quotation* quot = (quotation*)obj;
+      if (!quot->entry_point)
+        quot->entry_point = ljep;
+    }
+  };
+  data->tenured->iterate(quot_patcher, no_fixup());
 
   special_objects[OBJ_STAGE2] = special_objects[OBJ_CANONICAL_TRUE];
 
