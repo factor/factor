@@ -311,13 +311,45 @@ void factor_vm::primitive_bignum_and() {
   ctx->replace(bignum_maybe_to_fixnum(bignum_bitwise_and(x, y)));
 }
 
+static inline bool bignum_fits_cell(bignum* bn) {
+  if (BIGNUM_NEGATIVE_P(bn))
+    return false;
+  bignum_length_type len = BIGNUM_LENGTH(bn);
+  if (len <= 1)
+    return true;
+  if (len == 2) {
+    // 2 limbs fit in an unsigned cell when limb[1] fits in the remaining high bits
+    constexpr cell max_hi = ((cell)1 << (WORD_SIZE - BIGNUM_DIGIT_LENGTH)) - 1;
+    return (cell)BIGNUM_REF(bn, 1) <= max_hi;
+  }
+  return false;
+}
+
+static inline cell bignum_to_cell_fast(bignum* bn) {
+  bignum_length_type len = BIGNUM_LENGTH(bn);
+  if (len == 0)
+    return 0;
+  cell v = (cell)BIGNUM_REF(bn, 0);
+  if (len > 1)
+    v |= (cell)BIGNUM_REF(bn, 1) << BIGNUM_DIGIT_LENGTH;
+  return v;
+}
+
 void factor_vm::primitive_bignum_or() {
   POP_BIGNUMS(x, y);
+  if (bignum_fits_cell(x) && bignum_fits_cell(y)) {
+    ctx->replace(from_unsigned_cell(bignum_to_cell_fast(x) | bignum_to_cell_fast(y)));
+    return;
+  }
   ctx->replace(bignum_maybe_to_fixnum(bignum_bitwise_ior(x, y)));
 }
 
 void factor_vm::primitive_bignum_xor() {
   POP_BIGNUMS(x, y);
+  if (bignum_fits_cell(x) && bignum_fits_cell(y)) {
+    ctx->replace(from_unsigned_cell(bignum_to_cell_fast(x) ^ bignum_to_cell_fast(y)));
+    return;
+  }
   ctx->replace(bignum_maybe_to_fixnum(bignum_bitwise_xor(x, y)));
 }
 
@@ -325,6 +357,22 @@ void factor_vm::primitive_bignum_xor() {
 void factor_vm::primitive_bignum_shift() {
   fixnum y = untag_fixnum(ctx->pop());
   bignum* x = untag<bignum>(ctx->peek());
+  if (bignum_fits_cell(x)) {
+    if (y < 0) {
+      cell rsh = (cell)(-y);
+      ctx->replace(rsh >= WORD_SIZE
+                       ? tag_fixnum(0)
+                       : from_unsigned_cell(bignum_to_cell_fast(x) >> rsh));
+      return;
+    }
+    if (y > 0 && (cell)y < WORD_SIZE) {
+      cell ux = bignum_to_cell_fast(x);
+      if ((ux >> (WORD_SIZE - (cell)y)) == 0) {
+        ctx->replace(from_unsigned_cell(ux << (cell)y));
+        return;
+      }
+    }
+  }
   ctx->replace(bignum_maybe_to_fixnum(bignum_arithmetic_shift(x, y)));
 }
 
