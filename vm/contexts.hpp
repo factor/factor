@@ -17,6 +17,11 @@ enum context_object {
 // to work with. macOS 64 bit needs more than 8192. See issue #1419.
 static const cell stack_reserved = 16384;
 
+#ifdef _MSC_VER
+// The tail padding required by alignas(data_alignment) is intentional.
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 struct alignas(data_alignment) context {
 
   // First 5 fields accessed directly by compiler. See basis/vm/vm.factor
@@ -75,6 +80,10 @@ struct alignas(data_alignment) context {
     replace(tagged);
   }
 };
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 VM_C_API context* new_context(factor_vm* parent);
 VM_C_API void delete_context(factor_vm* parent);

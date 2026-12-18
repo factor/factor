@@ -13,8 +13,7 @@ struct tenured_space : free_list_allocator<object> {
     if (starts_valid)
       return;
     starts.clear_object_start_offsets();
-    auto recorder = [&](object* obj, cell size) {
-      (void)size;
+    auto recorder = [&](object* obj, cell) {
       starts.record_object_start_offset(obj);
     };
     iterate(recorder, no_fixup());

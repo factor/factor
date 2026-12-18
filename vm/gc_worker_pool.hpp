@@ -87,7 +87,9 @@ struct gc_worker_pool {
 
   void wait() {
     while (done.load(std::memory_order_acquire) < gc_par_workers) {
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(WINDOWS)
+      YieldProcessor();
+#elif defined(__aarch64__)
       __asm__ __volatile__("yield" ::: "memory");
 #elif defined(__x86_64__) || defined(__i386__)
       __asm__ __volatile__("pause" ::: "memory");
