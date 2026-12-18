@@ -51,8 +51,31 @@ struct factor_vm {
   // Data stack and retain stack sizes
   cell datastack_size, retainstack_size, callstack_size;
 
-  // Stack of callback IDs
-  std::vector<int> callback_ids;
+  // Stack of callback IDs (inline fast path for <= 16 nested callbacks)
+  static constexpr size_t callback_ids_inline_max = 16;
+  int callback_ids_inline[callback_ids_inline_max];
+  size_t callback_ids_len;
+  std::vector<int> callback_ids_overflow;
+
+  inline void push_callback_id(int id) {
+    if (callback_ids_len < callback_ids_inline_max) {
+      callback_ids_inline[callback_ids_len++] = id;
+    } else {
+      callback_ids_overflow.push_back(id);
+      callback_ids_len++;
+    }
+  }
+  inline void pop_callback_id() {
+    if (callback_ids_len > callback_ids_inline_max)
+      callback_ids_overflow.pop_back();
+    callback_ids_len--;
+  }
+  inline bool callback_ids_empty() const { return callback_ids_len == 0; }
+  inline int callback_ids_back() const {
+    return callback_ids_len <= callback_ids_inline_max
+               ? callback_ids_inline[callback_ids_len - 1]
+               : callback_ids_overflow.back();
+  }
 
   // Next callback ID
   int callback_id;
@@ -483,6 +506,7 @@ struct factor_vm {
   void collect_full();
   void collect_compact_impl();
   void collect_compact();
+  void collect_resize_data_heap(data_heap* new_data);
   void collect_growing_data_heap(cell requested_size);
   void gc(gc_op op, cell requested_size);
   void primitive_minor_gc();

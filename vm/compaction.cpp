@@ -180,6 +180,17 @@ void factor_vm::collect_compact() {
     return;
   }
 
+  // Shrink oversized tenured space with strong hysteresis:
+  // only shrink when size >= 256MB, occupied < size/3, and half fits with >= 2*hwm + 32MB headroom.
+  tenured_space* ten = data->tenured;
+  cell tsz = ten->size;
+  cell occ = ten->occupied_space();
+  cell headroom = 2 * data->high_water_mark() + (cell)32 * 1024 * 1024;
+  cell half_sz = align(tsz / 2, deck_size);
+  if (tsz >= (cell)256 * 1024 * 1024 && occ * 3 < tsz && occ + headroom <= half_sz) {
+    collect_resize_data_heap(data->resize(&nursery, half_sz));
+  }
+
   factor::flush_icache(code->allocator->start,
                        code->allocator->occupied_space());
 }
@@ -216,8 +227,8 @@ struct grow_heap_copier : no_fixup {
   }
 };
 
-void factor_vm::collect_growing_data_heap(cell requested_size) {
-  // Grow the data heap and bump-copy all live objects linearly into the empty
+void factor_vm::collect_resize_data_heap(data_heap* new_data) {
+  // Resize the data heap and bump-copy all live objects linearly into the empty
   // new tenured space (Cheney scan), updating code-block literals and
   // cards_offset/decks_offset in a single code-heap pass.
   gc_event* event = current_gc->event;
@@ -225,7 +236,7 @@ void factor_vm::collect_growing_data_heap(cell requested_size) {
     event->reset_timer();
 
   data_heap* old = data;
-  set_data_heap(data->grow(&nursery, requested_size));
+  set_data_heap(new_data);
 
   tenured_space* new_tenured = data->tenured;
   new_tenured->starts.clear_object_start_offsets();
@@ -236,8 +247,9 @@ void factor_vm::collect_growing_data_heap(cell requested_size) {
 
   // Single pass over live code blocks: copy header slots & embedded literals,
   // and patch RT_CARDS_OFFSET / RT_DECKS_OFFSET to the new data heap.
+  cell dirty_min = ~(cell)0;
+  cell dirty_max = 0;
   auto update_code_block = [&](code_block* compiled, cell size) {
-    (void)size;
     visitor.visit_code_block_objects(compiled);
     if (code->uninitialized_p(compiled))
       return;
@@ -266,10 +278,18 @@ void factor_vm::collect_growing_data_heap(cell requested_size) {
       }
     };
     compiled->each_instruction_operand(visit_op);
-    if (modified)
-      compiled->flush_icache();
+    if (modified) {
+      cell b_start = (cell)compiled;
+      cell b_end = b_start + size;
+      if (b_start < dirty_min)
+        dirty_min = b_start;
+      if (b_end > dirty_max)
+        dirty_max = b_end;
+    }
   };
   each_code_block(update_code_block);
+  if (dirty_max > dirty_min)
+    factor::flush_icache(dirty_min, dirty_max - dirty_min);
 
   // Linear Cheney scan over the bump-copied objects in new_tenured.
   cell scan = new_tenured->start;
@@ -290,6 +310,10 @@ void factor_vm::collect_growing_data_heap(cell requested_size) {
     event->ended_phase(PHASE_DATA_COMPACTION);
 
   delete old;
+}
+
+void factor_vm::collect_growing_data_heap(cell requested_size) {
+  collect_resize_data_heap(data->grow(&nursery, requested_size));
 }
 
 }

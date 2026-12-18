@@ -14,6 +14,7 @@ factor_vm::factor_vm(THREADHANDLE thread)
       datastack_size(0),
       retainstack_size(0),
       callstack_size(0),
+      callback_ids_len(0),
       callback_id(0),
       c_to_factor_func(NULL),
       sampling_profiler_p(false),

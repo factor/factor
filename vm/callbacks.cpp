@@ -157,24 +157,34 @@ code_block* callback_heap::add(cell owner, cell return_rewind) {
   }
 #endif
 
-  // Store VM pointer in two relocations.
-  store_callback_operand(stub, 0, (cell)parent);
+  // Resolve template relocations once instead of re-fetching CALLBACK_STUB per operand.
+  const relocation_entry* rels =
+      untag<byte_array>(array_nth(code_template.untagged(), 0))
+          ->data<relocation_entry>();
+  auto store_rel = [&](cell idx, cell val) {
+    instruction_operand(rels[idx], stub, 0).store_value(val);
+  };
+
+  // Store VM pointer in relocations.
+  store_rel(0, (cell)parent);
 #if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
-  store_callback_operand(stub, 1, parent->code->safepoint_page);
-  store_callback_operand(stub, 2, (cell)&factor::trampoline);
-  store_callback_operand(stub, 3, (cell)&factor::trampoline2);
-  store_callback_operand(stub, 4, (cell)&factor::inline_cache_miss);
-  store_callback_operand(stub, 5, (cell)&parent->dispatch_stats.megamorphic_cache_hits);
+  store_rel(1, parent->code->safepoint_page);
+  store_rel(2, (cell)&factor::trampoline);
+  store_rel(3, (cell)&factor::trampoline2);
+  store_rel(4, (cell)&factor::inline_cache_miss);
+  store_rel(5, (cell)&parent->dispatch_stats.megamorphic_cache_hits);
+  store_rel(6, untag<word>(owner)->entry_point);
 #else
-  store_callback_operand(stub, 2, (cell)parent);
+  store_rel(1, untag<word>(owner)->entry_point);
+  store_rel(2, (cell)parent);
 #endif
 
   // On x86, the RET instruction takes an argument which depends on
   // the callback's calling convention
   if (return_takes_param_p())
-    store_callback_operand(stub, 3, return_rewind);
+    store_rel(3, return_rewind);
 
-  update(stub);
+  stub->flush_icache();
   return stub;
 }
 

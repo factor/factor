@@ -31,6 +31,7 @@ struct data_heap {
   data_heap(const data_heap&) = delete;
   data_heap& operator=(const data_heap&) = delete;
   data_heap* grow(bump_allocator* vm_nursery, cell requested_size);
+  data_heap* resize(bump_allocator* vm_nursery, cell new_tenured_size);
   template <typename Generation> void clear_cards(Generation* gen);
   template <typename Generation> void clear_decks(Generation* gen);
   void reset_nursery();

@@ -87,6 +87,11 @@ data_heap* data_heap::grow(bump_allocator* vm_nursery, cell requested_bytes) {
   return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size);
 }
 
+data_heap* data_heap::resize(bump_allocator* vm_nursery, cell new_tenured_size) {
+  FACTOR_ASSERT(vm_nursery->occupied_space() == 0);
+  return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size);
+}
+
 template <typename Generation> void data_heap::clear_cards(Generation* gen) {
   cell first_card = addr_to_card(gen->start - start);
   cell last_card = addr_to_card(gen->end - start);

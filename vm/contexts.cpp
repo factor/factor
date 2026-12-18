@@ -205,7 +205,7 @@ cell factor_vm::begin_callback(cell quot_) {
 
   spare_ctx = new_context();
   int id = callback_id++;
-  callback_ids.push_back(id);
+  push_callback_id(id);
   special_objects[OBJ_CURRENT_CALLBACK] = tag_fixnum(id);
 
   // alien-callback passes 0 (XZR) for quot_; only c_to_factor passes a heap
@@ -226,9 +226,9 @@ cell begin_callback(factor_vm* parent, cell quot) {
 }
 
 void factor_vm::end_callback() {
-  callback_ids.pop_back();
+  pop_callback_id();
   special_objects[OBJ_CURRENT_CALLBACK] =
-      callback_ids.empty() ? false_object : tag_fixnum(callback_ids.back());
+      callback_ids_empty() ? false_object : tag_fixnum(callback_ids_back());
   if (!is_reusable_vector(ctx->context_objects[OBJ_NAMESTACK], 1,
                           special_objects[OBJ_GLOBAL], true))
     ctx->context_objects[OBJ_NAMESTACK] = false_object;
@@ -242,7 +242,7 @@ void factor_vm::end_callback() {
 void end_callback(factor_vm* parent) { parent->end_callback(); }
 
 void factor_vm::primitive_current_callback() {
-  ctx->push(tag_fixnum(callback_ids.back()));
+  ctx->push(tag_fixnum(callback_ids_back()));
 }
 
 void factor_vm::primitive_context_object() {
