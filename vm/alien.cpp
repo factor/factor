@@ -93,6 +93,25 @@ void* factor_vm::alien_pointer() {
   return (void*)((cell)alien_offset(ctx->pop()) + (cell)offset);
 }
 
+static inline void* alien_resolve_2(factor_vm* parent, cell base_obj,
+                                    cell off_obj) {
+  if (TAG(off_obj) == FIXNUM_TYPE) {
+    fixnum off = untag_fixnum(off_obj);
+    cell bt = TAG(base_obj);
+    if (bt == BYTE_ARRAY_TYPE) {
+      return (void*)((cell)untag<byte_array>(base_obj)->data<char>() +
+                     (cell)off);
+    }
+    if (bt == ALIEN_TYPE) {
+      alien* a = untag<alien>(base_obj);
+      if (a->expired == false_object)
+        return (void*)(a->address + (cell)off);
+    }
+  }
+  fixnum offset = parent->to_fixnum(off_obj);
+  return (void*)((cell)parent->alien_offset(base_obj) + (cell)offset);
+}
+
 template <typename T> static T read_unaligned(const void* pointer) {
   T value;
   memcpy(&value, pointer, sizeof(value));
@@ -103,16 +122,29 @@ template <typename T> static void write_unaligned(void* pointer, T value) {
   memcpy(pointer, &value, sizeof(value));
 }
 
-// define words to read/write values at an alien address
-#define DEFINE_ALIEN_ACCESSOR(name, type, from, to)                     \
-  VM_C_API void primitive_alien_##name(factor_vm * parent) {            \
-    type value = read_unaligned<type>(parent->alien_pointer());         \
-    parent->ctx->push(parent->from(value));                             \
-  }                                                                     \
-  VM_C_API void primitive_set_alien_##name(factor_vm * parent) {        \
-    void* pointer = parent->alien_pointer();                            \
-    type value = (type)parent->to(parent->ctx->pop());                  \
-    write_unaligned(pointer, value);                                    \
+// define words to read/write values at an alien address with fused datastack updates
+#define DEFINE_ALIEN_ACCESSOR(name, type, from, to)                          \
+  VM_C_API void primitive_alien_##name(factor_vm * parent) {                 \
+    context* ctx = parent->ctx;                                              \
+    cell ds = ctx->datastack;                                                \
+    cell off_obj = *(cell*)ds;                                               \
+    cell base_obj = *(cell*)(ds - sizeof(cell));                             \
+    cell ds_out = ds - sizeof(cell);                                         \
+    ctx->datastack = ds_out;                                                 \
+    void* ptr = alien_resolve_2(parent, base_obj, off_obj);                  \
+    type value = read_unaligned<type>(ptr);                                  \
+    *(cell*)ds_out = parent->from(value);                                    \
+  }                                                                          \
+  VM_C_API void primitive_set_alien_##name(factor_vm * parent) {             \
+    context* ctx = parent->ctx;                                              \
+    cell ds = ctx->datastack;                                                \
+    cell off_obj = *(cell*)ds;                                               \
+    cell base_obj = *(cell*)(ds - sizeof(cell));                             \
+    cell val_obj = *(cell*)(ds - 2 * sizeof(cell));                          \
+    ctx->datastack = ds - 3 * sizeof(cell);                                  \
+    void* ptr = alien_resolve_2(parent, base_obj, off_obj);                  \
+    type value = (type)parent->to(val_obj);                                  \
+    write_unaligned(ptr, value);                                             \
   }
 
 EACH_ALIEN_PRIMITIVE(DEFINE_ALIEN_ACCESSOR)
