@@ -142,6 +142,10 @@ ENUM: cs_err
     CS_ERR_X86_MASM
 ;
 
+CONSTANT: CS_OPT_SKIPDATA 5
+CONSTANT: CS_OPT_ON 3
+
+FUNCTION: cs_err cs_option ( csh handle, int type, size_t value )
 FUNCTION: uint cs_version ( int* major, int* minor )
 FUNCTION: bool cs_support ( int query )
 FUNCTION: cs_err cs_open ( cs_arch arch, cs_mode mode, csh* handle )
@@ -198,7 +202,12 @@ SPECIALIZED-ARRAY: cs_insn_5
 
 : make-disassembly ( from len address -- lines )
     '[
-        csh deref _ _ _ 0
+        csh deref
+        ! ARM64 branches can skip inline literals that fail to decode.
+        cpu arm.64? [
+            dup CS_OPT_SKIPDATA CS_OPT_ON cs_option CS_ERR_OK assert=
+        ] when
+        _ _ _ 0
         { void* } [ cs_disasm ] with-out-parameters swap
         [ <direct-cs_insn-array> [ make-insn ] { } map-as ]
         [ cs_free ] 2bi

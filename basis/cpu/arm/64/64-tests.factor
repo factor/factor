@@ -550,6 +550,23 @@ QUALIFIED-WITH: cpu.arm.64.assembler a
     [ D: 1 %clear D: 0 %clear ] B{ } make =
 ] unit-test
 
+! Keep short runs scalar and batch starting at four slots.
+{ t } [
+    [
+        { T{ ##clear f R: 2 } T{ ##clear f R: 1 } T{ ##clear f R: 0 } }
+        generate-insns
+    ] B{ } make
+    [ R: 2 %clear R: 1 %clear R: 0 %clear ] B{ } make =
+] unit-test
+
+{ t } [
+    [
+        { T{ ##clear f D: 1 } T{ ##clear f D: 0 }
+          T{ ##clear f R: 1 } T{ ##clear f R: 0 } } generate-insns
+    ] B{ } make
+    [ { D: 1 D: 0 R: 1 R: 0 } %clear-slots ] B{ } make =
+] unit-test
+
 ! An intervening write can clobber the temporary.
 { t } [
     [

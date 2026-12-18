@@ -3,11 +3,11 @@
 USING: accessors arrays assocs combinators compiler.cfg
 compiler.cfg.build-stack-frame compiler.cfg.def-use
 compiler.cfg.gc-checks compiler.cfg.instructions
-compiler.cfg.register-allocation compiler.cfg.representations
-compiler.cfg.rpo compiler.cfg.save-contexts
+compiler.cfg.predecessors compiler.cfg.register-allocation
+compiler.cfg.representations compiler.cfg.rpo compiler.cfg.save-contexts
 compiler.cfg.stacks.clearing compiler.cfg.utilities
 compiler.cfg.write-barrier cpu.architecture kernel layouts
-locals math ranges sequences system vectors ;
+locals math math.order ranges sequences system vectors ;
 IN: compiler.cfg.finalization
 
 <PRIVATE
@@ -211,25 +211,107 @@ UNION: clobber-spill-insn ##alien-invoke ##alien-indirect ##alien-assembly ##box
         [ post-order [ block-has-clobber-spill? ] any? ] [ drop f ] if
     ] if ;
 
+! Linear scan may insert a spill on the edge to the integer boxing
+! slow path. ARM64 ##clear uses a reserved temporary and neither
+! ##branch nor ##save-context changes an allocatable register.
+: edge-spill ( bb -- spill/f )
+    predecessors>> dup length 1 = [
+        first instructions>> dup length 2 = [
+            first2 ##branch? over ##spill? and [ drop f ] unless
+        ] [ drop f ] if
+    ] [ drop f ] if ;
+
+:: forward-edge-box ( bb counts candidates -- )
+    bb instructions>> [ ##clear? ] trim-head-slice :> insns
+    insns length 2 >= [
+        insns first2 :> ( save box )
+        save ##save-context? box ##box? and [
+            bb edge-spill [| spill |
+                spill dst>> box src>> =
+                spill rep>> int-rep = and box rep>> int-rep = and [
+                    spill src>> box src<<
+                    spill dst>> counts dec-spill-count
+                    spill dst>> n>> candidates set-at
+                ] when
+            ] when*
+        ] when
+    ] when ;
+
+:: forward-return-reloads ( bb candidates -- )
+    bb instructions>> [ alien-call-insn? ] any? [
+        f :> prev!
+        bb [
+            [| insn |
+                prev insn candidates forward-call-output
+                insn prev!
+            ] reject
+        ] change-instructions drop
+    ] when ;
+
+! Count every remaining reference except plain stores. If only the
+! call and its immediate reload remain, all stores to that slot are
+! dead. Other uses (including GC maps) must keep the slot alive.
+:: eliminate-boxed-return-spills ( cfg counts -- )
+    H{ } clone :> candidates
+    cfg needs-predecessors
+    cfg [ counts candidates forward-edge-box ] each-basic-block
+    candidates assoc-empty? [
+        cfg [
+            instructions>> [| insn |
+                insn ##spill? [
+                    insn dst>> n>> candidates key? [
+                        insn dst>> candidates dec-spill-count drop
+                    ] when
+                ] when
+            ] each
+        ] each-basic-block
+        cfg [ candidates forward-return-reloads ] each-basic-block
+        cfg [
+            [
+                [| insn |
+                    insn ##spill? [
+                        insn dst>> n>> candidates at 0 =
+                    ] [ f ] if
+                ] reject
+            ] change-instructions drop
+        ] each-basic-block
+        candidates [| slot n | n zero? [ 0 slot counts set-at ] when ] assoc-each
+    ] unless ;
+
+! Slot starts are allocation boundaries. Trim only a dead suffix so
+! live offsets, alignment, and GC maps are unchanged.
+:: trim-spill-area ( cfg counts -- )
+    cfg stack-frame>> :> frame
+    -1 :> last-live!
+    counts [| offset n | n 0 > [ offset last-live max last-live! ] when ] assoc-each
+    last-live -1 = [
+        frame 0 >>spill-area-size cell >>spill-area-align drop
+    ] [
+        cpu arm.64? [
+            frame spill-area-size>> :> size!
+            counts [| offset n |
+                offset last-live > [ offset size min size! ] when
+            ] assoc-each
+            size frame spill-area-size<<
+        ] when
+    ] if ;
+
 PRIVATE>
 
 : eliminate-clobber-spills ( cfg -- )
     dup cfg-has-clobber-spill? [
         dup cfg-spill-counts
+        cpu arm.64? [
+            over post-order [ instructions>> [ ##box? ] any? ] any?
+            [ 2dup eliminate-boxed-return-spills ] when
+        ] when
         [
             '[
                 dup block-has-clobber-spill?
                 [ _ eliminate-block-clobber-spills ] [ drop ] if
             ] each-basic-block
         ]
-        [
-            values [ 0 > ] any? [ drop ] [
-                stack-frame>> [
-                    0 >>spill-area-size
-                    cell >>spill-area-align drop
-                ] when*
-            ] if
-        ]
+        [ trim-spill-area ]
         2bi
     ] [ drop ] if ;
 

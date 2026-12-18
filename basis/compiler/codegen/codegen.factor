@@ -83,7 +83,9 @@ M:: arm.64 generate-insns ( insns -- )
         insn ##clear? [
             i 1 + insns [ ##clear? not ] find-from drop
             insns length or :> end
-            i end insns <slice> [ loc>> ] map %clear-slots
+            ! Short runs regressed the typecheck and dawes loops on M5.
+            i end insns <slice> dup length 4 <
+            [ [ generate-insn ] each ] [ [ loc>> ] map %clear-slots ] if
             end i!
         ] [
             insn generate-insn
