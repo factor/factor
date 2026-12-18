@@ -92,6 +92,24 @@ struct mark_bits {
     set_bitmap_range(marked, address, dsize);
   }
 
+  static void fwd_sum_job(gc_par_job* j) {
+    const cell* bits = static_cast<const cell*>(j->a);
+    cell acc = 0;
+    for (cell i = j->start; i < j->end; i++)
+      acc += popcount(bits[i]);
+    j->acc = acc;
+  }
+
+  static void fwd_write_job(gc_par_job* j) {
+    const cell* bits = static_cast<const cell*>(j->a);
+    cell* fw = static_cast<cell*>(j->b);
+    cell acc = j->acc;
+    for (cell i = j->start; i < j->end; i++) {
+      fw[i] = acc;
+      acc += popcount(bits[i]);
+    }
+  }
+
   // The eventual destination of a block after compaction is just the number
   // of marked blocks before it. Live blocks must be marked on entry.
   void compute_forwarding() {
@@ -99,6 +117,31 @@ struct mark_bits {
       forwarding = (cell*)malloc(bits_size * sizeof(cell));
       if (!forwarding)
         fatal_error("Out of memory in mark_bits", bits_size * sizeof(cell));
+    }
+    if (bits_size >= gc_par_min_words) {
+      gc_worker_pool& pool = gc_worker_pool::instance();
+      cell chunk = bits_size / gc_par_threads;
+      for (int t = 0; t < gc_par_threads; t++) {
+        cell st = (cell)t * chunk;
+        cell en = (t == gc_par_threads - 1) ? bits_size : st + chunk;
+        pool.jobs[t] = {marked, forwarding, st, en, 0};
+      }
+      // Pass 1: parallel popcount sums
+      pool.dispatch(fwd_sum_job);
+      fwd_sum_job(&pool.jobs[0]);
+      pool.wait();
+      // Prefix sum of chunk totals
+      cell running = 0;
+      for (int t = 0; t < gc_par_threads; t++) {
+        cell csum = pool.jobs[t].acc;
+        pool.jobs[t].acc = running;
+        running += csum;
+      }
+      // Pass 2: parallel forwarding table writes
+      pool.dispatch(fwd_write_job);
+      fwd_write_job(&pool.jobs[0]);
+      pool.wait();
+      return;
     }
     cell accum = 0;
     for (cell index = 0; index < bits_size; index++) {

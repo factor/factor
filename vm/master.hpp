@@ -131,6 +131,7 @@ namespace factor { struct factor_vm; }
 #include "code_blocks.hpp"
 #include "bump_allocator.hpp"
 #include "bitwise_hacks.hpp"
+#include "gc_worker_pool.hpp"
 #include "mark_bits.hpp"
 #include "fixup.hpp"
 #include "free_list.hpp"

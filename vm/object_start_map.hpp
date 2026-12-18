@@ -15,7 +15,9 @@ struct object_start_map {
   void record_object_start_offset(object* obj);
   void clear_object_start_offsets();
   void update_card_for_sweep(cell index, uint16_t mask);
+  void update_range_for_sweep(mark_bits* state, cell start_idx, cell end_idx);
   void update_for_sweep(mark_bits* state);
+  static void sweep_job(gc_par_job* j);
 };
 
 }

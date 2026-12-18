@@ -49,6 +49,19 @@ struct tenured_space : free_list_allocator<object> {
   }
 
   void sweep() {
+    if (starts_valid && this->state.bits_size >= gc_par_min_words) {
+      gc_worker_pool& pool = gc_worker_pool::instance();
+      cell chunk = this->state.bits_size / gc_par_workers;
+      for (int w = 0; w < gc_par_workers; w++) {
+        cell st = (cell)w * chunk;
+        cell en = (w == gc_par_workers - 1) ? this->state.bits_size : st + chunk;
+        pool.jobs[w + 1] = {&starts, &this->state, st, en, 0};
+      }
+      pool.dispatch(object_start_map::sweep_job);
+      free_list_allocator<object>::sweep();
+      pool.wait();
+      return;
+    }
     free_list_allocator<object>::sweep();
     if (starts_valid)
       starts.update_for_sweep(&this->state);
