@@ -377,19 +377,16 @@ struct factor_vm {
   void bignum_divide_unsigned_large_denominator(
       bignum* numerator_, bignum* denominator_, bignum** quotient,
       bignum** remainder, int q_negative_p, int r_negative_p);
-  void bignum_divide_unsigned_normalized(bignum* u, bignum* v, bignum* q);
-  bignum_digit_type bignum_divide_subtract(bignum_digit_type* v_start,
-                                           bignum_digit_type* v_end,
-                                           bignum_digit_type guess,
-                                           bignum_digit_type* u_start);
+  void bignum_divide_unsigned_medium_raw(bignum* numerator_,
+                                         bignum_digit_type denominator,
+                                         bignum** quotient,
+                                         bignum_digit_type* rem_out,
+                                         int q_negative_p);
   void bignum_divide_unsigned_medium_denominator(
       bignum* numerator_, bignum_digit_type denominator, bignum** quotient,
       bignum** remainder, int q_negative_p, int r_negative_p);
   bignum_digit_type bignum_mod_digit(bignum* numerator,
                                      bignum_digit_type denominator);
-  void bignum_destructive_normalization(bignum* source, bignum* target,
-                                        int shift_left);
-  void bignum_destructive_unnormalization(bignum* bn, int shift_right);
 #if !(defined(FACTOR_64) && defined(BIGNUM_HAVE_TWODIGIT))
   bignum_digit_type bignum_digit_divide(
       bignum_digit_type uh, bignum_digit_type ul, bignum_digit_type v,

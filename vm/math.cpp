@@ -192,12 +192,44 @@ void factor_vm::primitive_bignum_divint() {
   ctx->replace(bignum_maybe_to_fixnum(bignum_quotient(x, y)));
 }
 
+static inline cell bignum_digit_to_integer(factor_vm* vm,
+                                           bignum_digit_type digit,
+                                           int negative_p) {
+  if (digit == 0)
+    return tag_fixnum(0);
+  if (negative_p) {
+    if (digit <= -fixnum_min)
+      return tag_fixnum(-digit);
+    return tag<bignum>(vm->bignum_digit_to_bignum(digit, 1));
+  }
+  if (digit <= fixnum_max)
+    return tag_fixnum(digit);
+  return tag<bignum>(vm->bignum_digit_to_bignum(digit, 0));
+}
+
 // Allocates memory
 void factor_vm::primitive_bignum_divmod() {
   cell* s0 = (cell*)(ctx->datastack);
   cell* s1 = (cell*)(ctx->datastack - sizeof(cell));
   bignum* y = untag<bignum>(*s0);
   bignum* x = untag<bignum>(*s1);
+  // Fast path for single-limb divisors: avoids allocating a throwaway remainder bignum.
+  if (BIGNUM_LENGTH(y) == 1 && !BIGNUM_ZERO_P(x)) {
+    bignum_digit_type d = BIGNUM_REF(y, 0);
+    int r_neg = BIGNUM_NEGATIVE_P(x);
+    int q_neg = r_neg != BIGNUM_NEGATIVE_P(y);
+    if (d == 1) {
+      *s1 = bignum_maybe_to_fixnum(bignum_maybe_new_sign(x, q_neg));
+      *s0 = tag_fixnum(0);
+      return;
+    }
+    bignum* q;
+    bignum_digit_type rem;
+    bignum_divide_unsigned_medium_raw(x, d, &q, &rem, q_neg);
+    *s1 = bignum_maybe_to_fixnum(q);
+    *s0 = bignum_digit_to_integer(this, rem, r_neg);
+    return;
+  }
   bignum* q, *r;
   bignum_divide(x, y, &q, &r);
   *s1 = bignum_maybe_to_fixnum(q);
@@ -214,23 +246,7 @@ void factor_vm::primitive_bignum_mod() {
       return;
     }
     bignum_digit_type rem = bignum_mod_digit(x, d);
-    if (rem == 0) {
-      ctx->replace(tag_fixnum(0));
-      return;
-    }
-    if (BIGNUM_NEGATIVE_P(x)) {
-      if (rem <= -fixnum_min) {
-        ctx->replace(tag_fixnum(-rem));
-        return;
-      }
-      ctx->replace(tag<bignum>(bignum_digit_to_bignum(rem, 1)));
-      return;
-    }
-    if (rem <= fixnum_max) {
-      ctx->replace(tag_fixnum(rem));
-      return;
-    }
-    ctx->replace(tag<bignum>(bignum_digit_to_bignum(rem, 0)));
+    ctx->replace(bignum_digit_to_integer(this, rem, BIGNUM_NEGATIVE_P(x)));
     return;
   }
   cell val = bignum_maybe_to_fixnum(bignum_remainder(x, y));
@@ -262,16 +278,8 @@ void factor_vm::primitive_bignum_gcd() {
       }
       b = (a == 1) ? 0 : (cell)bignum_mod_digit(x, (bignum_digit_type)a);
     }
-    while (b != 0) {
-      cell t = b;
-      b = a % b;
-      a = t;
-    }
-    if (a <= (cell)fixnum_max) {
-      ctx->replace(tag_fixnum((fixnum)a));
-      return;
-    }
-    ctx->replace(tag<bignum>(bignum_digit_to_bignum((bignum_digit_type)a, 0)));
+    a = gcd_cell(a, b);
+    ctx->replace(bignum_digit_to_integer(this, (bignum_digit_type)a, 0));
     return;
   }
   ctx->replace(bignum_maybe_to_fixnum(bignum_gcd(x, y)));

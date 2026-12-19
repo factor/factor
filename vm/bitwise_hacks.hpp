@@ -80,4 +80,13 @@ inline bool bitmap_p(uint8_t* bitmap, cell index) {
   return (bitmap[byte] & (1 << bit)) != 0;
 }
 
+inline cell gcd_cell(cell u, cell v) {
+  while (v != 0) {
+    cell t = v;
+    v = u % v;
+    u = t;
+  }
+  return u;
+}
+
 }

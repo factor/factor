@@ -89,16 +89,6 @@ typedef __uint128_t bignum_utwodigit_type;
 #define BIGNUM_DIGITS_FOR(type) \
   (BIGNUM_BITS_TO_DIGITS((sizeof(type)) * CHAR_BIT))
 
-#ifndef BIGNUM_DISABLE_ASSERTION_CHECKS
-
-#define BIGNUM_ASSERT(expression) \
-  do {                            \
-    if (!(expression))            \
-      BIGNUM_EXCEPTION();         \
-  } while (0)
-
-#else
-#define BIGNUM_ASSERT(expression) ((void)0)
-#endif // not BIGNUM_DISABLE_ASSERTION_CHECKS
+#define BIGNUM_ASSERT(expression) FACTOR_ASSERT(expression)
 
 }

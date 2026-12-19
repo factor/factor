@@ -54,6 +54,8 @@ namespace factor {
 // Exports
 
 int factor_vm::bignum_equal_p(bignum* x, bignum* y) {
+  if (x == y)
+    return 1;
   return ((BIGNUM_ZERO_P(x))
               ? (BIGNUM_ZERO_P(y))
               : ((!(BIGNUM_ZERO_P(y))) &&
@@ -63,6 +65,8 @@ int factor_vm::bignum_equal_p(bignum* x, bignum* y) {
 }
 
 enum bignum_comparison factor_vm::bignum_compare(bignum* x, bignum* y) {
+  if (x == y)
+    return BIGNUM_COMPARISON_EQUAL;
   return ((BIGNUM_ZERO_P(x)) ? ((BIGNUM_ZERO_P(y)) ? BIGNUM_COMPARISON_EQUAL
                                                    : (BIGNUM_NEGATIVE_P(y))
                                     ? BIGNUM_COMPARISON_GREATER
@@ -173,46 +177,61 @@ static inline bignum_length_type effective_len(const bignum_digit_type* x,
   return n;
 }
 
-static void schoolbook_mul_digits(const bignum_digit_type* x,
+static void schoolbook_mul_digits(const bignum_digit_type* FACTOR_RESTRICT x,
                                   bignum_length_type nx,
-                                  const bignum_digit_type* y,
+                                  const bignum_digit_type* FACTOR_RESTRICT y,
                                   bignum_length_type ny,
-                                  bignum_digit_type* r) {
-  for (bignum_length_type i = 0; i < nx; i++) {
-    bignum_twodigit_type xi = x[i];
-    if (xi == 0)
-      continue;
-    bignum_twodigit_type carry = 0;
-    bignum_digit_type* pr = r + i;
+                                  bignum_digit_type* FACTOR_RESTRICT r) {
+  // First outer pass writes r[0..ny] directly so callers need not pre-zero r.
+  bignum_utwodigit_type x0 = (cell)x[0];
+  if (x0 == 0) {
+    memset(r, 0, (size_t)(ny + 1) * sizeof(bignum_digit_type));
+  } else {
+    bignum_utwodigit_type carry = 0;
     for (bignum_length_type j = 0; j < ny; j++) {
-      carry += (bignum_twodigit_type)pr[j] + xi * y[j];
+      carry += x0 * (cell)y[j];
+      r[j] = (bignum_digit_type)(carry & BIGNUM_DIGIT_MASK);
+      carry >>= BIGNUM_DIGIT_LENGTH;
+    }
+    r[ny] = (bignum_digit_type)carry;
+  }
+  for (bignum_length_type i = 1; i < nx; i++) {
+    bignum_utwodigit_type xi = (cell)x[i];
+    bignum_digit_type* FACTOR_RESTRICT pr = r + i;
+    if (xi == 0) {
+      pr[ny] = 0;
+      continue;
+    }
+    bignum_utwodigit_type carry = 0;
+    for (bignum_length_type j = 0; j < ny; j++) {
+      carry += (cell)pr[j] + xi * (cell)y[j];
       pr[j] = (bignum_digit_type)(carry & BIGNUM_DIGIT_MASK);
       carry >>= BIGNUM_DIGIT_LENGTH;
     }
-    pr[ny] += (bignum_digit_type)carry;
+    pr[ny] = (bignum_digit_type)carry;
   }
 }
 
-static void schoolbook_square_digits(const bignum_digit_type* x,
+static void schoolbook_square_digits(const bignum_digit_type* FACTOR_RESTRICT x,
                                      bignum_length_type n,
-                                     bignum_digit_type* z) {
+                                     bignum_digit_type* FACTOR_RESTRICT z) {
   for (bignum_length_type i = 0; i < n; i++) {
-    bignum_twodigit_type f = x[i];
+    bignum_utwodigit_type f = (cell)x[i];
     if (f == 0)
       continue;
-    bignum_digit_type* pz = z + (i << 1);
-    bignum_twodigit_type carry = (bignum_twodigit_type)*pz + f * f;
+    bignum_digit_type* FACTOR_RESTRICT pz = z + (i << 1);
+    bignum_utwodigit_type carry = (cell)*pz + f * f;
     *pz++ = (bignum_digit_type)(carry & BIGNUM_DIGIT_MASK);
     carry >>= BIGNUM_DIGIT_LENGTH;
 
     f <<= 1;
     for (bignum_length_type j = i + 1; j < n; j++) {
-      carry += (bignum_twodigit_type)*pz + (bignum_twodigit_type)x[j] * f;
+      carry += (cell)*pz + (bignum_utwodigit_type)(cell)x[j] * f;
       *pz++ = (bignum_digit_type)(carry & BIGNUM_DIGIT_MASK);
       carry >>= BIGNUM_DIGIT_LENGTH;
     }
     if (carry) {
-      carry += (bignum_twodigit_type)*pz;
+      carry += (cell)*pz;
       *pz++ = (bignum_digit_type)(carry & BIGNUM_DIGIT_MASK);
       carry >>= BIGNUM_DIGIT_LENGTH;
     }
@@ -221,11 +240,11 @@ static void schoolbook_square_digits(const bignum_digit_type* x,
   }
 }
 
-static bignum_digit_type add_digits(const bignum_digit_type* a,
+static bignum_digit_type add_digits(const bignum_digit_type* FACTOR_RESTRICT a,
                                     bignum_length_type na,
-                                    const bignum_digit_type* b,
+                                    const bignum_digit_type* FACTOR_RESTRICT b,
                                     bignum_length_type nb,
-                                    bignum_digit_type* out) {
+                                    bignum_digit_type* FACTOR_RESTRICT out) {
   // Requires na >= nb.
   cell carry = 0;
   bignum_length_type i = 0;
@@ -242,8 +261,9 @@ static bignum_digit_type add_digits(const bignum_digit_type* a,
   return (bignum_digit_type)carry;
 }
 
-static void add_into_digits(bignum_digit_type* dst, bignum_length_type ndst,
-                            const bignum_digit_type* src,
+static void add_into_digits(bignum_digit_type* FACTOR_RESTRICT dst,
+                            bignum_length_type ndst,
+                            const bignum_digit_type* FACTOR_RESTRICT src,
                             bignum_length_type nsrc, bignum_length_type shift) {
   cell carry = 0;
   bignum_length_type i = 0;
@@ -261,30 +281,21 @@ static void add_into_digits(bignum_digit_type* dst, bignum_length_type ndst,
   }
 }
 
-static void sub_from_digits(bignum_digit_type* dst, bignum_length_type ndst,
-                            const bignum_digit_type* src,
+static void sub_from_digits(bignum_digit_type* FACTOR_RESTRICT dst,
+                            bignum_length_type ndst,
+                            const bignum_digit_type* FACTOR_RESTRICT src,
                             bignum_length_type nsrc) {
-  bignum_digit_type borrow = 0;
+  cell borrow = 0;
   bignum_length_type i = 0;
   for (; i < nsrc; i++) {
-    bignum_digit_type diff = dst[i] - src[i] - borrow;
-    if (diff < 0) {
-      dst[i] = diff + BIGNUM_RADIX;
-      borrow = 1;
-    } else {
-      dst[i] = diff;
-      borrow = 0;
-    }
+    cell diff = (cell)dst[i] - (cell)src[i] - borrow;
+    dst[i] = (bignum_digit_type)(diff & BIGNUM_DIGIT_MASK);
+    borrow = diff >> (WORD_SIZE - 1);
   }
   while (borrow && i < ndst) {
-    bignum_digit_type diff = dst[i] - borrow;
-    if (diff < 0) {
-      dst[i] = diff + BIGNUM_RADIX;
-      borrow = 1;
-    } else {
-      dst[i] = diff;
-      borrow = 0;
-    }
+    cell diff = (cell)dst[i] - borrow;
+    dst[i] = (bignum_digit_type)(diff & BIGNUM_DIGIT_MASK);
+    borrow = diff >> (WORD_SIZE - 1);
     i++;
   }
 }
@@ -302,36 +313,25 @@ static int cmp_digits(const bignum_digit_type* a, bignum_length_type na,
   return 0;
 }
 
-static bignum_length_type abs_diff_digits(const bignum_digit_type* a,
-                                          bignum_length_type na,
-                                          const bignum_digit_type* b,
-                                          bignum_length_type nb,
-                                          bignum_digit_type* out) {
+static bignum_length_type abs_diff_digits(
+    const bignum_digit_type* a, bignum_length_type na,
+    const bignum_digit_type* b, bignum_length_type nb,
+    bignum_digit_type* FACTOR_RESTRICT out) {
   if (cmp_digits(a, na, b, nb) < 0) {
     std::swap(a, b);
     std::swap(na, nb);
   }
-  bignum_digit_type borrow = 0;
+  cell borrow = 0;
   bignum_length_type i = 0;
   for (; i < nb; i++) {
-    bignum_digit_type diff = a[i] - b[i] - borrow;
-    if (diff < 0) {
-      out[i] = diff + BIGNUM_RADIX;
-      borrow = 1;
-    } else {
-      out[i] = diff;
-      borrow = 0;
-    }
+    cell diff = (cell)a[i] - (cell)b[i] - borrow;
+    out[i] = (bignum_digit_type)(diff & BIGNUM_DIGIT_MASK);
+    borrow = diff >> (WORD_SIZE - 1);
   }
   for (; i < na; i++) {
-    bignum_digit_type diff = a[i] - borrow;
-    if (diff < 0) {
-      out[i] = diff + BIGNUM_RADIX;
-      borrow = 1;
-    } else {
-      out[i] = diff;
-      borrow = 0;
-    }
+    cell diff = (cell)a[i] - borrow;
+    out[i] = (bignum_digit_type)(diff & BIGNUM_DIGIT_MASK);
+    borrow = diff >> (WORD_SIZE - 1);
   }
   return effective_len(out, na);
 }
@@ -468,16 +468,15 @@ static void karatsuba_square_digits(const bignum_digit_type* x,
 
 // Allocates memory
 bignum* factor_vm::bignum_square(bignum* x_) {
-  data_root<bignum> x(x_, this);
-
-  bignum_length_type length = (BIGNUM_LENGTH(x));
+  bignum_length_type length = BIGNUM_LENGTH(x_);
   if (length == 0)
     return BIGNUM_ZERO();
   if (length == 1) {
-    bignum_digit_type d = BIGNUM_REF(x, 0);
+    bignum_digit_type d = BIGNUM_REF(x_, 0);
     if (d == 1)
       return BIGNUM_ONE(0);
-    bignum_utwodigit_type prod = (bignum_utwodigit_type)d * (bignum_utwodigit_type)d;
+    bignum_utwodigit_type prod =
+        (bignum_utwodigit_type)(cell)d * (bignum_utwodigit_type)(cell)d;
     bignum_digit_type hi = (bignum_digit_type)(prod >> BIGNUM_DIGIT_LENGTH);
     bignum* z = allot_bignum(hi ? 2 : 1, 0);
     BIGNUM_REF(z, 0) = (bignum_digit_type)(prod & BIGNUM_DIGIT_MASK);
@@ -485,7 +484,8 @@ bignum* factor_vm::bignum_square(bignum* x_) {
       BIGNUM_REF(z, 1) = hi;
     return z;
   }
-  bignum* z = (allot_bignum_zeroed((length + length), 0));
+  data_root<bignum> x(x_, this);
+  bignum* z = allot_bignum_zeroed(length + length, 0);
 
   bignum_digit_type* scan_z = BIGNUM_START_PTR(z);
   bignum_digit_type* scan_x = BIGNUM_START_PTR(x);
@@ -901,11 +901,13 @@ bignum* factor_vm::double_to_bignum(double x) {
 // Comparisons
 
 int factor_vm::bignum_equal_p_unsigned(bignum* x, bignum* y) {
-  bignum_length_type length = (BIGNUM_LENGTH(x));
-  if (length != (BIGNUM_LENGTH(y)))
-    return (0);
+  bignum_length_type length = BIGNUM_LENGTH(x);
+  if (length != BIGNUM_LENGTH(y))
+    return 0;
   if (length == 0)
-    return (1);
+    return 1;
+  if (length == 1)
+    return BIGNUM_REF(x, 0) == BIGNUM_REF(y, 0);
   return memcmp(BIGNUM_START_PTR(x), BIGNUM_START_PTR(y),
                 (size_t)length * sizeof(bignum_digit_type)) == 0
              ? 1
@@ -999,21 +1001,20 @@ bignum* factor_vm::bignum_add_unsigned(bignum* x_, bignum* y_, int negative_p) {
 
 // Allocates memory
 bignum* factor_vm::bignum_subtract_unsigned(bignum* x_, bignum* y_) {
-  data_root<bignum> x(x_, this);
-  data_root<bignum> y(y_, this);
-
   int negative_p = 0;
-  switch (bignum_compare_unsigned(x.untagged(), y.untagged())) {
+  switch (bignum_compare_unsigned(x_, y_)) {
     case BIGNUM_COMPARISON_EQUAL:
       return BIGNUM_ZERO();
     case BIGNUM_COMPARISON_LESS:
-      swap(x, y);
+      std::swap(x_, y_);
       negative_p = 1;
       break;
     case BIGNUM_COMPARISON_GREATER:
       negative_p = 0;
       break;
   }
+  data_root<bignum> x(x_, this);
+  data_root<bignum> y(y_, this);
   bignum_length_type x_length = BIGNUM_LENGTH(x);
   bignum_length_type y_length = BIGNUM_LENGTH(y);
 
@@ -1068,28 +1069,32 @@ bignum* factor_vm::bignum_multiply_unsigned(bignum* x_, bignum* y_,
   bignum_length_type x_length = BIGNUM_LENGTH(x);
   bignum_length_type y_length = BIGNUM_LENGTH(y);
 
-  bignum* r = (allot_bignum_zeroed((x_length + y_length), negative_p));
-
 #ifdef BIGNUM_HAVE_TWODIGIT
+  if (y_length < KARATSUBA_THRESHOLD) {
+    bignum* r = allot_bignum(x_length + y_length, negative_p);
+    schoolbook_mul_digits(BIGNUM_START_PTR(x), x_length, BIGNUM_START_PTR(y),
+                          y_length, BIGNUM_START_PTR(r));
+    return bignum_trim(r);
+  }
+  bignum* r = allot_bignum_zeroed(x_length + y_length, negative_p);
   const bignum_digit_type* xp = BIGNUM_START_PTR(x);
   const bignum_digit_type* yp = BIGNUM_START_PTR(y);
   bignum_digit_type* rp = BIGNUM_START_PTR(r);
-  if (y_length < KARATSUBA_THRESHOLD) {
-    schoolbook_mul_digits(xp, x_length, yp, y_length, rp);
+  bignum_length_type scratch_len =
+      x_length >= 2 * y_length
+          ? 2 * y_length + karatsuba_scratch_size(y_length)
+          : karatsuba_scratch_size(x_length);
+  bignum_digit_type stack_scratch[1536];
+  if (scratch_len <= (bignum_length_type)(sizeof(stack_scratch) / sizeof(stack_scratch[0]))) {
+    karatsuba_mul_digits(xp, x_length, yp, y_length, rp, stack_scratch);
   } else {
-    bignum_length_type scratch_len =
-        karatsuba_scratch_size(std::max(x_length, y_length));
-    bignum_digit_type stack_scratch[1536];
-    if (scratch_len <= (bignum_length_type)(sizeof(stack_scratch) / sizeof(stack_scratch[0]))) {
-      karatsuba_mul_digits(xp, x_length, yp, y_length, rp, stack_scratch);
-    } else {
-      std::unique_ptr<bignum_digit_type[]> heap_scratch(
-          new bignum_digit_type[scratch_len]);
-      karatsuba_mul_digits(xp, x_length, yp, y_length, rp, heap_scratch.get());
-    }
+    std::unique_ptr<bignum_digit_type[]> heap_scratch(
+        new bignum_digit_type[scratch_len]);
+    karatsuba_mul_digits(xp, x_length, yp, y_length, rp, heap_scratch.get());
   }
   return bignum_trim(r);
 #else
+  bignum* r = (allot_bignum_zeroed((x_length + y_length), negative_p));
   {
     bignum_digit_type carry;
     bignum_digit_type y_digit_low;
@@ -1214,182 +1219,64 @@ void factor_vm::bignum_destructive_scale_up(bignum* bn,
 // volume 2, "Seminumerical Algorithms"
 // section 4.3.1, "Multiple-Precision Arithmetic".
 
-// Allocates memory
-void factor_vm::bignum_divide_unsigned_large_denominator(
-    bignum* numerator_, bignum* denominator_,
-    bignum** quotient, bignum** remainder,
-    int q_negative_p, int r_negative_p) {
-
-  data_root<bignum> numerator(numerator_, this);
-  data_root<bignum> denominator(denominator_, this);
-
-  bignum_length_type length_n = BIGNUM_LENGTH(numerator) + 1;
-  bignum_length_type length_d = BIGNUM_LENGTH(denominator);
-
-  data_root<bignum> u(allot_bignum(length_n, r_negative_p), this);
-
-  BIGNUM_ASSERT(length_d > 1);
-  bignum_digit_type v1 = BIGNUM_REF(denominator.untagged(), length_d - 1);
-  int shift = (BIGNUM_DIGIT_LENGTH - 1) - (int)log2((cell)v1);
-
-  data_root<bignum> q(false_object, this);
-  if (quotient != NULL) {
-    q.set_untagged(allot_bignum(length_n - length_d, q_negative_p));
+static inline void normalize_digits(const bignum_digit_type* FACTOR_RESTRICT src,
+                                    bignum_length_type src_len,
+                                    bignum_digit_type* FACTOR_RESTRICT dst,
+                                    bignum_length_type dst_len,
+                                    int shift_left) {
+  int shift_right = BIGNUM_DIGIT_LENGTH - shift_left;
+  cell mask = ((cell)1 << shift_right) - 1;
+  cell carry = 0;
+  for (bignum_length_type i = 0; i < src_len; i++) {
+    cell digit = (cell)src[i];
+    dst[i] = (bignum_digit_type)(((digit & mask) << shift_left) | carry);
+    carry = digit >> shift_right;
   }
-
-  if (shift == 0) {
-    bignum_destructive_copy(numerator.untagged(), u.untagged());
-    BIGNUM_REF(u.untagged(), length_n - 1) = 0;
-    bignum_divide_unsigned_normalized(u.untagged(), denominator.untagged(),
-                                      (quotient != NULL) ? q.untagged() : NULL);
-  } else {
-    bignum* v = allot_bignum(length_d, 0);
-    bignum_destructive_normalization(numerator.untagged(), u.untagged(), shift);
-    bignum_destructive_normalization(denominator.untagged(), v, shift);
-    bignum_divide_unsigned_normalized(u.untagged(), v,
-                                      (quotient != NULL) ? q.untagged() : NULL);
-    if (remainder != NULL)
-      bignum_destructive_unnormalization(u.untagged(), shift);
-  }
-
-  if (quotient != NULL)
-    q.set_untagged(bignum_trim(q.untagged()));
-  if (remainder != NULL)
-    u.set_untagged(bignum_trim(u.untagged()));
-
-  // Re-derive both pointers only after all trimming allocations have finished.
-  if (quotient != NULL)
-    *quotient = q.untagged();
-  if (remainder != NULL)
-    *remainder = u.untagged();
+  if (src_len < dst_len)
+    dst[src_len] = (bignum_digit_type)carry;
+  else
+    BIGNUM_ASSERT(carry == 0);
 }
 
-void factor_vm::bignum_divide_unsigned_normalized(bignum* u, bignum* v,
-                                                  bignum* q) {
-  bignum_length_type u_length = BIGNUM_LENGTH(u);
-  bignum_length_type v_length = BIGNUM_LENGTH(v);
-  bignum_digit_type* u_start = BIGNUM_START_PTR(u);
-  bignum_digit_type* u_scan = u_start + u_length;
-  bignum_digit_type* u_scan_limit = u_start + v_length;
-  bignum_digit_type* u_scan_start = u_scan - v_length;
-  bignum_digit_type* v_start = BIGNUM_START_PTR(v);
-  bignum_digit_type* v_end = v_start + v_length;
-  bignum_digit_type* q_scan =
-      (q != NULL) ? (BIGNUM_START_PTR(q) + BIGNUM_LENGTH(q)) : NULL;
-  bignum_digit_type v1 = v_end[-1];
-  bignum_digit_type v2 = v_end[-2];
-
-#if defined(FACTOR_64) && defined(BIGNUM_HAVE_TWODIGIT)
-  // v1 is normalized to BIGNUM_DIGIT_LENGTH (62 bits), so v1 << 2 has bit 63 set.
-  const uint64_t v1_norm = (uint64_t)v1 << 2;
-  const uint64_t v1_inv = invert_limb_64(v1_norm);
-  const bignum_utwodigit_type v2_128 = (uint64_t)v2;
-
-  while (u_scan_limit < u_scan) {
-    uint64_t uj = (uint64_t)(*--u_scan);
-    uint64_t uj1 = (uint64_t)u_scan[-1];
-    uint64_t uj2 = (uint64_t)u_scan[-2];
-
-    uint64_t guess;
-    uint64_t rhat;
-    if (uj != (uint64_t)v1) {
-      uint64_t r_norm;
-      guess = udiv_qrnnd_preinv(uj, uj1 << 2, v1_norm, v1_inv, &r_norm);
-      rhat = r_norm >> 2;
-    } else {
-      guess = (uint64_t)(BIGNUM_RADIX - 1);
-      rhat = uj1 + (uint64_t)v1;
-    }
-
-    while (rhat < (uint64_t)BIGNUM_RADIX) {
-      bignum_utwodigit_type prod = guess * v2_128;
-      bignum_utwodigit_type comparand =
-          ((bignum_utwodigit_type)rhat << BIGNUM_DIGIT_LENGTH) | uj2;
-      if (prod <= comparand)
-        break;
-      guess -= 1;
-      rhat += (uint64_t)v1;
-    }
-
-    bignum_digit_type qj =
-        bignum_divide_subtract(v_start, v_end, (bignum_digit_type)guess,
-                               --u_scan_start);
-    if (q_scan != NULL)
-      *--q_scan = qj;
+static inline void unnormalize_digits(bignum_digit_type* digits,
+                                      bignum_length_type len,
+                                      int shift_right) {
+  int shift_left = BIGNUM_DIGIT_LENGTH - shift_right;
+  cell mask = ((cell)1 << shift_right) - 1;
+  cell carry = 0;
+  for (bignum_length_type i = len; i > 0; i--) {
+    cell digit = (cell)digits[i - 1];
+    digits[i - 1] = (bignum_digit_type)((digit >> shift_right) | carry);
+    carry = (digit & mask) << shift_left;
   }
-#else
-  bignum_digit_type ph; // high half of double-digit product
-  bignum_digit_type pl; // low half of double-digit product
-  bignum_digit_type guess;
-  bignum_digit_type gh; // high half-digit of guess
-  bignum_digit_type ch; // high half of double-digit comparand
-  bignum_digit_type v2l = (HD_LOW(v2));
-  bignum_digit_type v2h = (HD_HIGH(v2));
-  bignum_digit_type cl; // low half of double-digit comparand
-#define gl ph           // low half-digit of guess
-#define uj pl
-#define qj ph
-  bignum_digit_type gm; // memory loc for reference parameter
-  while (u_scan_limit < u_scan) {
-    uj = (*--u_scan);
-    if (uj != v1) {
-      cl = (u_scan[-2]);
-      ch = (bignum_digit_divide(uj, (u_scan[-1]), v1, (&gm)));
-      guess = gm;
-    } else {
-      cl = (u_scan[-2]);
-      ch = ((u_scan[-1]) + v1);
-      guess = (BIGNUM_RADIX - 1);
-    }
-    while (1) {
-      gl = (HD_LOW(guess));
-      gh = (HD_HIGH(guess));
-      pl = (v2l * gl);
-      ph = ((v2l * gh) + (v2h * gl) + (HD_HIGH(pl)));
-      pl = (HD_CONS((HD_LOW(ph)), (HD_LOW(pl))));
-      ph = ((v2h * gh) + (HD_HIGH(ph)));
-      if ((ch > ph) || ((ch == ph) && (cl >= pl)))
-        break;
-      guess -= 1;
-      ch += v1;
-      if (ch >= BIGNUM_RADIX)
-        break;
-    }
-    qj = (bignum_divide_subtract(v_start, v_end, guess, (--u_scan_start)));
-    if (q != NULL)
-      (*--q_scan) = qj;
-  }
-#undef gl
-#undef uj
-#undef qj
-#endif
+  BIGNUM_ASSERT(carry == 0);
 }
 
-bignum_digit_type factor_vm::bignum_divide_subtract(
-    bignum_digit_type* v_start, bignum_digit_type* v_end,
-    bignum_digit_type guess, bignum_digit_type* u_start) {
+static inline bignum_digit_type divide_subtract_digits(
+    const bignum_digit_type* FACTOR_RESTRICT v_start,
+    const bignum_digit_type* v_end, bignum_digit_type guess,
+    bignum_digit_type* FACTOR_RESTRICT u_start) {
   if (guess == 0)
     return 0;
 
-  bignum_digit_type* v_scan = v_start;
+  const bignum_digit_type* v_scan = v_start;
   bignum_digit_type* u_scan = u_start;
 
 #if defined(FACTOR_64) && defined(BIGNUM_HAVE_TWODIGIT)
   uint64_t g = (uint64_t)guess;
-  bignum_digit_type borrow = 0;
+  uint64_t borrow = 0;
   while (v_scan < v_end) {
     bignum_utwodigit_type prod =
-        (bignum_utwodigit_type)(uint64_t)(*v_scan++) * g;
-    bignum_digit_type prod_low = (bignum_digit_type)(prod & BIGNUM_DIGIT_MASK);
-    bignum_digit_type prod_high = (bignum_digit_type)(prod >> BIGNUM_DIGIT_LENGTH);
-    bignum_digit_type diff = (*u_scan) - prod_low - borrow;
-    *u_scan++ = diff & BIGNUM_DIGIT_MASK;
-    // Arithmetic right shift by 62 gives 0, -1, or -2 for diff in [-2^63, 2^62).
-    borrow = prod_high - (diff >> BIGNUM_DIGIT_LENGTH);
+        (bignum_utwodigit_type)(uint64_t)(*v_scan++) * g + borrow;
+    uint64_t prod_low = (uint64_t)prod & (uint64_t)BIGNUM_DIGIT_MASK;
+    uint64_t prod_high = (uint64_t)(prod >> BIGNUM_DIGIT_LENGTH);
+    uint64_t diff = (uint64_t)(*u_scan) - prod_low;
+    *u_scan++ = (bignum_digit_type)(diff & (uint64_t)BIGNUM_DIGIT_MASK);
+    borrow = prod_high + (diff >> 63);
   }
   if (borrow == 0)
     return guess;
-  bignum_digit_type final_diff = (*u_scan) - borrow;
+  bignum_digit_type final_diff = (*u_scan) - (bignum_digit_type)borrow;
   if (final_diff >= 0) {
     *u_scan = final_diff;
     return guess;
@@ -1439,31 +1326,198 @@ bignum_digit_type factor_vm::bignum_divide_subtract(
   // Add v back in to bring it back down.
   v_scan = v_start;
   u_scan = u_start;
-  bignum_digit_type add_carry = 0;
+  cell add_carry = 0;
   while (v_scan < v_end) {
-    bignum_digit_type sum = (*v_scan++) + (*u_scan) + add_carry;
-    if (sum < BIGNUM_RADIX) {
-      *u_scan++ = sum;
-      add_carry = 0;
-    } else {
-      *u_scan++ = sum - BIGNUM_RADIX;
-      add_carry = 1;
-    }
+    cell sum = (cell)(*v_scan++) + (cell)(*u_scan) + add_carry;
+    *u_scan++ = (bignum_digit_type)(sum & BIGNUM_DIGIT_MASK);
+    add_carry = sum >> BIGNUM_DIGIT_LENGTH;
   }
-  if (add_carry == 1) {
-    bignum_digit_type sum = (*u_scan) + add_carry;
-    *u_scan = (sum < BIGNUM_RADIX) ? sum : (sum - BIGNUM_RADIX);
-  }
+  if (add_carry)
+    *u_scan = (bignum_digit_type)(((cell)(*u_scan) + 1) & BIGNUM_DIGIT_MASK);
   return guess - 1;
 }
 
-// Does not allocate memory. Computes |numerator| mod denominator for 1 < denominator < BIGNUM_RADIX.
-bignum_digit_type factor_vm::bignum_mod_digit(bignum* numerator,
-                                              bignum_digit_type denominator) {
-  bignum_length_type length_n = BIGNUM_LENGTH(numerator);
+static void divide_digits_normalized(factor_vm* vm,
+                                     bignum_digit_type* u_start,
+                                     bignum_length_type u_length,
+                                     const bignum_digit_type* v_start,
+                                     bignum_length_type v_length,
+                                     bignum_digit_type* q_start) {
+  (void)vm;
+  bignum_digit_type* u_scan = u_start + u_length;
+  bignum_digit_type* u_scan_limit = u_start + v_length;
+  bignum_digit_type* u_scan_start = u_scan - v_length;
+  const bignum_digit_type* v_end = v_start + v_length;
+  bignum_digit_type* q_scan =
+      (q_start != NULL) ? (q_start + (u_length - v_length)) : NULL;
+  bignum_digit_type v1 = v_end[-1];
+  bignum_digit_type v2 = v_end[-2];
+
+#if defined(FACTOR_64) && defined(BIGNUM_HAVE_TWODIGIT)
+  // v1 is normalized to BIGNUM_DIGIT_LENGTH (62 bits), so v1 << 2 has bit 63 set.
+  const uint64_t v1_norm = (uint64_t)v1 << 2;
+  const uint64_t v1_inv = invert_limb_64(v1_norm);
+  const bignum_utwodigit_type v2_128 = (uint64_t)v2;
+
+  while (u_scan_limit < u_scan) {
+    uint64_t uj = (uint64_t)(*--u_scan);
+    uint64_t uj1 = (uint64_t)u_scan[-1];
+    uint64_t uj2 = (uint64_t)u_scan[-2];
+
+    uint64_t guess;
+    uint64_t rhat;
+    if (uj != (uint64_t)v1) {
+      uint64_t r_norm;
+      guess = udiv_qrnnd_preinv(uj, uj1 << 2, v1_norm, v1_inv, &r_norm);
+      rhat = r_norm >> 2;
+    } else {
+      guess = (uint64_t)(BIGNUM_RADIX - 1);
+      rhat = uj1 + (uint64_t)v1;
+    }
+
+    while (rhat < (uint64_t)BIGNUM_RADIX) {
+      bignum_utwodigit_type prod = guess * v2_128;
+      bignum_utwodigit_type comparand =
+          ((bignum_utwodigit_type)rhat << BIGNUM_DIGIT_LENGTH) | uj2;
+      if (prod <= comparand)
+        break;
+      guess -= 1;
+      rhat += (uint64_t)v1;
+    }
+
+    bignum_digit_type qj =
+        divide_subtract_digits(v_start, v_end, (bignum_digit_type)guess,
+                               --u_scan_start);
+    if (q_scan != NULL)
+      *--q_scan = qj;
+  }
+#else
+  bignum_digit_type ph; // high half of double-digit product
+  bignum_digit_type pl; // low half of double-digit product
+  bignum_digit_type guess;
+  bignum_digit_type gh; // high half-digit of guess
+  bignum_digit_type ch; // high half of double-digit comparand
+  bignum_digit_type v2l = (HD_LOW(v2));
+  bignum_digit_type v2h = (HD_HIGH(v2));
+  bignum_digit_type cl; // low half of double-digit comparand
+#define gl ph           // low half-digit of guess
+#define uj pl
+#define qj ph
+  bignum_digit_type gm; // memory loc for reference parameter
+  while (u_scan_limit < u_scan) {
+    uj = (*--u_scan);
+    if (uj != v1) {
+      cl = (u_scan[-2]);
+      ch = (vm->bignum_digit_divide(uj, (u_scan[-1]), v1, (&gm)));
+      guess = gm;
+    } else {
+      cl = (u_scan[-2]);
+      ch = ((u_scan[-1]) + v1);
+      guess = (BIGNUM_RADIX - 1);
+    }
+    while (1) {
+      gl = (HD_LOW(guess));
+      gh = (HD_HIGH(guess));
+      pl = (v2l * gl);
+      ph = ((v2l * gh) + (v2h * gl) + (HD_HIGH(pl)));
+      pl = (HD_CONS((HD_LOW(ph)), (HD_LOW(pl))));
+      ph = ((v2h * gh) + (HD_HIGH(ph)));
+      if ((ch > ph) || ((ch == ph) && (cl >= pl)))
+        break;
+      guess -= 1;
+      ch += v1;
+      if (ch >= BIGNUM_RADIX)
+        break;
+    }
+    qj = divide_subtract_digits(v_start, v_end, guess, --u_scan_start);
+    if (q_scan != NULL)
+      *--q_scan = qj;
+  }
+#undef gl
+#undef uj
+#undef qj
+#endif
+}
+
+// Allocates memory
+void factor_vm::bignum_divide_unsigned_large_denominator(
+    bignum* numerator_, bignum* denominator_,
+    bignum** quotient, bignum** remainder,
+    int q_negative_p, int r_negative_p) {
+
+  data_root<bignum> numerator(numerator_, this);
+  data_root<bignum> denominator(denominator_, this);
+
+  bignum_length_type orig_n = BIGNUM_LENGTH(numerator);
+  bignum_length_type length_n = orig_n + 1;
+  bignum_length_type length_d = BIGNUM_LENGTH(denominator);
+
+  BIGNUM_ASSERT(length_d > 1);
+  bignum_digit_type v1 = BIGNUM_REF(denominator.untagged(), length_d - 1);
+  int shift = (BIGNUM_DIGIT_LENGTH - 1) - (int)log2((cell)v1);
+
+  // Allocate only the Factor outputs requested; keep temporary u/v off the GC heap.
+  data_root<bignum> u_bn(false_object, this);
+  data_root<bignum> q(false_object, this);
+  if (remainder != NULL)
+    u_bn.set_untagged(allot_bignum(length_n, r_negative_p));
+  if (quotient != NULL)
+    q.set_untagged(allot_bignum(length_n - length_d, q_negative_p));
+
+  bignum_digit_type u_stack[257];
+  std::vector<bignum_digit_type> u_heap;
+  bignum_digit_type* u_ptr;
+  if (remainder != NULL) {
+    u_ptr = BIGNUM_START_PTR(u_bn.untagged());
+  } else if (length_n <= 257) {
+    u_ptr = u_stack;
+  } else {
+    u_heap.resize((size_t)length_n);
+    u_ptr = u_heap.data();
+  }
+
+  const bignum_digit_type* n_ptr = BIGNUM_START_PTR(numerator.untagged());
+  const bignum_digit_type* d_ptr = BIGNUM_START_PTR(denominator.untagged());
+  bignum_digit_type* q_ptr =
+      (quotient != NULL) ? BIGNUM_START_PTR(q.untagged()) : NULL;
+
+  if (shift == 0) {
+    memcpy(u_ptr, n_ptr, (size_t)orig_n * sizeof(bignum_digit_type));
+    u_ptr[orig_n] = 0;
+    divide_digits_normalized(this, u_ptr, length_n, d_ptr, length_d, q_ptr);
+  } else {
+    bignum_digit_type v_stack[256];
+    std::vector<bignum_digit_type> v_heap;
+    bignum_digit_type* v_ptr = v_stack;
+    if (length_d > 256) {
+      v_heap.resize((size_t)length_d);
+      v_ptr = v_heap.data();
+    }
+    normalize_digits(n_ptr, orig_n, u_ptr, length_n, shift);
+    normalize_digits(d_ptr, length_d, v_ptr, length_d, shift);
+    divide_digits_normalized(this, u_ptr, length_n, v_ptr, length_d, q_ptr);
+    if (remainder != NULL)
+      unnormalize_digits(u_ptr, length_d, shift);
+  }
+
+  if (quotient != NULL)
+    q.set_untagged(bignum_trim(q.untagged()));
+  if (remainder != NULL)
+    u_bn.set_untagged(bignum_trim(u_bn.untagged()));
+
+  // Re-derive both pointers only after all trimming allocations have finished.
+  if (quotient != NULL)
+    *quotient = q.untagged();
+  if (remainder != NULL)
+    *remainder = u_bn.untagged();
+}
+
+// Does not allocate memory. Computes |n_digits[0..length_n)| mod denominator for 1 < denominator < BIGNUM_RADIX.
+static bignum_digit_type mod_digits_by_digit(const bignum_digit_type* n_digits,
+                                             bignum_length_type length_n,
+                                             bignum_digit_type denominator) {
   if (length_n == 0 || denominator == 1)
     return 0;
-  const bignum_digit_type* n_digits = BIGNUM_START_PTR(numerator);
   if (length_n == 1)
     return (bignum_digit_type)((cell)n_digits[0] % (cell)denominator);
   if (((cell)denominator & ((cell)denominator - 1)) == 0)
@@ -1477,7 +1531,10 @@ bignum_digit_type factor_vm::bignum_mod_digit(bignum* numerator,
   const int lshift_rem = shift - 2;
 
   uint64_t rem = 0;
-  for (bignum_length_type i = length_n; i > 0; i--) {
+  bignum_length_type i = length_n;
+  if ((uint64_t)n_digits[i - 1] < (uint64_t)denominator)
+    rem = (uint64_t)n_digits[--i];
+  for (; i > 0; i--) {
     uint64_t digit = (uint64_t)n_digits[i - 1];
     uint64_t u1 = (rem << lshift_rem) | (digit >> rshift_digit);
     uint64_t u0 = digit << shift;
@@ -1490,56 +1547,67 @@ bignum_digit_type factor_vm::bignum_mod_digit(bignum* numerator,
   // 32-bit: DIGIT_LENGTH == 30, so (rem << 30) | digit fits in uint64_t.
   uint64_t rem = 0;
   uint64_t d = (uint64_t)denominator;
-  for (bignum_length_type i = length_n; i > 0; i--) {
+  bignum_length_type i = length_n;
+  if ((uint64_t)n_digits[i - 1] < d)
+    rem = (uint64_t)n_digits[--i];
+  for (; i > 0; i--) {
     uint64_t combined = (rem << BIGNUM_DIGIT_LENGTH) | (uint64_t)n_digits[i - 1];
     rem = combined % d;
   }
   return (bignum_digit_type)rem;
 #else
-  if (denominator < BIGNUM_RADIX_ROOT) {
-    bignum_digit_type r = 0;
-    for (bignum_length_type i = length_n; i > 0; i--) {
-      bignum_digit_type digit = n_digits[i - 1];
-      r = (HD_CONS(r, HD_HIGH(digit))) % denominator;
-      r = (HD_CONS(r, HD_LOW(digit))) % denominator;
-    }
-    return r;
+  bignum_digit_type r = 0;
+  for (bignum_length_type i = length_n; i > 0; i--) {
+    bignum_digit_type digit = n_digits[i - 1];
+    r = (HD_CONS(r, HD_HIGH(digit))) % denominator;
+    r = (HD_CONS(r, HD_LOW(digit))) % denominator;
   }
-  bignum* rem_bn;
-  bignum_divide_unsigned_medium_denominator(numerator, denominator, NULL,
-                                            &rem_bn, 0, 0);
-  return BIGNUM_ZERO_P(rem_bn) ? 0 : BIGNUM_REF(rem_bn, 0);
+  return r;
 #endif
 }
 
-// Allocates memory
-void factor_vm::bignum_divide_unsigned_medium_denominator(
-    bignum* numerator_, bignum_digit_type denominator, bignum** quotient,
-    bignum** remainder, int q_negative_p, int r_negative_p) {
-
-  data_root<bignum> numerator(numerator_, this);
+// Does not allocate memory. Computes |numerator| mod denominator for 1 < denominator < BIGNUM_RADIX.
+bignum_digit_type factor_vm::bignum_mod_digit(bignum* numerator,
+                                              bignum_digit_type denominator) {
   bignum_length_type length_n = BIGNUM_LENGTH(numerator);
+  if (length_n == 0 || denominator == 1)
+    return 0;
+#if !defined(BIGNUM_HAVE_TWODIGIT)
+  if (denominator >= BIGNUM_RADIX_ROOT) {
+    bignum* rem_bn;
+    bignum_divide_unsigned_medium_denominator(numerator, denominator, NULL,
+                                              &rem_bn, 0, 0);
+    return BIGNUM_ZERO_P(rem_bn) ? 0 : BIGNUM_REF(rem_bn, 0);
+  }
+#endif
+  return mod_digits_by_digit(BIGNUM_START_PTR(numerator), length_n, denominator);
+}
+
+// Allocates memory (only for quotient when quotient != NULL).
+void factor_vm::bignum_divide_unsigned_medium_raw(
+    bignum* numerator_, bignum_digit_type denominator, bignum** quotient,
+    bignum_digit_type* rem_out, int q_negative_p) {
+
+  bignum_length_type length_n = BIGNUM_LENGTH(numerator_);
 
   if (length_n == 1) {
-    cell n0 = (cell)BIGNUM_REF(numerator, 0);
+    cell n0 = (cell)BIGNUM_REF(numerator_, 0);
     cell d = (cell)denominator;
-    data_root<bignum> q(false_object, this);
+    if (rem_out != NULL)
+      *rem_out = (bignum_digit_type)(n0 % d);
     if (quotient != NULL)
-      q.set_untagged(bignum_digit_to_bignum((bignum_digit_type)(n0 / d), q_negative_p));
-    if (remainder != NULL)
-      *remainder = bignum_digit_to_bignum((bignum_digit_type)(n0 % d), r_negative_p);
-    if (quotient != NULL)
-      *quotient = q.untagged();
+      *quotient = bignum_digit_to_bignum((bignum_digit_type)(n0 / d), q_negative_p);
     return;
   }
 
   // Power-of-two divisor fast path: right shift + bitmask, zero divisions.
   if (((cell)denominator & ((cell)denominator - 1)) == 0) {
     int k = (int)log2((cell)denominator);
-    bignum_digit_type rem_val =
-        (bignum_digit_type)((cell)BIGNUM_REF(numerator, 0) & ((cell)denominator - 1));
-    data_root<bignum> q(false_object, this);
+    if (rem_out != NULL)
+      *rem_out = (bignum_digit_type)((cell)BIGNUM_REF(numerator_, 0) &
+                                     ((cell)denominator - 1));
     if (quotient != NULL) {
+      data_root<bignum> numerator(numerator_, this);
       bignum_digit_type top = BIGNUM_REF(numerator, length_n - 1) >> k;
       bignum_length_type q_len = top ? length_n : length_n - 1;
       bignum* qb = allot_bignum(q_len, q_negative_p);
@@ -1553,23 +1621,18 @@ void factor_vm::bignum_divide_unsigned_medium_denominator(
       }
       if (top)
         dst[length_n - 1] = top;
-      q.set_untagged(qb);
+      *quotient = qb;
     }
-    if (remainder != NULL)
-      *remainder = bignum_digit_to_bignum(rem_val, r_negative_p);
-    if (quotient != NULL)
-      *quotient = q.untagged();
+    return;
+  }
+
+  if (quotient == NULL) {
+    if (rem_out != NULL)
+      *rem_out = bignum_mod_digit(numerator_, denominator);
     return;
   }
 
 #if defined(FACTOR_64) && defined(BIGNUM_HAVE_TWODIGIT)
-  if (quotient == NULL) {
-    if (remainder != NULL)
-      *remainder = bignum_digit_to_bignum(
-          bignum_mod_digit(numerator.untagged(), denominator), r_negative_p);
-    return;
-  }
-
   // Single-pass Möller–Granlund precomputed reciprocal division:
   // works for every 2 <= denominator < BIGNUM_RADIX with zero hardware divs.
   const int shift = 63 - (int)log2((cell)denominator);
@@ -1578,11 +1641,15 @@ void factor_vm::bignum_divide_unsigned_medium_denominator(
   const int rshift_digit = 64 - shift;
   const int lshift_rem = shift - 2;
 
-  data_root<bignum> q(allot_bignum(length_n, q_negative_p), this);
+  bool skip_top = (uint64_t)BIGNUM_REF(numerator_, length_n - 1) < (uint64_t)denominator;
+  bignum_length_type q_len = skip_top ? length_n - 1 : length_n;
+
+  data_root<bignum> numerator(numerator_, this);
+  bignum* q = allot_bignum(q_len, q_negative_p);
   const bignum_digit_type* n_digits = BIGNUM_START_PTR(numerator.untagged());
-  bignum_digit_type* q_digits = BIGNUM_START_PTR(q.untagged());
-  uint64_t rem = 0;
-  for (bignum_length_type i = length_n; i > 0; i--) {
+  bignum_digit_type* q_digits = BIGNUM_START_PTR(q);
+  uint64_t rem = skip_top ? (uint64_t)n_digits[length_n - 1] : 0;
+  for (bignum_length_type i = q_len; i > 0; i--) {
     uint64_t digit = (uint64_t)n_digits[i - 1];
     uint64_t u1 = (rem << lshift_rem) | (digit >> rshift_digit);
     uint64_t u0 = digit << shift;
@@ -1591,12 +1658,11 @@ void factor_vm::bignum_divide_unsigned_medium_denominator(
         (bignum_digit_type)udiv_qrnnd_preinv(u1, u0, d_norm, d_inv, &r_norm);
     rem = r_norm >> shift;
   }
-  q.set_untagged(bignum_trim(q.untagged()));
-
-  if (remainder != NULL)
-    *remainder = bignum_digit_to_bignum((bignum_digit_type)rem, r_negative_p);
-  *quotient = q.untagged();
+  if (rem_out != NULL)
+    *rem_out = (bignum_digit_type)rem;
+  *quotient = bignum_trim(q);
 #else
+  data_root<bignum> numerator(numerator_, this);
   int shift = 0;
   // Because `bignum_digit_divide' requires a normalized denominator.
   while (denominator < (BIGNUM_RADIX / 2)) {
@@ -1605,75 +1671,50 @@ void factor_vm::bignum_divide_unsigned_medium_denominator(
   }
 
   bignum_length_type length_q = (shift == 0) ? length_n : length_n + 1;
-  data_root<bignum> q(allot_bignum(length_q, q_negative_p), this);
+  bignum* q = allot_bignum(length_q, q_negative_p);
   if (shift == 0) {
-    bignum_destructive_copy(numerator.untagged(), q.untagged());
+    bignum_destructive_copy(numerator.untagged(), q);
   } else {
-    bignum_destructive_normalization(numerator.untagged(), q.untagged(), shift);
+    normalize_digits(BIGNUM_START_PTR(numerator.untagged()), length_n,
+                     BIGNUM_START_PTR(q), length_q, shift);
   }
-  {
-    bignum_digit_type r = 0;
-    bignum_digit_type* start = (BIGNUM_START_PTR(q));
-    bignum_digit_type* scan = (start + length_q);
-    bignum_digit_type qj;
+  bignum_digit_type r = 0;
+  bignum_digit_type* start = BIGNUM_START_PTR(q);
+  bignum_digit_type* scan = start + length_q;
+  bignum_digit_type qj;
 
-    while (start < scan) {
-      r = (bignum_digit_divide(r, (*--scan), denominator, (&qj)));
-      (*scan) = qj;
-    }
-
-    q.set_untagged(bignum_trim(q.untagged()));
-
-    if (remainder != ((bignum**)0)) {
-      if (shift != 0)
-        r >>= shift;
-
-      (*remainder) = (bignum_digit_to_bignum(r, r_negative_p));
-    }
-
-    if (quotient != ((bignum**)0))
-      (*quotient) = q.untagged();
+  while (start < scan) {
+    r = bignum_digit_divide(r, *--scan, denominator, &qj);
+    *scan = qj;
   }
+
+  if (rem_out != NULL)
+    *rem_out = (shift != 0) ? (r >> shift) : r;
+  *quotient = bignum_trim(q);
 #endif
 }
 
-void factor_vm::bignum_destructive_normalization(bignum* source, bignum* target,
-                                                 int shift_left) {
-  bignum_digit_type digit;
-  bignum_digit_type* scan_source = (BIGNUM_START_PTR(source));
-  bignum_digit_type carry = 0;
-  bignum_digit_type* scan_target = (BIGNUM_START_PTR(target));
-  bignum_digit_type* end_source = (scan_source + (BIGNUM_LENGTH(source)));
-  bignum_digit_type* end_target = (scan_target + (BIGNUM_LENGTH(target)));
-  int shift_right = (BIGNUM_DIGIT_LENGTH - shift_left);
-  bignum_digit_type mask = (((cell)1 << shift_right) - 1);
-  while (scan_source < end_source) {
-    digit = (*scan_source++);
-    (*scan_target++) = (((digit & mask) << shift_left) | carry);
-    carry = (digit >> shift_right);
+// Allocates memory
+void factor_vm::bignum_divide_unsigned_medium_denominator(
+    bignum* numerator_, bignum_digit_type denominator, bignum** quotient,
+    bignum** remainder, int q_negative_p, int r_negative_p) {
+  bignum_digit_type rem_val = 0;
+  bignum* q_val = NULL;
+  bignum_divide_unsigned_medium_raw(numerator_, denominator,
+                                    quotient != NULL ? &q_val : NULL,
+                                    remainder != NULL ? &rem_val : NULL,
+                                    q_negative_p);
+  if (remainder != NULL) {
+    if (quotient != NULL) {
+      data_root<bignum> q_root(q_val, this);
+      *remainder = bignum_digit_to_bignum(rem_val, r_negative_p);
+      *quotient = q_root.untagged();
+    } else {
+      *remainder = bignum_digit_to_bignum(rem_val, r_negative_p);
+    }
+  } else if (quotient != NULL) {
+    *quotient = q_val;
   }
-  if (scan_target < end_target)
-    (*scan_target) = carry;
-  else
-    BIGNUM_ASSERT(carry == 0);
-  return;
-}
-
-void factor_vm::bignum_destructive_unnormalization(bignum* bn,
-                                                   int shift_right) {
-  bignum_digit_type* start = (BIGNUM_START_PTR(bn));
-  bignum_digit_type* scan = (start + (BIGNUM_LENGTH(bn)));
-  bignum_digit_type digit;
-  bignum_digit_type carry = 0;
-  int shift_left = (BIGNUM_DIGIT_LENGTH - shift_right);
-  bignum_digit_type mask = (((fixnum)1 << shift_right) - 1);
-  while (start < scan) {
-    digit = (*--scan);
-    (*scan) = ((digit >> shift_right) | carry);
-    carry = ((digit & mask) << shift_left);
-  }
-  BIGNUM_ASSERT(carry == 0);
-  return;
 }
 
 // This is a reduced version of the division algorithm, applied to the
@@ -1881,11 +1922,9 @@ bignum* factor_vm::bignum_shorten_length(bignum* bn,
   BIGNUM_ASSERT((length >= 0) && (length <= current_length));
   if (length == 0)
     return BIGNUM_ZERO();
-  if (length < current_length) {
+  if (length < current_length)
     bn = reallot_array(bn, length + 1);
-    BIGNUM_SET_NEGATIVE_P(bn, BIGNUM_NEGATIVE_P(bn));
-  }
-  return (bn);
+  return bn;
 }
 
 // Allocates memory
@@ -1898,11 +1937,9 @@ bignum* factor_vm::bignum_trim(bignum* bn) {
   bignum_length_type length = (scan - start);
   if (length == 0)
     return BIGNUM_ZERO();
-  if (scan < end) {
+  if (scan < end)
     bn = reallot_array(bn, length + 1);
-    BIGNUM_SET_NEGATIVE_P(bn, BIGNUM_NEGATIVE_P(bn));
-  }
-  return (bn);
+  return bn;
 }
 
 // Copying
@@ -1944,7 +1981,7 @@ bignum* factor_vm::bignum_bitwise_not(bignum* x_) {
   int carry = 1;
   int is_negative = BIGNUM_NEGATIVE_P(x_);
   data_root<bignum> x(x_, this);
-  data_root<bignum> y(allot_bignum(size, is_negative ? 0 : 1), this);
+  bignum* y = allot_bignum(size, is_negative ? 0 : 1);
 
   const bignum_digit_type* scan_x = BIGNUM_START_PTR(x);
   const bignum_digit_type* end_x = scan_x + size;
@@ -1979,12 +2016,13 @@ bignum* factor_vm::bignum_bitwise_not(bignum* x_) {
   }
 
   if (carry) {
-    bignum* ret = allot_bignum(size + 1, BIGNUM_NEGATIVE_P(y));
-    bignum_destructive_copy(y.untagged(), ret);
+    // Only happens when !is_negative and every limb of x was BIGNUM_DIGIT_MASK,
+    // so every low limb of the result is 0 and the top limb is 1.
+    bignum* ret = allot_bignum_zeroed(size + 1, 1);
     BIGNUM_REF(ret, size) = 1;
     return ret;
   } else {
-    return bignum_trim(y.untagged());
+    return bignum_trim(y);
   }
 }
 
@@ -2417,15 +2455,6 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
   return ac.untagged();
 }
 #else
-static inline cell gcd_cell(cell xx, cell yy) {
-  while (yy != 0) {
-    cell tt = yy;
-    yy = xx % yy;
-    xx = tt;
-  }
-  return xx;
-}
-
 static inline int compare_digits(const bignum_digit_type* ap,
                                  bignum_length_type na,
                                  const bignum_digit_type* bp,
@@ -2437,16 +2466,6 @@ static inline int compare_digits(const bignum_digit_type* ap,
     if (ap[i - 1] > bp[i - 1]) return 1;
   }
   return 0;
-}
-
-static inline cell mod_digits_single(const bignum_digit_type* ap,
-                                     bignum_length_type na,
-                                     bignum_digit_type d) {
-  bignum_utwodigit_type rem = 0;
-  for (bignum_length_type i = na; i > 0; i--) {
-    rem = ((rem << BIGNUM_DIGIT_LENGTH) | (bignum_utwodigit_type)ap[i - 1]) % d;
-  }
-  return (cell)rem;
 }
 
 // Allocates memory
@@ -2509,7 +2528,7 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
       bignum_digit_type small = bp[0];
       if (small == 1)
         return BIGNUM_ONE(0);
-      cell rem = mod_digits_single(ap, size_a, small);
+      cell rem = (cell)mod_digits_by_digit(ap, size_a, small);
       return bignum_digit_to_bignum((bignum_digit_type)gcd_cell((cell)small, rem), 0);
     }
 
@@ -2531,7 +2550,8 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
       if (yc == 0)
         break;
 
-      cell q_c = (x_c + (A_c - 1)) / yc;
+      cell num = x_c + (A_c - 1);
+      cell q_c = (num - yc < yc) ? 1 : (num / yc);
       bignum_utwodigit_type qy = (bignum_utwodigit_type)q_c * y_c;
       if (qy > x_c)
         break;
@@ -2559,15 +2579,36 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
     D = (bignum_twodigit_type)D_c;
 
     if (k == 0) {
-      // Rare Euclidean fallback step: a = b, b = a mod b
-      data_root<bignum> e(allot_bignum(size_a, 0), this);
-      memcpy(BIGNUM_START_PTR(e), ap, (size_t)size_a * sizeof(bignum_digit_type));
-      data_root<bignum> f(allot_bignum(size_b, 0), this);
-      memcpy(BIGNUM_START_PTR(f), bp, (size_t)size_b * sizeof(bignum_digit_type));
-      bignum* r = bignum_remainder(e.untagged(), f.untagged());
-      bignum_length_type size_r = BIGNUM_LENGTH(r);
+      // Rare Euclidean fallback step: a = b, b = a mod b (zero Factor-heap allocations).
+      bignum_length_type u_len = size_a + 1;
+      bignum_digit_type u_stack[257];
+      bignum_digit_type v_stack[256];
+      std::vector<bignum_digit_type> u_heap;
+      std::vector<bignum_digit_type> v_heap;
+      bignum_digit_type* u_ptr = u_stack;
+      if (u_len > 257) {
+        u_heap.resize((size_t)u_len);
+        u_ptr = u_heap.data();
+      }
+      int shift = (BIGNUM_DIGIT_LENGTH - 1) - (int)log2((cell)bp[size_b - 1]);
+      if (shift == 0) {
+        memcpy(u_ptr, ap, (size_t)size_a * sizeof(bignum_digit_type));
+        u_ptr[size_a] = 0;
+        divide_digits_normalized(this, u_ptr, u_len, bp, size_b, NULL);
+      } else {
+        bignum_digit_type* v_ptr = v_stack;
+        if (size_b > 256) {
+          v_heap.resize((size_t)size_b);
+          v_ptr = v_heap.data();
+        }
+        normalize_digits(ap, size_a, u_ptr, u_len, shift);
+        normalize_digits(bp, size_b, v_ptr, size_b, shift);
+        divide_digits_normalized(this, u_ptr, u_len, v_ptr, size_b, NULL);
+        unnormalize_digits(u_ptr, size_b, shift);
+      }
+      bignum_length_type size_r = effective_len(u_ptr, size_b);
       if (size_r > 0)
-        memcpy(ap, BIGNUM_START_PTR(r), (size_t)size_r * sizeof(bignum_digit_type));
+        memcpy(ap, u_ptr, (size_t)size_r * sizeof(bignum_digit_type));
       std::swap(ap, bp);
       size_a = size_b;
       size_b = size_r;
