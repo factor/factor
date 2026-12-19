@@ -715,7 +715,7 @@ void factor_vm::primitive_save_image() {
 
     // Clearing the callback heap writes a free-list header into MAP_JIT memory,
     // hence the writable scope above.
-    callbacks->allocator->initial_free_list(0);
+    callbacks->clear();
   }
 
   // do a full GC to push everything remaining into tenured space

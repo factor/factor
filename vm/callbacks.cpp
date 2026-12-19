@@ -236,6 +236,13 @@ void callback_heap::free(code_block* stub) {
   allocator->free(stub);
 }
 
+void callback_heap::clear() {
+  // The free-list header overwrites the first stub's owner. Drop all
+  // callback roots before the final compacting GC visits or patches them.
+  live_stubs.clear();
+  allocator->initial_free_list(0);
+}
+
 // Allocates memory (add(), allot_alien())
 void factor_vm::primitive_callback() {
   cell return_rewind = to_cell(ctx->pop());

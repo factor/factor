@@ -40,6 +40,7 @@ struct callback_heap {
   void update_all();
   code_block* add(cell owner, cell return_rewind);
   void free(code_block* stub);
+  void clear();
 };
 
 }
