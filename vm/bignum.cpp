@@ -1574,10 +1574,19 @@ bignum_digit_type factor_vm::bignum_mod_digit(bignum* numerator,
     return 0;
 #if !defined(BIGNUM_HAVE_TWODIGIT)
   if (denominator >= BIGNUM_RADIX_ROOT) {
-    bignum* rem_bn;
-    bignum_divide_unsigned_medium_denominator(numerator, denominator, NULL,
-                                              &rem_bn, 0, 0);
-    return BIGNUM_ZERO_P(rem_bn) ? 0 : BIGNUM_REF(rem_bn, 0);
+    // Remainder-only division already dispatches here. Keep the remainder
+    // normalized so its low shift bits can take the next digit's high bits.
+    const int shift = BIGNUM_DIGIT_LENGTH - 1 - log2((cell)denominator);
+    const bignum_digit_type divisor = denominator << shift;
+    bignum_digit_type rem = 0;
+    for (bignum_length_type i = length_n; i > 0; --i) {
+      cell digit = BIGNUM_REF(numerator, i - 1);
+      cell high = rem | (digit >> (BIGNUM_DIGIT_LENGTH - shift));
+      cell low = (digit << shift) & BIGNUM_DIGIT_MASK;
+      bignum_digit_type quotient;
+      rem = bignum_digit_divide(high, low, divisor, &quotient);
+    }
+    return rem >> shift;
   }
 #endif
   return mod_digits_by_digit(BIGNUM_START_PTR(numerator), length_n, denominator);
