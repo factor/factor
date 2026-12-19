@@ -514,16 +514,20 @@ struct factor_vm {
   void primitive_compact_gc();
   void primitive_enable_gc_events();
   void primitive_disable_gc_events();
-  object* allot_object(cell type, cell size);
-  object* allot_large_object(cell type, cell size);
+  inline object* allot_object(cell type, cell size, bool mark_cards = true);
+  FACTOR_NOINLINE FACTOR_COLD object* allot_object_slow(cell type, cell size,
+                                                        bool mark_cards = true);
+  FACTOR_NOINLINE FACTOR_COLD object* allot_large_object(
+      cell type, cell size, bool mark_cards = true);
 
   // Allocates memory
-  template <typename Type> Type* allot(cell size) {
-    return (Type*)allot_object(Type::type_number, size);
+  template <typename Type> Type* allot(cell size, bool mark_cards = true) {
+    return (Type*)allot_object(Type::type_number, size, mark_cards);
   }
 
   // generic arrays
-  template <typename Array> Array* allot_uninitialized_array(cell capacity);
+  template <typename Array>
+  Array* allot_uninitialized_array(cell capacity, bool mark_cards = true);
   template <typename Array>
   bool reallot_array_in_place_p(Array* array, cell capacity);
   template <typename Array> Array* reallot_array(Array* array_, cell capacity);
@@ -633,6 +637,7 @@ struct factor_vm {
   void primitive_bignum_not();
   void primitive_bignum_bitp();
   void primitive_bignum_log2();
+  FACTOR_NOINLINE FACTOR_COLD cell unbox_array_size_slow(cell obj);
   inline cell unbox_array_size();
   void primitive_fixnum_to_float();
   void primitive_format_float();
@@ -653,19 +658,26 @@ struct factor_vm {
   void primitive_bits_float();
   void primitive_double_bits();
   void primitive_bits_double();
-  fixnum to_fixnum(cell tagged);
-  fixnum to_fixnum_strict(cell tagged);
-  cell to_cell(cell tagged);
-  cell from_signed_8(int64_t n);
-  int64_t to_signed_8(cell obj);
-  cell from_signed_4(int32_t n);
-  int32_t to_signed_4(cell obj);
-  cell from_unsigned_8(uint64_t n);
-  uint64_t to_unsigned_8(cell obj);
-  cell from_unsigned_4(uint32_t n);
-  uint32_t to_unsigned_4(cell obj);
-  float to_float(cell value);
-  double to_double(cell value);
+  FACTOR_NOINLINE fixnum to_fixnum_slow(cell tagged);
+  FACTOR_NOINLINE fixnum to_fixnum_strict_slow(cell tagged);
+  FACTOR_NOINLINE cell to_cell_slow(cell tagged);
+  FACTOR_NOINLINE int64_t to_signed_8_slow(cell tagged);
+  FACTOR_NOINLINE uint64_t to_unsigned_8_slow(cell tagged);
+  FACTOR_NOINLINE int32_t to_signed_4_slow(cell tagged);
+  FACTOR_NOINLINE uint32_t to_unsigned_4_slow(cell tagged);
+  inline fixnum to_fixnum(cell tagged);
+  inline fixnum to_fixnum_strict(cell tagged);
+  inline cell to_cell(cell tagged);
+  inline cell from_signed_8(int64_t n);
+  inline int64_t to_signed_8(cell obj);
+  inline cell from_signed_4(int32_t n);
+  inline int32_t to_signed_4(cell obj);
+  inline cell from_unsigned_8(uint64_t n);
+  inline uint64_t to_unsigned_8(cell obj);
+  inline cell from_unsigned_4(uint32_t n);
+  inline uint32_t to_unsigned_4(cell obj);
+  inline float to_float(cell value);
+  inline double to_double(cell value);
   inline void overflow_fixnum_add(fixnum x, fixnum y);
   inline void overflow_fixnum_subtract(fixnum x, fixnum y);
   inline void overflow_fixnum_multiply(fixnum x, fixnum y);
@@ -811,7 +823,6 @@ struct factor_vm {
   cell allot_alien(cell address);
   void primitive_displaced_alien();
   void primitive_alien_address();
-  void* alien_pointer();
   void primitive_dlopen();
   void primitive_dlsym();
   void primitive_dlclose();

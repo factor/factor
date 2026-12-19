@@ -30,16 +30,26 @@ cell factor_vm::allot_alien(cell delegate_, cell displacement) {
   if (delegate_ == false_object)
     return allot_alien(displacement);
 
-  data_root<object> delegate(delegate_, this);
-  alien* new_alien = allot<alien>(sizeof(alien));
+  cell aligned_size = align(sizeof(alien), data_alignment);
+  alien* new_alien;
+  if (FACTOR_LIKELY(aligned_size < (nursery.end - nursery.here))) {
+    cell here = nursery.here;
+    nursery.here = here + aligned_size;
+    new_alien = (alien*)here;
+    new_alien->initialize(ALIEN_TYPE);
+  } else {
+    data_root<object> delegate(delegate_, this);
+    new_alien = allot<alien>(sizeof(alien));
+    delegate_ = delegate.value();
+  }
 
   if (TAG(delegate_) == ALIEN_TYPE) {
-    tagged<alien> delegate_alien = delegate.as<alien>();
+    alien* delegate_alien = untag<alien>(delegate_);
     displacement += delegate_alien->displacement;
     new_alien->base = delegate_alien->base;
     new_alien->expired = delegate_alien->expired;
   } else {
-    new_alien->base = delegate.value();
+    new_alien->base = delegate_;
     new_alien->expired = false_object;
   }
 
@@ -65,17 +75,21 @@ cell factor_vm::allot_alien(cell address) {
 // make an alien pointing at an offset of another alien
 // Allocates memory
 void factor_vm::primitive_displaced_alien() {
-  cell alien = ctx->pop();
-  cell displacement = to_cell(ctx->pop());
+  cell ds = ctx->datastack;
+  cell alien_obj = *(cell*)ds;
+  cell disp_obj = *(cell*)(ds - sizeof(cell));
+  cell ds_out = ds - sizeof(cell);
+  ctx->datastack = ds_out;
+  cell displacement = to_cell(disp_obj);
 
-  switch (TAG(alien)) {
+  switch (TAG(alien_obj)) {
     case BYTE_ARRAY_TYPE:
     case ALIEN_TYPE:
     case F_TYPE:
-      ctx->push(allot_alien(alien, displacement));
+      *(cell*)ds_out = allot_alien(alien_obj, displacement);
       break;
     default:
-      type_error(ALIEN_TYPE, alien);
+      type_error(ALIEN_TYPE, alien_obj);
       break;
   }
 }
@@ -87,15 +101,9 @@ void factor_vm::primitive_alien_address() {
   ctx->replace(from_unsigned_cell((cell)pinned_alien_offset(ctx->peek())));
 }
 
-// pop ( alien n ) from datastack, return alien's address plus n
-void* factor_vm::alien_pointer() {
-  fixnum offset = to_fixnum(ctx->pop());
-  return (void*)((cell)alien_offset(ctx->pop()) + (cell)offset);
-}
-
 static inline void* alien_resolve_2(factor_vm* parent, cell base_obj,
                                     cell off_obj) {
-  if (TAG(off_obj) == FIXNUM_TYPE) {
+  if (FACTOR_LIKELY(TAG(off_obj) == FIXNUM_TYPE)) {
     fixnum off = untag_fixnum(off_obj);
     cell bt = TAG(base_obj);
     if (bt == BYTE_ARRAY_TYPE) {
@@ -103,9 +111,7 @@ static inline void* alien_resolve_2(factor_vm* parent, cell base_obj,
                      (cell)off);
     }
     if (bt == ALIEN_TYPE) {
-      alien* a = untag<alien>(base_obj);
-      if (a->expired == false_object)
-        return (void*)(a->address + (cell)off);
+      return (void*)(untag<alien>(base_obj)->address + (cell)off);
     }
   }
   fixnum offset = parent->to_fixnum(off_obj);

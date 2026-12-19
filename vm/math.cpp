@@ -604,14 +604,15 @@ void factor_vm::primitive_float_divfloat() {
 enum class float_comparison { less, lesseq, greater, greatereq };
 
 static bool compare_float(factor_vm* vm, float_comparison op, bool ordered) {
-  uint64_t y_bits, x_bits;
-  memcpy(&y_bits, &untag<boxed_float>(vm->ctx->pop())->n, sizeof(y_bits));
-  memcpy(&x_bits, &untag<boxed_float>(vm->ctx->peek())->n, sizeof(x_bits));
-  auto nan = [](uint64_t bits) {
-    return (bits & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL;
-  };
-  bool x_nan = nan(x_bits), y_nan = nan(y_bits);
-  if (x_nan || y_nan) {
+  boxed_float* yf = untag<boxed_float>(vm->ctx->pop());
+  boxed_float* xf = untag<boxed_float>(vm->ctx->peek());
+  double x = xf->n, y = yf->n;
+  if (FACTOR_UNLIKELY(!(x == x) || !(y == y))) {
+    uint64_t x_bits, y_bits;
+    memcpy(&x_bits, &xf->n, sizeof(x_bits));
+    memcpy(&y_bits, &yf->n, sizeof(y_bits));
+    bool x_nan = (x_bits & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL;
+    bool y_nan = (y_bits & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL;
     if (ordered || (x_nan && !(x_bits & 0x0008000000000000ULL)) ||
         (y_nan && !(y_bits & 0x0008000000000000ULL))) {
       // Volatile arithmetic raises invalid using the platform's FP control
@@ -622,7 +623,6 @@ static bool compare_float(factor_vm* vm, float_comparison op, bool ordered) {
     }
     return false;
   }
-  double x = bits_double(x_bits), y = bits_double(y_bits);
   switch (op) {
     case float_comparison::less: return x < y;
     case float_comparison::lesseq: return x <= y;
@@ -671,18 +671,21 @@ void factor_vm::primitive_bits_double() {
   ctx->replace(allot_float_bits(to_unsigned_8(ctx->peek())));
 }
 
+cell factor_vm::unbox_array_size_slow(cell obj) {
+  fixnum n = to_fixnum_strict(obj);
+  if (n >= 0 && n < (fixnum)array_size_max)
+    return n;
+  general_error(ERROR_ARRAY_SIZE, obj, tag_fixnum(array_size_max));
+  return 0; // can't happen
+}
+
 // May allocate memory on type_error or out-of-fixnum-range error.
 #define CELL_TO_FOO(name, type, converter)              \
-  type factor_vm::name(cell tagged) {                   \
-    switch (TAG(tagged)) {                              \
-      case FIXNUM_TYPE:                                 \
-        return (type)untag_fixnum(tagged);              \
-      case BIGNUM_TYPE:                                 \
-        return (type)converter(untag<bignum>(tagged));        \
-      default:                                          \
-        type_error(FIXNUM_TYPE, tagged);                \
-        return 0; /* can't happen */                    \
-    }                                                   \
+  type factor_vm::name##_slow(cell tagged) {            \
+    if (TAG(tagged) == BIGNUM_TYPE)                     \
+      return (type)converter(untag<bignum>(tagged));    \
+    type_error(FIXNUM_TYPE, tagged);                    \
+    return 0; /* can't happen */                        \
   }                                                     \
   VM_C_API type name(cell tagged, factor_vm* parent) {  \
     return parent->name(tagged);                        \
@@ -711,70 +714,31 @@ VM_C_API cell from_unsigned_cell(cell integer, factor_vm* parent) {
   return parent->from_unsigned_cell(integer);
 }
 
-// Allocates memory
-cell factor_vm::from_signed_8(int64_t n) {
-  if (n < fixnum_min || n > fixnum_max)
-    return tag<bignum>(int64_to_bignum(n));
-  else
-    return tag_fixnum((fixnum)n);
-}
-
 VM_C_API cell from_signed_8(int64_t n, factor_vm* parent) {
   return parent->from_signed_8(n);
-}
-
-// Allocates memory
-cell factor_vm::from_unsigned_8(uint64_t n) {
-  if (n > (uint64_t)fixnum_max)
-    return tag<bignum>(uint64_to_bignum(n));
-  else
-    return tag_fixnum((fixnum)n);
 }
 
 VM_C_API cell from_unsigned_8(uint64_t n, factor_vm* parent) {
   return parent->from_unsigned_8(n);
 }
 
-// Allocates memory
-cell factor_vm::from_signed_4(int32_t n) {
-#ifndef FACTOR_64
-  if (n < fixnum_min || n > fixnum_max)
-    return tag<bignum>(int32_to_bignum(n));
-#endif
-  return tag_fixnum((fixnum)n);
-}
-
 VM_C_API cell from_signed_4(int32_t n, factor_vm* parent) {
   return parent->from_signed_4(n);
-}
-
-// Allocates memory
-cell factor_vm::from_unsigned_4(uint32_t n) {
-#ifndef FACTOR_64
-  if (n > (uint32_t)fixnum_max)
-    return tag<bignum>(uint32_to_bignum(n));
-#endif
-  return tag_fixnum((fixnum)n);
 }
 
 VM_C_API cell from_unsigned_4(uint32_t n, factor_vm* parent) {
   return parent->from_unsigned_4(n);
 }
 
-// Cannot allocate
-float factor_vm::to_float(cell value) {
-  return (float)untag_float_check(value);
-}
-
-// Cannot allocate
-double factor_vm::to_double(cell value) { return untag_float_check(value); }
-
 // The fixnum+, fixnum- and fixnum* primitives are defined in cpu_*.S. On
 // overflow, they call these functions.
 // Allocates memory
 inline void factor_vm::overflow_fixnum_add(fixnum x, fixnum y) {
-  ctx->replace(
-      tag<bignum>(fixnum_to_bignum(untag_fixnum(x) + untag_fixnum(y))));
+  fixnum sum = untag_fixnum(x) + untag_fixnum(y);
+  int neg = sum < 0;
+  bignum* ret = allot_bignum(1, neg);
+  BIGNUM_REF(ret, 0) = (bignum_digit_type)(neg ? -(cell)sum : (cell)sum);
+  ctx->replace(tag<bignum>(ret));
 }
 
 VM_C_API void overflow_fixnum_add(fixnum x, fixnum y, factor_vm* parent) {
@@ -783,8 +747,11 @@ VM_C_API void overflow_fixnum_add(fixnum x, fixnum y, factor_vm* parent) {
 
 // Allocates memory
 inline void factor_vm::overflow_fixnum_subtract(fixnum x, fixnum y) {
-  ctx->replace(
-      tag<bignum>(fixnum_to_bignum(untag_fixnum(x) - untag_fixnum(y))));
+  fixnum diff = untag_fixnum(x) - untag_fixnum(y);
+  int neg = diff < 0;
+  bignum* ret = allot_bignum(1, neg);
+  BIGNUM_REF(ret, 0) = (bignum_digit_type)(neg ? -(cell)diff : (cell)diff);
+  ctx->replace(tag<bignum>(ret));
 }
 
 VM_C_API void overflow_fixnum_subtract(fixnum x, fixnum y, factor_vm* parent) {
@@ -795,12 +762,9 @@ VM_C_API void overflow_fixnum_subtract(fixnum x, fixnum y, factor_vm* parent) {
 inline void factor_vm::overflow_fixnum_multiply(fixnum x, fixnum y) {
 #ifdef BIGNUM_HAVE_TWODIGIT
   bignum_twodigit_type prod = (bignum_twodigit_type)x * (bignum_twodigit_type)y;
-  if (prod == 0) {
-    ctx->replace(tag_fixnum(0));
-    return;
-  }
   int negative_p = prod < 0;
-  bignum_twodigit_type mag = negative_p ? -prod : prod;
+  bignum_utwodigit_type mag =
+      negative_p ? -(bignum_utwodigit_type)prod : (bignum_utwodigit_type)prod;
   bignum_digit_type low = (bignum_digit_type)(mag & BIGNUM_DIGIT_MASK);
   bignum_digit_type high = (bignum_digit_type)(mag >> BIGNUM_DIGIT_LENGTH);
   bignum* ret;

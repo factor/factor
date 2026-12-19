@@ -47,14 +47,11 @@ inline double factor_vm::untag_float_check(cell tagged) {
 
 inline fixnum factor_vm::float_to_fixnum(cell tagged) {
   double a = untag_float(tagged);
+  if (FACTOR_LIKELY(a >= (double)fixnum_min && a < (double)(fixnum_max + 1)))
+    return (fixnum)a;
   if (std::isnan(a))
     return 0;
-  double t = std::trunc(a);
-  if (t <= (double)fixnum_min)
-    return fixnum_min;
-  if (t >= (double)fixnum_max)
-    return fixnum_max;
-  return (fixnum)t;
+  return a < 0 ? fixnum_min : fixnum_max;
 }
 
 inline double factor_vm::fixnum_to_float(cell tagged) {
@@ -63,17 +60,90 @@ inline double factor_vm::fixnum_to_float(cell tagged) {
 
 inline cell factor_vm::unbox_array_size() {
   cell obj = ctx->pop();
-  if (TAG(obj) == FIXNUM_TYPE) {
+  if (FACTOR_LIKELY(TAG(obj) == FIXNUM_TYPE)) {
     cell u = obj >> TAG_BITS;
-    if (u < array_size_max)
+    if (FACTOR_LIKELY(u < (cell)array_size_max))
       return u;
   }
-  fixnum n = to_fixnum_strict(obj);
-  if (n >= 0 && n < (fixnum)array_size_max) {
-    return n;
-  }
-  general_error(ERROR_ARRAY_SIZE, obj, tag_fixnum(array_size_max));
-  return 0; // can't happen
+  return unbox_array_size_slow(obj);
+}
+
+inline fixnum factor_vm::to_fixnum(cell tagged) {
+  if (FACTOR_LIKELY(TAG(tagged) == FIXNUM_TYPE))
+    return untag_fixnum(tagged);
+  return to_fixnum_slow(tagged);
+}
+
+inline fixnum factor_vm::to_fixnum_strict(cell tagged) {
+  if (FACTOR_LIKELY(TAG(tagged) == FIXNUM_TYPE))
+    return untag_fixnum(tagged);
+  return to_fixnum_strict_slow(tagged);
+}
+
+inline cell factor_vm::to_cell(cell tagged) {
+  if (FACTOR_LIKELY(TAG(tagged) == FIXNUM_TYPE))
+    return (cell)untag_fixnum(tagged);
+  return to_cell_slow(tagged);
+}
+
+inline int64_t factor_vm::to_signed_8(cell tagged) {
+  if (FACTOR_LIKELY(TAG(tagged) == FIXNUM_TYPE))
+    return (int64_t)untag_fixnum(tagged);
+  return to_signed_8_slow(tagged);
+}
+
+inline uint64_t factor_vm::to_unsigned_8(cell tagged) {
+  if (FACTOR_LIKELY(TAG(tagged) == FIXNUM_TYPE))
+    return (uint64_t)untag_fixnum(tagged);
+  return to_unsigned_8_slow(tagged);
+}
+
+inline int32_t factor_vm::to_signed_4(cell tagged) {
+  if (FACTOR_LIKELY(TAG(tagged) == FIXNUM_TYPE))
+    return (int32_t)untag_fixnum(tagged);
+  return to_signed_4_slow(tagged);
+}
+
+inline uint32_t factor_vm::to_unsigned_4(cell tagged) {
+  if (FACTOR_LIKELY(TAG(tagged) == FIXNUM_TYPE))
+    return (uint32_t)untag_fixnum(tagged);
+  return to_unsigned_4_slow(tagged);
+}
+
+inline cell factor_vm::from_signed_8(int64_t n) {
+  if (FACTOR_UNLIKELY(n < fixnum_min || n > fixnum_max))
+    return tag<bignum>(int64_to_bignum(n));
+  return tag_fixnum((fixnum)n);
+}
+
+inline cell factor_vm::from_unsigned_8(uint64_t n) {
+  if (FACTOR_UNLIKELY(n > (uint64_t)fixnum_max))
+    return tag<bignum>(uint64_to_bignum(n));
+  return tag_fixnum((fixnum)n);
+}
+
+inline cell factor_vm::from_signed_4(int32_t n) {
+#ifndef FACTOR_64
+  if (FACTOR_UNLIKELY(n < fixnum_min || n > fixnum_max))
+    return tag<bignum>(int32_to_bignum(n));
+#endif
+  return tag_fixnum((fixnum)n);
+}
+
+inline cell factor_vm::from_unsigned_4(uint32_t n) {
+#ifndef FACTOR_64
+  if (FACTOR_UNLIKELY(n > (uint32_t)fixnum_max))
+    return tag<bignum>(uint32_to_bignum(n));
+#endif
+  return tag_fixnum((fixnum)n);
+}
+
+inline float factor_vm::to_float(cell value) {
+  return (float)untag_float_check(value);
+}
+
+inline double factor_vm::to_double(cell value) {
+  return untag_float_check(value);
 }
 
 VM_C_API cell from_signed_cell(fixnum integer, factor_vm* vm);

@@ -15,8 +15,8 @@ template <typename Array> cell array_size(Array* array) {
 
 // Allocates memory
 template <typename Array>
-Array* factor_vm::allot_uninitialized_array(cell capacity) {
-  Array* array = allot<Array>(array_size<Array>(capacity));
+Array* factor_vm::allot_uninitialized_array(cell capacity, bool mark_cards) {
+  Array* array = allot<Array>(array_size<Array>(capacity), mark_cards);
   array->capacity = tag_fixnum(capacity);
   return array;
 }
@@ -30,24 +30,27 @@ bool factor_vm::reallot_array_in_place_p(Array* array, cell capacity) {
 // Allocates memory (sometimes)
 template <typename Array>
 Array* factor_vm::reallot_array(Array* array_, cell capacity) {
-  data_root<Array> array(array_, this);
+  cell old_capacity = array_capacity(array_);
+  if (old_capacity == capacity)
+    return array_;
 
-  if (array_capacity(array.untagged()) == capacity)
-    return array.untagged();
-
-  if (reallot_array_in_place_p(array.untagged(), capacity)) {
-    array->capacity = tag_fixnum(capacity);
-    return array.untagged();
+  if (reallot_array_in_place_p(array_, capacity)) {
+    array_->capacity = tag_fixnum(capacity);
+    return array_;
   }
-  cell to_copy = array_capacity(array.untagged());
-  if (capacity < to_copy)
-    to_copy = capacity;
 
-  Array* new_array = allot_uninitialized_array<Array>(capacity);
+  cell to_copy = old_capacity < capacity ? old_capacity : capacity;
+  data_root<Array> array(array_, this);
+  Array* new_array = allot_uninitialized_array<Array>(capacity, false);
 
   memcpy(new_array + 1, array.untagged() + 1, to_copy * Array::element_size);
-  memset((char*)(new_array + 1) + to_copy * Array::element_size, 0,
-         (capacity - to_copy) * Array::element_size);
+  if (capacity > to_copy)
+    memset((char*)(new_array + 1) + to_copy * Array::element_size, 0,
+           (capacity - to_copy) * Array::element_size);
+
+  if (Array::type_number == ARRAY_TYPE && !nursery.contains_p(new_array) &&
+      to_copy > 0)
+    write_barrier(new_array, array_size<Array>(to_copy));
 
   return new_array;
 }

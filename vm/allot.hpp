@@ -38,45 +38,7 @@ inline code_block* factor_vm::allot_code_block(cell size,
 }
 
 // Allocates memory
-inline object* factor_vm::allot_large_object(cell type, cell size) {
-  cell aligned_size = align(size, data_alignment);
-  cell headroom = data->high_water_mark() + data_alignment;
-  if (aligned_size < size || aligned_size > ~(cell)0 - headroom)
-    fatal_error("Out of memory in allot_large_object", size);
-
-  // Ensure tenured keeps strictly more than high_water_mark() contiguous bytes
-  // after this allocation so !data->high_fragmentation_p() holds on next GC.
-  cell required_free = aligned_size + headroom;
-  if (!data->tenured->can_allot_p(required_free)) {
-    if (required_free <= data->tenured->size)
-      primitive_compact_gc();
-
-    // If it still won't fit, drain nursery (required by data_heap::grow) and grow.
-    if (!data->tenured->can_allot_p(required_free)) {
-      if (data->nursery->occupied_space() > 0)
-        primitive_minor_gc();
-      gc(COLLECT_GROWING_DATA_HEAP_OP, aligned_size);
-    }
-  }
-  object* obj = data->tenured->allot(aligned_size);
-  if (!obj)
-    fatal_error("Out of memory in allot_large_object", size);
-
-  // Allows initialization code to store old->new pointers
-  // without hitting the write barrier in the common case of
-  // a nursery allocation. Pointer-free objects (byte_array, bignum)
-  // never contain GC slots; strings only have GC slots in their header.
-  if (type == STRING_TYPE)
-    write_barrier(obj, sizeof(string));
-  else if (type != BYTE_ARRAY_TYPE && type != BIGNUM_TYPE)
-    write_barrier(obj, aligned_size);
-
-  obj->initialize(type);
-  return obj;
-}
-
-// Allocates memory
-inline object* factor_vm::allot_object(cell type, cell size) {
+inline object* factor_vm::allot_object(cell type, cell size, bool mark_cards) {
   FACTOR_ASSERT(!current_gc);
   FACTOR_ASSERT(!gc_off);
 
@@ -87,25 +49,15 @@ inline object* factor_vm::allot_object(cell type, cell size) {
   // Single-check fast path: aligned_size < (end - here) implies both
   // aligned_size < nursery.size and here + aligned_size <= end without
   // overflow.
-  if (aligned_size < (nursery.end - here)) {
+  if (FACTOR_LIKELY(aligned_size >= size &&
+                    aligned_size < (nursery.end - here))) {
     nursery.here = here + aligned_size;
     object* obj = (object*)here;
     obj->initialize(type);
     return obj;
   }
 
-  // If the object is bigger than or equal to the nursery, allocate in tenured.
-  if (size >= nursery.size)
-    return allot_large_object(type, size);
-
-  // Allocate in the nursery after a minor GC.
-  if (nursery.here + aligned_size > nursery.end)
-    primitive_minor_gc();
-
-  object* obj = nursery.allot(aligned_size);
-  obj->initialize(type);
-
-  return obj;
+  return allot_object_slow(type, size, mark_cards);
 }
 
 }
