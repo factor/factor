@@ -6,6 +6,7 @@ DLL_EXTENSION := .dylib
 SHARED_DLL_EXTENSION := .dylib
 SHARED_FLAG := -dynamiclib
 STRIP_LDFLAGS := -Wl,-x
+CXXFLAGS += -fvisibility=hidden -fvisibility-inlines-hidden
 
 ifdef X11
 	LIBS := -lm -framework Cocoa -L/opt/local/lib -Wl,-dylib_file,/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib:/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib

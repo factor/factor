@@ -4,4 +4,4 @@ LIBS := -lm -pthread -lc -Wl,--export-dynamic -lthr
 
 FFI_TEST_CFLAGS := -fPIC
 CFLAGS += -fPIC
-CXXFLAGS += -fPIC
+CXXFLAGS += -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-semantic-interposition

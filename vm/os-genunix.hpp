@@ -1,6 +1,6 @@
 namespace factor {
 
-#define VM_C_API extern "C"
+#define VM_C_API extern "C" __attribute__((visibility("default")))
 
 void early_init();
 const char* vm_executable_path();

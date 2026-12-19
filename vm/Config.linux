@@ -5,4 +5,4 @@ LINUX_BUILD := 1
 
 FFI_TEST_CFLAGS := -fPIC
 CFLAGS += -fPIC
-CXXFLAGS += -fPIC
+CXXFLAGS += -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-semantic-interposition
