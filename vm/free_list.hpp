@@ -317,8 +317,27 @@ free_heap_block* free_list_allocator<Block>::find_free_block(cell requested_size
 
       // Allocate a page-sized large block and slice it into exact small blocks.
       free_heap_block* large_block = find_large_block(large_block_size);
-      if (!large_block)
-        return find_large_block(requested_size);
+      if (!large_block) {
+        large_block = find_large_block(requested_size);
+        if (large_block)
+          return large_block;
+        // Fallback: split a larger non-empty small-block bucket before failing.
+        if (bucket + 1 < free_list_count) {
+          uint32_t higher = small_non_empty_mask & (~(uint32_t)0 << (bucket + 1));
+          if (higher != 0) {
+            cell hb = rightmost_set_bit((cell)higher);
+            free_heap_block* hb_block = small_blocks[hb];
+            free_heap_block* next = hb_block->small_next();
+            small_blocks[hb] = next;
+            if (!next)
+              small_non_empty_mask &= ~((uint32_t)1 << hb);
+            free_block_count--;
+            free_space -= (hb + 1) * data_alignment;
+            return hb_block;
+          }
+        }
+        return NULL;
+      }
 
       large_block = split_free_block(large_block, large_block_size);
 
@@ -364,6 +383,20 @@ Block* free_list_allocator<Block>::allot(cell requested_size) {
   requested_size = align(requested_size, data_alignment);
   if (requested_size < data_alignment)
     requested_size = data_alignment;
+
+  if (requested_size <= small_block_max_size) {
+    cell bucket = (requested_size / data_alignment) - 1;
+    free_heap_block* block = small_blocks[bucket];
+    if (FACTOR_LIKELY(block != NULL)) {
+      free_heap_block* next = block->small_next();
+      small_blocks[bucket] = next;
+      if (!next)
+        small_non_empty_mask &= ~((uint32_t)1 << bucket);
+      free_block_count--;
+      free_space -= requested_size;
+      return (Block*)block;
+    }
+  }
 
   free_heap_block* block = find_free_block(requested_size);
   if (block) {
@@ -440,26 +473,60 @@ template <typename Iterator>
 void free_list_allocator<Block>::sweep(Iterator& iter) {
   clear_free_list();
 
-  cell scan = this->start;
-  cell scan_end = this->end;
+  const cell* bits = state.marked;
+  const cell nwords = state.bits_size;
+  cell run_start_line = 0;
+  bool in_run = false;
 
-  while (scan != scan_end) {
-    // find next unmarked block
-    scan = state.next_unmarked_block_after(scan);
+  auto finish_run = [&](cell run_end_line) {
+    cell block_addr = this->start + run_start_line * data_alignment;
+    cell block_size = (run_end_line - run_start_line) * data_alignment;
+    FACTOR_ASSERT(block_size > 0);
+    free_heap_block* free_block = (free_heap_block*)block_addr;
+    free_block->make_free(block_size);
+    add_to_free_list(free_block);
+    iter((Block*)block_addr, block_size);
+  };
 
-    if (scan != scan_end) {
-      // find size
-      cell block_size = state.unmarked_block_size(scan);
-      FACTOR_ASSERT(block_size > 0);
-
-      free_heap_block* free_block = (free_heap_block*)scan;
-      free_block->make_free(block_size);
-      add_to_free_list(free_block);
-      iter((Block*)scan, block_size);
-
-      scan = scan + block_size;
+  for (cell idx = 0; idx < nwords; idx++) {
+    cell w = bits[idx];
+    if (w == ~(cell)0) {
+      if (in_run) {
+        finish_run(idx * mark_bits_granularity);
+        in_run = false;
+      }
+      continue;
+    }
+    if (w == 0) {
+      if (!in_run) {
+        run_start_line = idx * mark_bits_granularity;
+        in_run = true;
+      }
+      continue;
+    }
+    cell base_line = idx * mark_bits_granularity;
+    cell bit = 0;
+    while (bit < mark_bits_granularity) {
+      if (in_run) {
+        cell shifted = w >> bit;
+        if (shifted == 0)
+          break;
+        cell set_off = rightmost_set_bit(shifted);
+        finish_run(base_line + bit + set_off);
+        in_run = false;
+        bit += set_off;
+      }
+      cell inv = (~w) >> bit;
+      if (inv == 0)
+        break;
+      cell zero_off = rightmost_set_bit(inv);
+      run_start_line = base_line + bit + zero_off;
+      in_run = true;
+      bit += zero_off;
     }
   }
+  if (in_run)
+    finish_run(nwords * mark_bits_granularity);
 }
 
 template <typename Block> void free_list_allocator<Block>::sweep() {
@@ -476,19 +543,24 @@ template <typename Block>
 template <typename Iterator, typename Fixup>
 void free_list_allocator<Block>::compact(Iterator& iter, Fixup fixup,
                                          const Block** finger) {
-  cell dest_addr = start;
-  auto compact_block_func = [&](Block* block, cell block_size) {
-    cell block_addr = (cell)block;
-    if (!state.marked_p(block_addr))
-      return;
-    *finger = (Block*)(block_addr + block_size);
-    if (dest_addr != (cell)block) {
-      memmove((Block*)dest_addr, block, block_size);
+  cell scan = this->start;
+  cell scan_end = this->end;
+  cell dest_addr = this->start;
+  while (scan < scan_end) {
+    if (!state.marked_p(scan)) {
+      scan = state.next_marked_block_after(scan);
+      if (scan >= scan_end)
+        break;
     }
+    Block* block = (Block*)scan;
+    cell block_size = block->size(fixup);
+    *finger = (Block*)(scan + block_size);
+    if (dest_addr != scan)
+      memmove((Block*)dest_addr, block, block_size);
     iter(block, (Block*)dest_addr, block_size);
     dest_addr += block_size;
-  };
-  iterate(compact_block_func, fixup);
+    scan += block_size;
+  }
 
   // Now update the free list; there will be a single free block at
   // the end

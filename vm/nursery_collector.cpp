@@ -3,14 +3,17 @@
 namespace factor {
 
 struct nursery_copier : no_fixup {
-  bump_allocator* nursery;
+  const cell nursery_start;
+  const cell nursery_size;
   aging_space* aging;
 
   nursery_copier(bump_allocator* nursery, aging_space* aging)
-      : nursery(nursery), aging(aging) { }
+      : nursery_start(nursery->start),
+        nursery_size(nursery->size),
+        aging(aging) {}
 
   inline object* fixup_data(object* obj) {
-    if (!nursery->contains_p(obj)) {
+    if (((cell)obj - nursery_start) >= nursery_size) {
       return obj;
     }
 
@@ -23,7 +26,7 @@ struct nursery_copier : no_fixup {
     if (!newpointer)
       throw must_start_gc_again();
 
-    memcpy(newpointer, obj, size);
+    copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
     return newpointer;
   }

@@ -4,24 +4,34 @@ namespace factor {
 
 struct to_aging_copier : no_fixup {
   aging_space* aging;
-  tenured_space* tenured;
+  const cell aging_start;
+  const cell aging_size;
+  const cell tenured_start;
+  const cell tenured_size;
 
   to_aging_copier(aging_space* aging, tenured_space* tenured)
-      : aging(aging), tenured(tenured) { }
+      : aging(aging),
+        aging_start(aging->start),
+        aging_size(aging->size),
+        tenured_start(tenured->start),
+        tenured_size(tenured->size) {}
 
-  object* fixup_data(object* obj) {
-    if (aging->contains_p(obj) || tenured->contains_p(obj)) {
+  inline object* fixup_data(object* obj) {
+    if (((cell)obj - aging_start) < aging_size ||
+        ((cell)obj - tenured_start) < tenured_size) {
       return obj;
     }
 
     // Is there another forwarding pointer?
-    while (obj->forwarding_pointer_p()) {
-      object* dest = obj->forwarding_pointer();
-      obj = dest;
-    }
+    if (obj->forwarding_pointer_p()) {
+      do {
+        obj = obj->forwarding_pointer();
+      } while (obj->forwarding_pointer_p());
 
-    if (aging->contains_p(obj) || tenured->contains_p(obj)) {
-      return obj;
+      if (((cell)obj - aging_start) < aging_size ||
+          ((cell)obj - tenured_start) < tenured_size) {
+        return obj;
+      }
     }
 
     cell size = obj->size();
@@ -29,7 +39,7 @@ struct to_aging_copier : no_fixup {
     if (!newpointer)
       throw must_start_gc_again();
 
-    memcpy(newpointer, obj, size);
+    copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
 
     return newpointer;

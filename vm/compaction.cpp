@@ -48,18 +48,6 @@ struct compaction_fixup {
       return fixup_code((code_block*)compiled);
     return (code_block*)compiled;
   }
-
-  cell size(object* obj) {
-    if (data_forwarding_map->marked_p((cell)obj))
-      return obj->size(*this);
-    return data_forwarding_map->unmarked_block_size((cell)obj);
-  }
-
-  cell size(code_block* compiled) {
-    if (code_forwarding_map->marked_p((cell)compiled))
-      return compiled->size(*this);
-    return code_forwarding_map->unmarked_block_size((cell)compiled);
-  }
 };
 
 // After a compaction, invalidate any code heap roots which are not
@@ -124,12 +112,78 @@ void factor_vm::collect_compact_impl() {
 
     // Slide everything in tenured space up, and update data and code heap
     // pointers inside objects.
+    cell next_card_boundary = tenured->start;
     auto compact_object_func = [&](object* old_addr, object* new_addr, cell size) {
       (void)old_addr;
       (void)size;
-      forwarder.visit_object(new_addr);
-      forwarder.visit_object_code_block(new_addr);
-      tenured->starts.record_object_start_offset(new_addr);
+      cell obj_type = new_addr->type();
+      switch (obj_type) {
+        case ARRAY_TYPE: {
+          cell cap = array_capacity((array*)new_addr);
+          cell* st = (cell*)new_addr + 2;
+          forwarder.visit_object_array(st, st + cap);
+          break;
+        }
+        case TUPLE_TYPE: {
+          tuple_layout* lay = (tuple_layout*)fixup.translate_data(
+              untag<object>(((tuple*)new_addr)->layout));
+          cell* st = (cell*)new_addr + 1;
+          forwarder.visit_object_array(st, st + 1 + tuple_capacity(lay));
+          break;
+        }
+        case STRING_TYPE: {
+          cell* st = (cell*)new_addr + 2;
+          forwarder.visit_object_array(st, st + 2);
+          break;
+        }
+        case WORD_TYPE: {
+          cell* st = (cell*)new_addr + 1;
+          forwarder.visit_object_array(st, st + 8);
+          word* w = (word*)new_addr;
+          if (w->entry_point)
+            w->entry_point = fixup.fixup_code(w->code())->entry_point();
+          break;
+        }
+        case QUOTATION_TYPE: {
+          cell* st = (cell*)new_addr + 1;
+          forwarder.visit_object_array(st, st + 3);
+          quotation* q = (quotation*)new_addr;
+          if (q->entry_point)
+            q->entry_point = fixup.fixup_code(q->code())->entry_point();
+          break;
+        }
+        case WRAPPER_TYPE:
+        case DLL_TYPE: {
+          cell* st = (cell*)new_addr + 1;
+          forwarder.visit_object_array(st, st + 1);
+          break;
+        }
+        case ALIEN_TYPE: {
+          cell* st = (cell*)new_addr + 1;
+          forwarder.visit_object_array(st, st + 2);
+          ((alien*)new_addr)->update_address();
+          break;
+        }
+        case CALLSTACK_TYPE: {
+          callstack* stack = (callstack*)new_addr;
+          forwarder.visit_callstack_object(stack);
+          call_frame_code_block_visitor<compaction_fixup> call_frame_visitor(fixup);
+          iterate_callstack_object(stack, call_frame_visitor, fixup);
+          break;
+        }
+        case FLOAT_TYPE:
+        case BIGNUM_TYPE:
+        case BYTE_ARRAY_TYPE:
+          break;
+        default:
+          critical_error("Invalid header in compact_object_func", (cell)new_addr);
+          break;
+      }
+      cell addr = (cell)new_addr;
+      if (FACTOR_UNLIKELY(addr >= next_card_boundary)) {
+        tenured->starts.set_object_start_offset(addr);
+        next_card_boundary = (addr & ~addr_card_mask) + card_size;
+      }
     };
     tenured->compact(compact_object_func, fixup, &data_finger);
 
@@ -157,11 +211,7 @@ void factor_vm::collect_compact_impl() {
   // Each callback has a relocation with a pointer to a code block in
   // the code heap. Since the code heap has now been compacted, those
   // pointers are invalid and we need to update them.
-  auto callback_updater = [&](code_block* stub, cell size) {
-    (void)size;
-    callbacks->update(stub);
-  };
-  callbacks->allocator->iterate(callback_updater, no_fixup());
+  callbacks->update_all();
 
   code->initialize_all_blocks_set();
 
@@ -197,20 +247,27 @@ void factor_vm::collect_compact() {
 
 struct grow_heap_copier : no_fixup {
   tenured_space* new_tenured;
+  const cell new_start;
+  const cell new_size;
   cell bump_here;
+  cell next_card_boundary;
 
   explicit grow_heap_copier(tenured_space* new_tenured)
-      : new_tenured(new_tenured), bump_here(new_tenured->start) {}
+      : new_tenured(new_tenured),
+        new_start(new_tenured->start),
+        new_size(new_tenured->size),
+        bump_here(new_tenured->start),
+        next_card_boundary(new_tenured->start) {}
 
-  object* fixup_data(object* obj) {
-    if (new_tenured->contains_p(obj))
+  inline object* fixup_data(object* obj) {
+    if (((cell)obj - new_start) < new_size)
       return obj;
 
     if (obj->forwarding_pointer_p()) {
       do {
         obj = obj->forwarding_pointer();
       } while (obj->forwarding_pointer_p());
-      if (new_tenured->contains_p(obj))
+      if (((cell)obj - new_start) < new_size)
         return obj;
     }
 
@@ -220,9 +277,12 @@ struct grow_heap_copier : no_fixup {
     bump_here = dest + size;
 
     object* newpointer = (object*)dest;
-    memcpy(newpointer, obj, size);
+    copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
-    new_tenured->starts.record_object_start_offset(newpointer);
+    if (FACTOR_UNLIKELY(dest >= next_card_boundary)) {
+      new_tenured->starts.set_object_start_offset(dest);
+      next_card_boundary = (dest & ~addr_card_mask) + card_size;
+    }
     return newpointer;
   }
 };
@@ -247,8 +307,7 @@ void factor_vm::collect_resize_data_heap(data_heap* new_data) {
 
   // Single pass over live code blocks: copy header slots & embedded literals,
   // and patch RT_CARDS_OFFSET / RT_DECKS_OFFSET to the new data heap.
-  cell dirty_min = ~(cell)0;
-  cell dirty_max = 0;
+  std::vector<std::pair<cell, cell>> dirty_ranges;
   auto update_code_block = [&](code_block* compiled, cell size) {
     visitor.visit_code_block_objects(compiled);
     if (code->uninitialized_p(compiled))
@@ -280,24 +339,17 @@ void factor_vm::collect_resize_data_heap(data_heap* new_data) {
     compiled->each_instruction_operand(visit_op);
     if (modified) {
       cell b_start = (cell)compiled;
-      cell b_end = b_start + size;
-      if (b_start < dirty_min)
-        dirty_min = b_start;
-      if (b_end > dirty_max)
-        dirty_max = b_end;
+      dirty_ranges.emplace_back(b_start, b_start + size);
     }
   };
   each_code_block(update_code_block);
-  if (dirty_max > dirty_min)
-    factor::flush_icache(dirty_min, dirty_max - dirty_min);
+  flush_icache_ranges(dirty_ranges);
 
   // Linear Cheney scan over the bump-copied objects in new_tenured.
-  cell scan = new_tenured->start;
-  while (scan < visitor.fixup.bump_here) {
-    object* obj = (object*)scan;
-    visitor.visit_object(obj);
-    scan += obj->size();
-  }
+  struct bump_cursor {
+    cell& here;
+  } cursor{visitor.fixup.bump_here};
+  visitor.cheneys_algorithm(&cursor, new_tenured->start);
 
   new_tenured->initial_free_list(visitor.fixup.bump_here - new_tenured->start);
 

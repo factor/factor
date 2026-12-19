@@ -87,9 +87,56 @@ struct mark_bits {
     return bitmap_elt(marked, address);
   }
 
+  // Test and set the single start bit for an object; returns true if newly marked.
+  inline bool test_and_set_start_bit(const cell address) {
+    FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
+    cell line = block_line(address);
+    cell word_index = line / mark_bits_granularity;
+    cell mask = (cell)1 << (line & mark_bits_mask);
+    cell word = marked[word_index];
+    if (word & mask)
+      return false;
+    marked[word_index] = word | mask;
+    return true;
+  }
+
   void set_marked_p(const cell address, const cell dsize) {
     FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
     set_bitmap_range(marked, address, dsize);
+  }
+
+  // Compute live bytes and whether a contiguous unmarked gap strictly larger
+  // than min_gap_bytes exists (single linear scan over marked[]).
+  void marked_stats(cell min_gap_bytes, cell& live_bytes, bool& has_large_gap) {
+    const cell min_gap_lines = min_gap_bytes / data_alignment;
+    cell live_lines = 0;
+    cell cur_zero_lines = 0;
+    bool large_gap = false;
+
+    for (cell i = 0; i < bits_size; i++) {
+      cell w = marked[i];
+      if (w == 0) {
+        cur_zero_lines += mark_bits_granularity;
+        if (cur_zero_lines > min_gap_lines)
+          large_gap = true;
+      } else if (w == ~(cell)0) {
+        live_lines += mark_bits_granularity;
+        cur_zero_lines = 0;
+      } else {
+        live_lines += popcount(w);
+        if (!large_gap) {
+          cell tz = rightmost_set_bit(w);
+          if (cur_zero_lines + tz > min_gap_lines)
+            large_gap = true;
+          cur_zero_lines = (mark_bits_granularity - 1) - log2(w);
+        }
+      }
+    }
+    if (cur_zero_lines > min_gap_lines)
+      large_gap = true;
+
+    live_bytes = live_lines * data_alignment;
+    has_large_gap = large_gap;
   }
 
   static void fwd_sum_job(gc_par_job* j) {

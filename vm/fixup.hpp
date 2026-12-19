@@ -3,6 +3,7 @@ namespace factor {
 struct no_fixup {
   static const bool translated_code_block_map = false;
   static const bool visits_code_blocks = false;
+  static const bool deferred_range_mark = false;
 
   object* fixup_data(object* obj) { return obj; }
 

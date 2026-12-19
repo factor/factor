@@ -188,26 +188,114 @@ void slot_visitor<Fixup>::visit_object_array(cell* start, cell* end) {
     visit_handle(start++);
 }
 
+// Fused size + scannable slot range for a non-free object (no fixup needed).
+// first_slot and slot_end are cell offsets from obj; slots [first_slot, slot_end)
+// contain all pointer-bearing slots (skipping guaranteed-fixnum capacity/length).
+inline void object_layout_no_fixup(object* obj, cell obj_type,
+                                   cell& size, cell& first_slot,
+                                   cell& slot_end) {
+  switch (obj_type) {
+    case ARRAY_TYPE: {
+      cell cap = array_capacity((array*)obj);
+      size = align(sizeof(array) + cap * sizeof(cell), data_alignment);
+      first_slot = 2;
+      slot_end = 2 + cap;
+      return;
+    }
+    case TUPLE_TYPE: {
+      tuple_layout* lay = (tuple_layout*)UNTAG(((tuple*)obj)->layout);
+      cell tsz = untag_fixnum(lay->size);
+      size = align(sizeof(tuple) + tsz * sizeof(cell), data_alignment);
+      first_slot = 1;
+      slot_end = 2 + tsz;
+      return;
+    }
+    case BIGNUM_TYPE:
+      size = align(sizeof(bignum) + array_capacity((bignum*)obj) * sizeof(cell),
+                   data_alignment);
+      first_slot = 1;
+      slot_end = 1;
+      return;
+    case BYTE_ARRAY_TYPE:
+      size = align(sizeof(byte_array) + array_capacity((byte_array*)obj),
+                   data_alignment);
+      first_slot = 1;
+      slot_end = 1;
+      return;
+    case STRING_TYPE:
+      size = align(sizeof(string) + untag_fixnum(((string*)obj)->length),
+                   data_alignment);
+      first_slot = 2;
+      slot_end = 4;
+      return;
+    case CALLSTACK_TYPE:
+      size = align(sizeof(callstack) + untag_fixnum(((callstack*)obj)->length),
+                   data_alignment);
+      first_slot = 1;
+      slot_end = 1;
+      return;
+    case QUOTATION_TYPE:
+      size = align(sizeof(quotation), data_alignment);
+      first_slot = 1;
+      slot_end = 4;
+      return;
+    case WORD_TYPE:
+      size = align(sizeof(word), data_alignment);
+      first_slot = 1;
+      slot_end = 9;
+      return;
+    case FLOAT_TYPE:
+      size = align(sizeof(boxed_float), data_alignment);
+      first_slot = 1;
+      slot_end = 1;
+      return;
+    case ALIEN_TYPE:
+      size = align(sizeof(alien), data_alignment);
+      first_slot = 1;
+      slot_end = 3;
+      return;
+    case WRAPPER_TYPE:
+      size = align(sizeof(wrapper), data_alignment);
+      first_slot = 1;
+      slot_end = 2;
+      return;
+    case DLL_TYPE:
+      size = align(sizeof(dll), data_alignment);
+      first_slot = 1;
+      slot_end = 2;
+      return;
+    default:
+      critical_error("Invalid header in object_layout_no_fixup", (cell)obj);
+      size = 0;
+      first_slot = 1;
+      slot_end = 1;
+      return;
+  }
+}
+
 template <typename Fixup>
 bool slot_visitor<Fixup>::visit_object_array_precise_aging(cell* start,
                                                            cell* end,
                                                            cell aging_start,
                                                            cell aging_size) {
-  bool has_aging_ref = false;
   while (start < end) {
     cell value = *start;
     if (!immediate_p(value)) {
       cell forwarded = visit_pointer(value);
-      if (forwarded != value)
+      if (forwarded != value) {
         *start = forwarded;
-      if (!has_aging_ref &&
-          ((cell)untag<object>(forwarded) - aging_start) < aging_size) {
-        has_aging_ref = true;
+        // Forwarded from nursery into aging: guaranteed aging ref.
+        visit_object_array(start + 1, end);
+        return true;
+      }
+      if (((cell)untag<object>(forwarded) - aging_start) < aging_size) {
+        visit_object_array(start + 1, end);
+        return true;
       }
     }
     start++;
   }
-  return has_aging_ref;
+  return false;
 }
 
 template <typename Fixup> void slot_visitor<Fixup>::visit_slots(object* obj) {
@@ -248,19 +336,18 @@ template <typename Fixup> void slot_visitor<Fixup>::visit_all_roots() {
     }
   }
 
-  if (parent->callbacks->allocator->occupied_space() > 0) {
-    auto callback_slot_visitor = [&](code_block* stub, cell size) {
-      (void)size;
+  if (!parent->callbacks->live_stubs.empty()) {
+    lazy_jit_writable_scope jit_writable;
+    for (code_block* stub : parent->callbacks->live_stubs) {
       cell value = stub->owner;
       if (!immediate_p(value)) {
         cell forwarded = visit_pointer(value);
         if (forwarded != value) {
-          jit_writable_scope jit_writable;
+          jit_writable.ensure_writable();
           stub->owner = forwarded;
         }
       }
-    };
-    parent->callbacks->allocator->iterate(callback_slot_visitor, no_fixup());
+    }
   }
 
   FACTOR_FOR_EACH(parent->code->uninitialized_blocks) {
@@ -546,9 +633,19 @@ void slot_visitor<Fixup>::visit_object(object *ptr) {
 // tenured space.
 template <typename Fixup>
 void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
+  mark_bits* tenured_state =
+      Fixup::deferred_range_mark ? &parent->data->tenured->state : NULL;
+  std::vector<std::pair<cell, cell>> dirty_code_ranges;
   while (!mark_stack->empty()) {
     cell ptr = mark_stack->back();
     mark_stack->pop_back();
+
+#if defined(__GNUC__) || defined(__clang__)
+    if (mark_stack->size() >= 4) {
+      cell pf = (*mark_stack)[mark_stack->size() - 4];
+      __builtin_prefetch((const void*)(pf & ~(cell)1));
+    }
+#endif
 
     if (ptr & 1) {
       code_block* compiled = (code_block*)(ptr - 1);
@@ -578,16 +675,49 @@ void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
           }
         };
         compiled->each_instruction_operand(visit_embedded);
-        if (modified)
-          compiled->flush_icache();
+        if (modified) {
+          cell s = (cell)compiled;
+          dirty_code_ranges.emplace_back(s, s + compiled->size());
+        }
       }
     } else {
       object* obj = (object*)ptr;
-      visit_object(obj);
-      if (Fixup::visits_code_blocks)
-        visit_object_code_block(obj);
+      cell obj_type = obj->type();
+      cell size, first_slot, slot_end;
+      object_layout_no_fixup(obj, obj_type, size, first_slot, slot_end);
+
+      if (Fixup::deferred_range_mark && size > data_alignment)
+        tenured_state->set_marked_p(ptr + data_alignment, size - data_alignment);
+
+      if (obj_type == CALLSTACK_TYPE) {
+        callstack* stack = (callstack*)obj;
+        visit_callstack_object(stack);
+        if (Fixup::visits_code_blocks) {
+          call_frame_code_block_visitor<Fixup> call_frame_visitor(fixup);
+          parent->iterate_callstack_object(stack, call_frame_visitor, fixup);
+        }
+      } else {
+        if (slot_end > first_slot) {
+          cell* base = (cell*)obj;
+          visit_object_array(base + first_slot, base + slot_end);
+        }
+        if (obj_type == ALIEN_TYPE) {
+          ((alien*)obj)->update_address();
+        } else if (Fixup::visits_code_blocks) {
+          if (obj_type == WORD_TYPE) {
+            word* w = (word*)obj;
+            if (w->entry_point)
+              w->entry_point = fixup.fixup_code(w->code())->entry_point();
+          } else if (obj_type == QUOTATION_TYPE) {
+            quotation* q = (quotation*)obj;
+            if (q->entry_point)
+              q->entry_point = fixup.fixup_code(q->code())->entry_point();
+          }
+        }
+      }
     }
   }
+  flush_icache_ranges(dirty_code_ranges);
 }
 
 // Visits the instruction operands in a code block. If the operand is
@@ -601,14 +731,14 @@ void slot_visitor<Fixup>::visit_instruction_operands(code_block* block,
   if (parent->code->uninitialized_p(block))
     return;
   bool block_moved = (rel_base != block->entry_point());
-  auto visit_func = [&](instruction_operand op){
+  auto visit_func = [&](instruction_operand op) {
     relocation_type rtype = op.rel.type();
     switch (rtype) {
       case RT_LITERAL: {
         cell old_value = op.load_value(rel_base + op.rel.offset());
         if (!immediate_p(old_value)) {
           cell new_value = visit_pointer(old_value);
-          if (new_value != old_value || block_moved)
+          if (new_value != old_value || (block_moved && op.rel.relative_p()))
             op.store_value(new_value);
         }
         break;
@@ -621,7 +751,7 @@ void slot_visitor<Fixup>::visit_instruction_operands(code_block* block,
         cell offset = TAG(old_value);
         code_block* compiled = (code_block*)UNTAG(old_value);
         cell new_value = RETAG(fixup.fixup_code(compiled), offset);
-        if (new_value != old_value || block_moved)
+        if (new_value != old_value || (block_moved && op.rel.relative_p()))
           op.store_value(new_value);
         break;
       }
@@ -630,7 +760,7 @@ void slot_visitor<Fixup>::visit_instruction_operands(code_block* block,
       case RT_DLSYM: {
         if (Fixup::translated_code_block_map) {
           op.store_value(parent->compute_external_address(op));
-        } else if (block_moved) {
+        } else if (block_moved && op.rel.relative_p()) {
           // External C symbol addresses do not change during compaction;
           // re-store the already-resolved address to update PC-relative offsets.
           op.store_value(op.load_value(rel_base + op.rel.offset()));
@@ -638,7 +768,9 @@ void slot_visitor<Fixup>::visit_instruction_operands(code_block* block,
         break;
       }
       default:
-        op.store_value(parent->compute_external_address(op));
+        if (Fixup::translated_code_block_map ||
+            (block_moved && (rtype == RT_THIS || op.rel.relative_p())))
+          op.store_value(parent->compute_external_address(op));
         break;
     }
   };
@@ -708,19 +840,31 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
       for (cell ci = first_card; ci < last_card; ci += 8) {
         uint64_t word;
         memcpy(&word, &cards[ci], sizeof(word));
-        if ((word & mask_word) == 0) {
+        uint64_t dirty = word & mask_word;
+        if (dirty == 0) {
           if (PreciseAging && (word & aging_mask_word) != 0)
             deck_has_aging = true;
           continue;
         }
+        // Check if any non-dirty card in this 8-card word retains aging bit
+        // (mask == card_points_to_nursery == 0x80, card_points_to_aging == 0x40).
+        if (PreciseAging &&
+            ((~(word >> 1)) & word & aging_mask_word) != 0) {
+          deck_has_aging = true;
+        }
 
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+        FACTOR_ASSERT((mask & (mask - 1)) == 0);
+        while (dirty != 0) {
+          cell j = (cell)(__builtin_ctzll(dirty) >> 3);
+          dirty &= dirty - 1;
+          cell idx = ci + j;
+#else
         for (cell j = 0; j < 8; j++) {
           cell idx = ci + j;
-          if (!(cards[idx] & mask)) {
-            if (PreciseAging && (cards[idx] & card_points_to_aging))
-              deck_has_aging = true;
+          if (!(cards[idx] & mask))
             continue;
-          }
+#endif
 
           if (!PreciseAging)
             cards[idx] &= ~unmask;
@@ -763,7 +907,7 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
           if (cached_start != 0 && cached_end > start_addr) {
             start = cached_start;
           } else if (cached_start != 0 && cached_end == start_addr) {
-            start = gen->next_object_after(cached_start);
+            start = gen->next_allocated_object_after(cached_end);
           } else {
             gen->ensure_starts_valid();
             start = gen->starts.find_object_containing_card(
@@ -782,12 +926,24 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
 
           while (start && start < end_addr) {
             object* obj = (object*)start;
-            cell obj_size = obj->size();
-            cell obj_end = start + obj_size;
+            cell obj_size;
+            cell obj_end;
             cell slots_end = start + sizeof(cell);
             bool is_callstack = false;
-            if (!obj->free_p()) {
+            if (obj->free_p()) {
+              obj_size = ((free_heap_block*)obj)->size();
+              obj_end = start + obj_size;
+            } else {
               cell obj_type = obj->type();
+              cell first_slot, slot_end;
+              object_layout_no_fixup(obj, obj_type, obj_size, first_slot,
+                                     slot_end);
+              obj_end = start + obj_size;
+              // Skip objects that end before this dirty card (preceding clean card).
+              if (obj_end <= start_addr) {
+                start = gen->next_allocated_object_after(obj_end);
+                continue;
+              }
               if (obj_type == CALLSTACK_TYPE) {
                 is_callstack = true;
                 // Avoid re-scanning if this callstack started on an earlier dirty card.
@@ -795,19 +951,20 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
                   visit_callstack_object((callstack*)start);
                 has_aging_ref = true;
               } else {
-                cell sc = obj->slot_count();
-                slots_end = start + (1 + sc) * sizeof(cell);
-                if (sc > 0 && slots_end > start_addr) {
+                slots_end = start + slot_end * sizeof(cell);
+                if (slot_end > first_slot && slots_end > start_addr) {
                   cell* scan_start =
-                      std::max((cell*)start + 1, (cell*)start_addr);
+                      std::max((cell*)start + first_slot, (cell*)start_addr);
                   cell* scan_end =
                       std::min((cell*)slots_end, (cell*)end_addr);
-                  if (PreciseAging) {
-                    if (visit_object_array_precise_aging(
-                            scan_start, scan_end, aging_start, aging_size))
-                      has_aging_ref = true;
-                  } else {
-                    visit_object_array(scan_start, scan_end);
+                  if (scan_start < scan_end) {
+                    if (PreciseAging) {
+                      if (visit_object_array_precise_aging(
+                              scan_start, scan_end, aging_start, aging_size))
+                        has_aging_ref = true;
+                    } else {
+                      visit_object_array(scan_start, scan_end);
+                    }
                   }
                 }
                 if (obj_type == ALIEN_TYPE) {
@@ -823,7 +980,7 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
 
             if (obj_end >= end_addr)
               break;
-            start = gen->next_object_after(start);
+            start = gen->next_allocated_object_after(obj_end);
           }
 
           if (PreciseAging) {
@@ -856,6 +1013,7 @@ void slot_visitor<Fixup>::visit_code_heap_roots(std::vector<code_block*>* rememb
   if (remembered_set->empty())
     return;
   jit_writable_scope jit_writable;
+  std::vector<std::pair<cell, cell>> dirty_ranges;
   for (code_block* compiled : *remembered_set) {
     if (compiled->free_p())
       continue;
@@ -863,9 +1021,12 @@ void slot_visitor<Fixup>::visit_code_heap_roots(std::vector<code_block*>* rememb
     // relocation), which are data reads, so only instruction changes from
     // embedded literals require an icache flush.
     visit_code_block_objects(compiled);
-    if (visit_embedded_literals(compiled))
-      compiled->flush_icache();
+    if (visit_embedded_literals(compiled)) {
+      cell s = (cell)compiled;
+      dirty_ranges.emplace_back(s, s + compiled->size());
+    }
   }
+  flush_icache_ranges(dirty_ranges);
 }
 
 template <typename Fixup>
@@ -874,73 +1035,14 @@ void slot_visitor<Fixup>::cheneys_algorithm(TargetGeneration* gen, cell scan) {
   while (scan && scan < gen->here) {
     object* obj = (object*)scan;
     cell obj_type = obj->type();
-    cell size;
-    cell sc;
-    switch (obj_type) {
-      case ARRAY_TYPE: {
-        cell cap = array_capacity((array*)obj);
-        size = align(sizeof(array) + cap * sizeof(cell), data_alignment);
-        sc = 1 + cap;
-        break;
-      }
-      case TUPLE_TYPE: {
-        tuple_layout* lay = (tuple_layout*)UNTAG(((tuple*)obj)->layout);
-        cell tsz = untag_fixnum(lay->size);
-        size = align(sizeof(tuple) + tsz * sizeof(cell), data_alignment);
-        sc = 1 + tsz;
-        break;
-      }
-      case BIGNUM_TYPE:
-        size = align(sizeof(bignum) + array_capacity((bignum*)obj) * sizeof(cell), data_alignment);
-        sc = 0;
-        break;
-      case BYTE_ARRAY_TYPE:
-        size = align(sizeof(byte_array) + array_capacity((byte_array*)obj), data_alignment);
-        sc = 0;
-        break;
-      case STRING_TYPE:
-        size = align(sizeof(string) + untag_fixnum(((string*)obj)->length), data_alignment);
-        sc = 3;
-        break;
-      case CALLSTACK_TYPE:
-        size = align(sizeof(callstack) + untag_fixnum(((callstack*)obj)->length), data_alignment);
-        sc = 0;
-        break;
-      case QUOTATION_TYPE:
-        size = align(sizeof(quotation), data_alignment);
-        sc = 3;
-        break;
-      case WORD_TYPE:
-        size = align(sizeof(word), data_alignment);
-        sc = 8;
-        break;
-      case FLOAT_TYPE:
-        size = align(sizeof(boxed_float), data_alignment);
-        sc = 0;
-        break;
-      case ALIEN_TYPE:
-        size = align(sizeof(alien), data_alignment);
-        sc = 2;
-        break;
-      case WRAPPER_TYPE:
-        size = align(sizeof(wrapper), data_alignment);
-        sc = 1;
-        break;
-      case DLL_TYPE:
-        size = align(sizeof(dll), data_alignment);
-        sc = 1;
-        break;
-      default:
-        size = obj->size();
-        sc = obj->slot_count();
-        break;
-    }
+    cell size, first_slot, slot_end;
+    object_layout_no_fixup(obj, obj_type, size, first_slot, slot_end);
     if (obj_type == CALLSTACK_TYPE) {
       visit_callstack_object((callstack*)obj);
     } else {
-      if (sc > 0) {
-        cell* st = (cell*)obj + 1;
-        visit_object_array(st, st + sc);
+      if (slot_end > first_slot) {
+        cell* base = (cell*)obj;
+        visit_object_array(base + first_slot, base + slot_end);
       }
       if (obj_type == ALIEN_TYPE)
         ((alien*)obj)->update_address();

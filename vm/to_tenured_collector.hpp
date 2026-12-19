@@ -3,13 +3,18 @@ namespace factor {
 struct from_tenured_refs_copier : no_fixup {
   tenured_space* tenured;
   std::vector<cell> *mark_stack;
+  const cell tenured_start;
+  const cell tenured_size;
 
   from_tenured_refs_copier(tenured_space* tenured,
                            std::vector<cell> *mark_stack)
-      : tenured(tenured), mark_stack(mark_stack) { }
+      : tenured(tenured),
+        mark_stack(mark_stack),
+        tenured_start(tenured->start),
+        tenured_size(tenured->size) {}
 
   inline object* fixup_data(object* obj) {
-    if (tenured->contains_p(obj)) {
+    if (((cell)obj - tenured_start) < tenured_size) {
       return obj;
     }
 
@@ -19,7 +24,7 @@ struct from_tenured_refs_copier : no_fixup {
         obj = obj->forwarding_pointer();
       } while (obj->forwarding_pointer_p());
 
-      if (tenured->contains_p(obj)) {
+      if (((cell)obj - tenured_start) < tenured_size) {
         return obj;
       }
     }
@@ -29,7 +34,7 @@ struct from_tenured_refs_copier : no_fixup {
     if (!newpointer)
       throw must_start_gc_again();
 
-    memcpy(newpointer, obj, size);
+    copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
 
     if (!newpointer->leaf_p())

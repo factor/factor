@@ -15,6 +15,13 @@ object_start_map::~object_start_map() { delete[] object_start_offsets; }
 cell object_start_map::find_object_containing_card(cell card_index) {
   if (object_start_offsets[card_index] == 0)
     return start + card_index * card_size;
+  while (card_index >= 8) {
+    uint64_t w;
+    memcpy(&w, &object_start_offsets[card_index - 8], sizeof(w));
+    if (w != ~0ULL)
+      break;
+    card_index -= 8;
+  }
   while (card_index > 0) {
     card_index--;
     card offset = object_start_offsets[card_index];

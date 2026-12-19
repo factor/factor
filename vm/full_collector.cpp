@@ -4,23 +4,27 @@ namespace factor {
 
 struct full_collection_copier : no_fixup {
   static const bool visits_code_blocks = true;
+  static const bool deferred_range_mark = true;
 
   tenured_space* tenured;
   code_heap* code;
   std::vector<cell> *mark_stack;
+  const cell tenured_start;
+  const cell tenured_size;
 
   full_collection_copier(tenured_space* tenured,
                          code_heap* code,
                          std::vector<cell> *mark_stack)
-      : tenured(tenured), code(code), mark_stack(mark_stack) { }
+      : tenured(tenured),
+        code(code),
+        mark_stack(mark_stack),
+        tenured_start(tenured->start),
+        tenured_size(tenured->size) {}
 
-  object* fixup_data(object* obj) {
-    if (tenured->contains_p(obj)) {
-      if (!tenured->state.marked_p((cell)obj)) {
-        tenured->state.set_marked_p((cell)obj, obj->size());
-        if (!obj->leaf_p())
-          mark_stack->push_back((cell)obj);
-      }
+  inline object* fixup_data(object* obj) {
+    if (((cell)obj - tenured_start) < tenured_size) {
+      if (tenured->state.test_and_set_start_bit((cell)obj))
+        mark_stack->push_back((cell)obj);
       return obj;
     }
 
@@ -30,12 +34,9 @@ struct full_collection_copier : no_fixup {
         obj = obj->forwarding_pointer();
       } while (obj->forwarding_pointer_p());
 
-      if (tenured->contains_p(obj)) {
-        if (!tenured->state.marked_p((cell)obj)) {
-          tenured->state.set_marked_p((cell)obj, obj->size());
-          if (!obj->leaf_p())
-            mark_stack->push_back((cell)obj);
-        }
+      if (((cell)obj - tenured_start) < tenured_size) {
+        if (tenured->state.test_and_set_start_bit((cell)obj))
+          mark_stack->push_back((cell)obj);
         return obj;
       }
     }
@@ -44,7 +45,7 @@ struct full_collection_copier : no_fixup {
     object* newpointer = tenured->allot(size);
     if (!newpointer)
       throw must_start_gc_again();
-    memcpy(newpointer, obj, size);
+    copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
 
     tenured->state.set_marked_p((cell)newpointer, size);
@@ -121,17 +122,25 @@ void factor_vm::collect_code_sweep_impl() {
 
 void factor_vm::collect_full() {
   collect_mark_impl();
-  collect_data_sweep_impl();
 
-  if (data->low_memory_p()) {
-    // Full GC did not free up enough memory. Sweep code heap, then grow.
+  cell live_bytes = 0;
+  bool has_large_gap = false;
+  data->tenured->state.marked_stats(data->high_water_mark(), live_bytes,
+                                    has_large_gap);
+  cell free_bytes = data->tenured->size - live_bytes;
+  bool low_memory = free_bytes <= data->high_water_mark() ||
+                    free_bytes < data->tenured->size / 4;
+
+  if (low_memory) {
+    // Full GC did not free up enough memory. Sweep code heap, then grow
+    // (skipping data sweep since collect_growing_data_heap replaces tenured).
     collect_code_sweep_impl();
     set_current_gc_op(COLLECT_GROWING_DATA_HEAP_OP);
     collect_growing_data_heap(0);
     return;
-  } else if (data->high_fragmentation_p()) {
+  } else if (!has_large_gap) {
     // Enough free memory, but it is not contiguous. Compaction rebuilds
-    // the code free list and block_starts bitmap, so skip code->sweep().
+    // both data and code free lists, so skip both sweeps.
     set_current_gc_op(COLLECT_COMPACT_OP);
     collect_compact_impl();
     factor::flush_icache(code->allocator->start,
@@ -139,6 +148,7 @@ void factor_vm::collect_full() {
     return;
   }
 
+  collect_data_sweep_impl();
   collect_code_sweep_impl();
 }
 

@@ -13,6 +13,10 @@ struct object_start_map {
 
   cell find_object_containing_card(cell card_index);
   void record_object_start_offset(object* obj);
+  inline void set_object_start_offset(cell obj_addr) {
+    object_start_offsets[addr_to_card(obj_addr - start)] =
+        (card)(obj_addr & addr_card_mask);
+  }
   void clear_object_start_offsets();
   void update_card_for_sweep(cell index, uint16_t mask);
   void update_range_for_sweep(mark_bits* state, cell start_idx, cell end_idx);
