@@ -79,41 +79,26 @@ struct relocation_entry {
             (uint32_t)(offset & 0x00ffffff);
   }
 
-  relocation_type type() {
+  relocation_type type() const {
     return (relocation_type)((value & 0xf0000000) >> 28);
   }
 
-  relocation_class klass() {
+  relocation_class klass() const {
     return (relocation_class)((value & 0x0f000000) >> 24);
   }
 
-  cell offset() { return (value & 0x00ffffff); }
+  bool relative_p() const {
+    relocation_class c = klass();
+    return c == RC_RELATIVE || c == RC_RELATIVE_ARM_B ||
+           c == RC_RELATIVE_ARM_B_COND_LDR || c == RC_RELATIVE_RISCV ||
+           c == RC_RELATIVE_RISCV_JAL || c == RC_RELATIVE_RISCV_BRANCH;
+  }
 
-  int number_of_parameters() {
-    switch (type()) {
-      case RT_VM:
-        return 1;
-      case RT_DLSYM:
-        return 2;
-      case RT_ENTRY_POINT:
-      case RT_ENTRY_POINT_PIC:
-      case RT_ENTRY_POINT_PIC_TAIL:
-      case RT_LITERAL:
-      case RT_HERE:
-      case RT_UNTAGGED:
-      case RT_THIS:
-      case RT_MEGAMORPHIC_CACHE_HITS:
-      case RT_CARDS_OFFSET:
-      case RT_DECKS_OFFSET:
-      case RT_TRAMPOLINE:
-      case RT_TRAMPOLINE2:
-      case RT_INLINE_CACHE_MISS:
-      case RT_SAFEPOINT:
-        return 0;
-      default:
-        critical_error("Bad rel type in number_of_parameters()", type());
-        return -1; // Can't happen
-    }
+  cell offset() const { return (value & 0x00ffffff); }
+
+  int number_of_parameters() const {
+    relocation_type t = type();
+    return t == RT_DLSYM ? 2 : (t == RT_VM ? 1 : 0);
   }
 };
 

@@ -42,9 +42,8 @@ void jit::append_cells(std::vector<cell>* dst, array* source) {
   cell src_cap = array_capacity(source);
   if (src_cap == 0)
     return;
-  size_t old_size = dst->size();
-  dst->resize(old_size + src_cap);
-  memcpy(dst->data() + old_size, source->data(), src_cap * sizeof(cell));
+  const cell* data = source->data();
+  dst->insert(dst->end(), data, data + src_cap);
 }
 
 void jit::emit_relocation(cell relocation_template_) {
@@ -58,11 +57,9 @@ void jit::emit_relocation(cell relocation_template_) {
   const relocation_entry* relocations = reloc_ba->data<relocation_entry>();
   relocation_entry* output =
       reinterpret_cast<relocation_entry*>(relocation->data() + old_size);
-  cell code_offset = (cell)code->size();
+  uint32_t code_offset = (uint32_t)code->size();
   for (cell i = 0; i < capacity; i++) {
-    relocation_entry entry = relocations[i];
-    output[i] = relocation_entry(entry.type(), entry.klass(),
-                                 entry.offset() + code_offset);
+    output[i] = relocation_entry(relocations[i].value + code_offset);
   }
 }
 
@@ -74,9 +71,8 @@ void jit::emit(cell code_template_) {
   cell size = array_capacity(insns);
 
   if (size > 0) {
-    size_t old_size = code->size();
-    code->resize(old_size + size);
-    memcpy(code->data() + old_size, insns->data<uint8_t>(), size);
+    const uint8_t* data = insns->data<uint8_t>();
+    code->insert(code->end(), data, data + size);
   }
 }
 
@@ -123,19 +119,26 @@ code_block* jit::to_code_block(code_block_type type, cell frame_size,
   data_root<object> params_root(params_cell, parent);
 
   cell lits_cell = false_object;
+  const cell* raw_lits = NULL;
   if (!literals->empty()) {
-    cell lcnt = (cell)literals->size();
-    array* larr = parent->allot_uninitialized_array<array>(lcnt);
-    memcpy(larr->data(), literals->data(), lcnt * sizeof(cell));
-    if (!parent->nursery.contains_p(larr))
-      parent->write_barrier((object*)larr->data(), lcnt * sizeof(cell));
-    lits_cell = tag<array>(larr);
+    if (relocate) {
+      // jit_buffers[depth].literals is already traced as a GC root, so
+      // immediate relocation avoids allocating a throwaway Factor array.
+      raw_lits = literals->data();
+    } else {
+      cell lcnt = (cell)literals->size();
+      array* larr = parent->allot_uninitialized_array<array>(lcnt);
+      memcpy(larr->data(), literals->data(), lcnt * sizeof(cell));
+      if (!parent->nursery.contains_p(larr))
+        parent->write_barrier((object*)larr->data(), lcnt * sizeof(cell));
+      lits_cell = tag<array>(larr);
+    }
   }
 
   return parent->add_code_block_from_buffer(
       type, code->data(), (cell)code->size(), owner.value(),
       relocation->data(), (cell)relocation->size(),
-      params_root.value(), lits_cell, frame_size, relocate);
+      params_root.value(), lits_cell, raw_lits, frame_size, relocate);
 }
 
 }

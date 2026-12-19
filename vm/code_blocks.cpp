@@ -146,8 +146,9 @@ bool factor_vm::update_word_references(
       case RT_ENTRY_POINT_PIC: {
         fixnum old_val = op.load_value(op.pointer);
         code_block* dest = ((code_block*)old_val) - 1;
-        if (selective ? (stale_pics->count(dest) > 0 || !dest->pic_p())
-                      : (reset_inline_caches || !dest->pic_p())) {
+        if (!dest->pic_p() ||
+            (selective ? (!stale_pics->empty() && stale_pics->count(dest) > 0)
+                       : reset_inline_caches)) {
           cell owner = code_block_owner(dest);
           if (to_boolean(owner))
             store_if_changed(op, old_val, compute_entry_point_pic_address(owner));
@@ -157,8 +158,9 @@ bool factor_vm::update_word_references(
       case RT_ENTRY_POINT_PIC_TAIL: {
         fixnum old_val = op.load_value(op.pointer);
         code_block* dest = ((code_block*)old_val) - 1;
-        if (selective ? (stale_pics->count(dest) > 0 || !dest->pic_p())
-                      : (reset_inline_caches || !dest->pic_p())) {
+        if (!dest->pic_p() ||
+            (selective ? (!stale_pics->empty() && stale_pics->count(dest) > 0)
+                       : reset_inline_caches)) {
           cell owner = code_block_owner(dest);
           if (to_boolean(owner))
             store_if_changed(op, old_val, compute_entry_point_pic_tail_address(owner));
@@ -364,14 +366,14 @@ cell factor_vm::compute_external_address(instruction_operand op) {
 
 struct initial_code_block_visitor {
   factor_vm* parent;
-  cell literals;
+  const cell* lit_data;
   cell literal_index;
 
-  initial_code_block_visitor(factor_vm* parent, cell literals)
-      : parent(parent), literals(literals), literal_index(0) {}
+  initial_code_block_visitor(factor_vm* parent, const cell* lit_data)
+      : parent(parent), lit_data(lit_data), literal_index(0) {}
 
   cell next_literal() {
-    return array_nth(untag<array>(literals), literal_index++);
+    return lit_data[literal_index++];
   }
 
   fixnum compute_operand_value(instruction_operand op) {
@@ -398,12 +400,13 @@ struct initial_code_block_visitor {
   }
 };
 
-// Perform all fixups on a code block
-void factor_vm::initialize_code_block(code_block* compiled, cell literals,
-                                      bool flush_icache_p) {
+// Perform all fixups on a code block from a raw literal slice.
+void factor_vm::initialize_code_block_literals(code_block* compiled,
+                                               const cell* lit_data,
+                                               bool flush_icache_p) {
   // Resolves relocations by writing instruction operands into the code heap.
   jit_writable_scope jit_writable;
-  initial_code_block_visitor visitor(this, literals);
+  initial_code_block_visitor visitor(this, lit_data);
   compiled->each_instruction_operand(visitor);
   if (flush_icache_p)
     compiled->flush_icache();
@@ -412,6 +415,14 @@ void factor_vm::initialize_code_block(code_block* compiled, cell literals,
   // the newly-installed instruction operands might point to literals in
   // nursery or aging
   code->write_barrier(compiled);
+}
+
+// Perform all fixups on a code block
+void factor_vm::initialize_code_block(code_block* compiled, cell literals,
+                                      bool flush_icache_p) {
+  const cell* lit_data =
+      to_boolean(literals) ? untag<array>(literals)->data() : NULL;
+  initialize_code_block_literals(compiled, lit_data, flush_icache_p);
 }
 
 // Fixup labels. This is done at compile time, not image load time
@@ -440,20 +451,15 @@ void factor_vm::initialize_uninitialized_code_blocks() {
   if (code->uninitialized_blocks.empty())
     return;
   jit_writable_scope jit_writable;
-  cell dirty_min = ~(cell)0;
-  cell dirty_max = 0;
+  std::vector<std::pair<cell, cell>> dirty_ranges;
+  dirty_ranges.reserve(code->uninitialized_blocks.size());
   FACTOR_FOR_EACH(code->uninitialized_blocks) {
     code_block* cb = iter->first;
     initialize_code_block(cb, iter->second, false);
     cell cb_start = (cell)cb;
-    cell cb_end = cb_start + cb->size();
-    if (cb_start < dirty_min)
-      dirty_min = cb_start;
-    if (cb_end > dirty_max)
-      dirty_max = cb_end;
+    dirty_ranges.emplace_back(cb_start, cb_start + cb->size());
   }
-  if (dirty_max > dirty_min)
-    factor::flush_icache(dirty_min, dirty_max - dirty_min);
+  flush_icache_ranges(dirty_ranges);
   code->uninitialized_blocks.clear();
 }
 
@@ -520,13 +526,13 @@ code_block* factor_vm::add_code_block(code_block_type type, cell code_,
 }
 
 // Fast path for the non-optimizing JIT & inline cache compilers: copies machine
-// code directly from a C++ scratch buffer (avoiding a transient Factor
-// byte_array) and optionally relocates immediately inside the same W^X scope.
+// code directly from a C++ scratch buffer (avoiding transient Factor arrays)
+// and optionally relocates immediately inside the same W^X scope.
 code_block* factor_vm::add_code_block_from_buffer(
     code_block_type type, const uint8_t* code_data, cell code_length,
     cell owner_, const uint8_t* reloc_data, cell reloc_length,
-    cell parameters_, cell literals_, cell frame_size_untagged,
-    bool relocate) {
+    cell parameters_, cell literals_, const cell* raw_literals,
+    cell frame_size_untagged, bool relocate) {
   data_root<object> owner(owner_, this);
   data_root<object> parameters(parameters_, this);
   data_root<object> literals(literals_, this);
@@ -562,7 +568,14 @@ code_block* factor_vm::add_code_block_from_buffer(
   this->code->add_block_start((cell)compiled);
 
   if (relocate) {
-    initialize_code_block(compiled, literals.value());
+    // Note: when raw_literals is provided, it points into jit_buffers[depth].literals
+    // which visit_all_roots() already updated across any GC above.
+    const cell* lit_data = raw_literals
+        ? raw_literals
+        : (to_boolean(literals.value())
+               ? untag<array>(literals.value())->data()
+               : NULL);
+    initialize_code_block_literals(compiled, lit_data);
   } else {
     this->code->uninitialized_blocks.insert(
         std::make_pair(compiled, literals.value()));

@@ -54,6 +54,23 @@ struct jit_writable_scope {
   jit_writable_scope& operator=(const jit_writable_scope&) = delete;
 };
 
+struct lazy_jit_writable_scope {
+  bool flipped;
+  lazy_jit_writable_scope() : flipped(false) {}
+  inline void ensure_writable() {
+    if (!flipped && !jit_thread_writable) {
+      jit_set_writable();
+      flipped = true;
+    }
+  }
+  ~lazy_jit_writable_scope() {
+    if (flipped)
+      jit_set_executable();
+  }
+  lazy_jit_writable_scope(const lazy_jit_writable_scope&) = delete;
+  lazy_jit_writable_scope& operator=(const lazy_jit_writable_scope&) = delete;
+};
+
 // Force the code heap executable when entering Factor code from C (the
 // c-to-factor boundary), and after a non-local unwind whose abandoned C frames
 // never ran their scopes' destructors (unwind_native_frames). Mirrors the Zig
@@ -83,6 +100,9 @@ struct jit_executable_scope {
 struct jit_writable_scope {
   jit_writable_scope() {}
 };
+struct lazy_jit_writable_scope {
+  inline void ensure_writable() {}
+};
 struct jit_executable_scope {
   jit_executable_scope() {}
 };
@@ -90,6 +110,32 @@ inline void jit_set_writable() {}
 inline void jit_force_executable() {}
 
 #endif
+
+// Flush modified [start, end) ranges in the code or callback heap,
+// coalescing gaps <= 4096 bytes so sparse patches avoid flushing megabytes
+// of untouched code on ARM64 while dense patches flush in a single range.
+inline void flush_icache_ranges(std::vector<std::pair<cell, cell>>& ranges) {
+  if (ranges.empty())
+    return;
+  if (ranges.size() == 1) {
+    factor::flush_icache(ranges[0].first, ranges[0].second - ranges[0].first);
+    return;
+  }
+  std::sort(ranges.begin(), ranges.end());
+  cell cur_start = ranges[0].first;
+  cell cur_end = ranges[0].second;
+  for (size_t i = 1; i < ranges.size(); i++) {
+    if (ranges[i].first <= cur_end + 4096) {
+      if (ranges[i].second > cur_end)
+        cur_end = ranges[i].second;
+    } else {
+      factor::flush_icache(cur_start, cur_end - cur_start);
+      cur_start = ranges[i].first;
+      cur_end = ranges[i].second;
+    }
+  }
+  factor::flush_icache(cur_start, cur_end - cur_start);
+}
 
 struct code_heap {
   // The actual memory area
@@ -130,7 +176,7 @@ struct code_heap {
 
   // Direct-mapped cache of return address -> (code_block, gc_info, callsite).
   // Invalidated in O(1) by incrementing callsite_cache_epoch on code mutations.
-  static const cell callsite_cache_size = 128;
+  static const cell callsite_cache_size = 512;
   struct callsite_cache_entry {
     cell addr;
     code_block* owner;

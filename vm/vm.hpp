@@ -739,6 +739,9 @@ struct factor_vm {
                                code_block* compiled,
                                array* parameters,
                                cell index);
+  void initialize_code_block_literals(code_block* compiled,
+                                      const cell* lit_data,
+                                      bool flush_icache_p = true);
   void initialize_code_block(code_block* compiled, cell literals,
                              bool flush_icache_p = true);
   void fixup_labels(array* labels, code_block* compiled);
@@ -749,8 +752,8 @@ struct factor_vm {
   code_block* add_code_block_from_buffer(
       code_block_type type, const uint8_t* code_data, cell code_length,
       cell owner_, const uint8_t* reloc_data, cell reloc_length,
-      cell parameters_, cell literals_, cell frame_size_untagged,
-      bool relocate);
+      cell parameters_, cell literals_, const cell* raw_literals,
+      cell frame_size_untagged, bool relocate);
   void code_length_error(cell code_length);
   void initialize_uninitialized_code_blocks();
 
@@ -849,7 +852,7 @@ struct factor_vm {
   void primitive_dispatch_stats();
 
   // inline cache
-  void deallocate_inline_cache(cell return_address);
+  void deallocate_inline_cache(void* old_entry_point);
   void update_pic_count(cell type);
   cell add_inline_cache_entry(cell cache_entries_, cell klass_, cell method_);
   void update_pic_transitions(cell pic_size);

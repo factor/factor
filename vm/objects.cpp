@@ -85,19 +85,25 @@ struct slot_become_fixup : no_fixup {
   std::unordered_map<object*, object*>* become_map;
   cell min_old;
   cell max_old;
+  object* single_new;
   bool modified;
 
   slot_become_fixup(std::unordered_map<object*, object*>* become_map,
-                    cell min_old, cell max_old)
+                    cell min_old, cell max_old, object* single_new)
       : become_map(become_map),
         min_old(min_old),
         max_old(max_old),
+        single_new(single_new),
         modified(false) {}
 
   object* fixup_data(object* old) {
     cell addr = (cell)old;
     if (addr < min_old || addr > max_old)
       return old;
+    if (single_new) {
+      modified = true;
+      return single_new;
+    }
     auto iter = become_map->find(old);
     if (iter != become_map->end()) {
       modified = true;
@@ -153,18 +159,14 @@ void factor_vm::primitive_become() {
     // the whole traversal.
     jit_writable_scope jit_writable;
 
+    object* single_new =
+        become_map.size() == 1 ? become_map.begin()->second : NULL;
     slot_visitor<slot_become_fixup> visitor(
-        this, slot_become_fixup(&become_map, min_old, max_old));
+        this, slot_become_fixup(&become_map, min_old, max_old, single_new));
     visitor.visit_all_roots();
 
     // If become replaced any callback owner word, re-patch its stub entry point.
-    if (callbacks->allocator->occupied_space() > 0) {
-      auto callback_updater = [&](code_block* stub, cell size) {
-        (void)size;
-        callbacks->update(stub);
-      };
-      callbacks->allocator->iterate(callback_updater, no_fixup());
-    }
+    callbacks->update_all();
 
     auto object_become_func = [&](object* obj) {
       visitor.fixup.modified = false;
@@ -174,18 +176,20 @@ void factor_vm::primitive_become() {
     };
     each_object(object_become_func);
 
+    std::vector<std::pair<cell, cell>> dirty_ranges;
     auto code_block_become_func = [&](code_block* compiled, cell size) {
-      (void)size;
       visitor.fixup.modified = false;
       visitor.visit_code_block_objects(compiled);
       if (visitor.visit_embedded_literals(compiled)) {
-        compiled->flush_icache();
+        cell s = (cell)compiled;
+        dirty_ranges.emplace_back(s, s + size);
         visitor.fixup.modified = true;
       }
       if (visitor.fixup.modified)
         code->write_barrier(compiled);
     };
     each_code_block(code_block_become_func);
+    flush_icache_ranges(dirty_ranges);
   }
 }
 

@@ -20,9 +20,7 @@ struct pic_free_liveness_checker {
 };
 #endif
 
-void factor_vm::deallocate_inline_cache(cell return_address) {
-  // Find the call target.
-  void* old_entry_point = get_call_target(return_address);
+void factor_vm::deallocate_inline_cache(void* old_entry_point) {
   code_block* old_block = (code_block*)old_entry_point - 1;
 
   // Free the old PIC since we know its unreachable
@@ -73,8 +71,6 @@ struct inline_cache_jit : public jit {
 
 void inline_cache_jit::emit_check_and_jump(cell ic_type, cell i,
                                            cell klass, cell method_) {
-  data_root<word> method(method_, parent);
-
   // Class equal?
   cell check_type = PIC_CHECK_TAG;
   if (TAG(klass) != FIXNUM_TYPE)
@@ -89,20 +85,16 @@ void inline_cache_jit::emit_check_and_jump(cell ic_type, cell i,
   }
 
   // Yes? Jump to method
-  emit_with_literal(parent->special_objects[PIC_HIT], method.value());
+  emit_with_literal(parent->special_objects[PIC_HIT], method_);
 }
 
 // index: 0 = top of stack, 1 = item underneath, etc
 // cache_entries: array of class/method pairs
-// Allocates memory
 void inline_cache_jit::emit_inline_cache(fixnum index, cell generic_word_,
                                          cell methods_, cell cache_entries_,
                                          bool tail_call_p) {
-  data_root<word> generic_word(generic_word_, parent);
-  data_root<array> methods(methods_, parent);
-  data_root<array> cache_entries(cache_entries_, parent);
-
-  cell ic_type = determine_inline_cache_type(cache_entries.untagged());
+  array* entries = untag<array>(cache_entries_);
+  cell ic_type = determine_inline_cache_type(entries);
   parent->update_pic_count(ic_type);
 
   // Put the tag of the object, or class of the tuple in a register.
@@ -114,9 +106,9 @@ void inline_cache_jit::emit_inline_cache(fixnum index, cell generic_word_,
 
   // Generate machine code to check, in turn, if the class is one of the cached
   // entries.
-  for (cell i = 0; i < array_capacity(cache_entries.untagged()); i += 2) {
-    cell klass = array_nth(cache_entries.untagged(), i);
-    cell method = array_nth(cache_entries.untagged(), i + 1);
+  for (cell i = 0; i < array_capacity(entries); i += 2) {
+    cell klass = array_nth(entries, i);
+    cell method = array_nth(entries, i + 1);
 
     emit_check_and_jump(ic_type, i, klass, method);
   }
@@ -124,10 +116,10 @@ void inline_cache_jit::emit_inline_cache(fixnum index, cell generic_word_,
   // If none of the above conditionals tested true, then execution "falls
   // through" to here.
 
-  push(generic_word.value());
-  push(methods.value());
+  push(generic_word_);
+  push(methods_);
   push(tag_fixnum(index));
-  push(cache_entries.value());
+  push(cache_entries_);
 
   // Leave the PIC before entering the miss handler. The shared resume word
   // owns the live frame, so replacing the call target may reclaim this PIC.
@@ -210,11 +202,12 @@ cell factor_vm::inline_cache_miss(cell return_address_) {
   cell pic_size = array_capacity(cache_entries.untagged()) / 2;
 
   cell xt = 0;
+  cell resume_xt = 0;
   if (pic_size < max_pic_size) {
     cell klass = object_class(object.value());
-    cell method = lookup_method(object.value(), methods.value());
+    data_root<word> method(lookup_method(object.value(), methods.value()), this);
 
-    cell added = add_inline_cache_entry(cache_entries.value(), klass, method);
+    cell added = add_inline_cache_entry(cache_entries.value(), klass, method.value());
     // f means the pair was already cached, so a rebuilt PIC would miss the
     // same way again; fall back to the generic's full dispatch entry point.
     if (to_boolean(added)) {
@@ -227,6 +220,8 @@ cell factor_vm::inline_cache_miss(cell return_address_) {
       code_block* compiled =
           jit.to_code_block(CODE_BLOCK_PIC, JIT_FRAME_SIZE, true);
       xt = compiled->entry_point();
+      // Jump directly to the resolved method instead of re-executing the new PIC.
+      resume_xt = method->entry_point;
     } else {
       update_pic_transitions(max_pic_size);
     }
@@ -235,27 +230,32 @@ cell factor_vm::inline_cache_miss(cell return_address_) {
   }
 
   // Re-read from rooted generic_word after any allocating calls above.
-  if (xt == 0)
+  if (xt == 0) {
     xt = generic_word->entry_point;
-
-  // Install the new stub.
-  if (return_address.valid && (cell)get_call_target(return_address.value) != xt) {
-    // Since each PIC is only referenced from a single call site,
-    // if the old call target was a PIC, we can deallocate it immediately,
-    // instead of leaving dead PICs around until the next GC. The miss ran
-    // off-stack through inline-cache-miss-resume, so the PIC is not live.
-    deallocate_inline_cache(return_address.value);
-    set_call_target(return_address.value, xt);
-
-#ifdef PIC_DEBUG
-    FACTOR_PRINT("Updated " << (tail_call_site ? "tail" : "non-tail")
-                 << " call site 0x" << std::hex << return_address.value << std::dec
-                 << " with 0x" << std::hex << (cell)xt << std::dec);
-    print_callstack();
-#endif
+    resume_xt = xt;
   }
 
-  return xt;
+  // Install the new stub.
+  if (return_address.valid) {
+    void* old_target = get_call_target(return_address.value);
+    if ((cell)old_target != xt) {
+      // Since each PIC is only referenced from a single call site,
+      // if the old call target was a PIC, we can deallocate it immediately,
+      // instead of leaving dead PICs around until the next GC. The miss ran
+      // off-stack through inline-cache-miss-resume, so the PIC is not live.
+      deallocate_inline_cache(old_target);
+      set_call_target(return_address.value, xt);
+
+#ifdef PIC_DEBUG
+      FACTOR_PRINT("Updated " << (tail_call_site ? "tail" : "non-tail")
+                   << " call site 0x" << std::hex << return_address.value << std::dec
+                   << " with 0x" << std::hex << (cell)xt << std::dec);
+      print_callstack();
+#endif
+    }
+  }
+
+  return resume_xt;
 }
 
 // Allocates memory

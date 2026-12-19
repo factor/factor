@@ -5,6 +5,7 @@ namespace factor {
 // Compile a word definition with the non-optimizing compiler.
 // Allocates memory
 void factor_vm::jit_compile_word(cell word_, cell def_, bool relocating) {
+  jit_writable_scope jit_writable;
   data_root<word> word(word_, this);
   data_root<quotation> def(def_, this);
 

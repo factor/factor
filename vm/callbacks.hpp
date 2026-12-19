@@ -29,6 +29,7 @@ struct callback_heap {
   segment* seg;
   free_list_allocator<code_block>* allocator;
   factor_vm* parent;
+  std::vector<code_block*> live_stubs;
 
   callback_heap(cell size, factor_vm* parent);
   ~callback_heap();
@@ -36,7 +37,9 @@ struct callback_heap {
   instruction_operand callback_operand(code_block* stub, cell index);
   void store_callback_operand(code_block* stub, cell index, cell value);
   void update(code_block* stub);
+  void update_all();
   code_block* add(cell owner, cell return_rewind);
+  void free(code_block* stub);
 };
 
 }

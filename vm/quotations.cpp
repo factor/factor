@@ -150,25 +150,25 @@ void quotation_jit::iterate_quotation() {
   bool tail_call = false;
 
   for (cell i = 0; i < length; i++) {
-    data_root<object> obj(nth(i), parent);
+    cell obj_val = nth(i);
 
-    switch (obj.type()) {
+    switch (TAG(obj_val)) {
       case WORD_TYPE:
         // Sub-primitives
-        if (to_boolean(obj.as<word>()->subprimitive)) {
-          tail_call = emit_subprimitive(obj.value(),     // word
+        if (to_boolean(untag<word>(obj_val)->subprimitive)) {
+          tail_call = emit_subprimitive(obj_val,         // word
                                         i == length - 1, // tail_call_p
                                         stack_frame);    // stack_frame_p
         }                                                // Everything else
         else if (i == length - 1) {
           emit_epilog(stack_frame);
           tail_call = true;
-          word_jump(obj.value());
+          word_jump(obj_val);
         } else
-          word_call(obj.value());
+          word_call(obj_val);
         break;
       case WRAPPER_TYPE:
-        push(obj.as<wrapper>()->object);
+        push(untag<wrapper>(obj_val)->object);
         break;
       case BYTE_ARRAY_TYPE:
         // Primitive calls
@@ -179,17 +179,17 @@ void quotation_jit::iterate_quotation() {
 #ifdef FACTOR_X86
           parameter(tag_fixnum(0));
 #endif
-          parameter(obj.value());
+          parameter(obj_val);
           parameter(false_object);
 #ifdef FACTOR_PPC_TOC
-          parameter(obj.value());
+          parameter(obj_val);
           parameter(false_object);
 #endif
           emit(parent->special_objects[JIT_PRIMITIVE]);
 
           i++;
         } else
-          push(obj.value());
+          push(obj_val);
         break;
       case QUOTATION_TYPE:
         // 'if' preceded by two literal quotations (this is why if and ? are
@@ -203,21 +203,21 @@ void quotation_jit::iterate_quotation() {
           i += 2;
         } // dip
         else if (fast_dip_p(i, length)) {
-          emit_quotation(obj.value());
+          emit_quotation(obj_val);
           emit(parent->special_objects[JIT_DIP]);
           i++;
         } // 2dip
         else if (fast_2dip_p(i, length)) {
-          emit_quotation(obj.value());
+          emit_quotation(obj_val);
           emit(parent->special_objects[JIT_2DIP]);
           i++;
         } // 3dip
         else if (fast_3dip_p(i, length)) {
-          emit_quotation(obj.value());
+          emit_quotation(obj_val);
           emit(parent->special_objects[JIT_3DIP]);
           i++;
         } else
-          push(obj.value());
+          push(obj_val);
         break;
       case ARRAY_TYPE:
         // Method dispatch
@@ -229,10 +229,10 @@ void quotation_jit::iterate_quotation() {
         else if (declare_p(i, length))
           i++;
         else
-          push(obj.value());
+          push(obj_val);
         break;
       default:
-        push(obj.value());
+        push(obj_val);
         break;
     }
   }
@@ -251,26 +251,23 @@ cell quotation_jit::word_stack_frame_size(cell obj) {
   return JIT_FRAME_SIZE;
 }
 
-// Allocates memory
+// Does not allocate Factor heap memory (writes only into C++ jit scratch buffers).
 void quotation_jit::emit_mega_cache_lookup(cell methods_, fixnum index,
                                            cell cache_) {
-  data_root<array> methods(methods_, parent);
-  data_root<array> cache(cache_, parent);
-
   // Load the object from the datastack.
   emit_with_literal(parent->special_objects[PIC_LOAD],
                     tag_fixnum(-index * sizeof(cell)));
 
   // Do a cache lookup.
-  emit_with_literal(parent->special_objects[MEGA_LOOKUP], cache.value());
+  emit_with_literal(parent->special_objects[MEGA_LOOKUP], cache_);
 
   // If we end up here, the cache missed.
   emit(parent->special_objects[JIT_PROLOG]);
 
   // Push index, method table and cache on the stack.
-  push(methods.value());
+  push(methods_);
   push(tag_fixnum(index));
-  push(cache.value());
+  push(cache_);
   word_call(parent->special_objects[MEGA_MISS_WORD]);
 
   // Now the new method has been stored into the cache, and it's on
@@ -304,6 +301,7 @@ void factor_vm::jit_compile_quotation(cell quot_, bool relocating) {
 
 // Allocates memory
 void factor_vm::primitive_jit_compile() {
+  jit_writable_scope jit_writable;
   data_root<quotation> quot(ctx->pop(), this);
   check_tagged(quot);
   jit_compile_quotation(quot.value(), true);
@@ -518,6 +516,7 @@ fixnum factor_vm::quot_code_offset_to_scan(cell quot_, cell offset) {
 
 // Allocates memory
 cell factor_vm::lazy_jit_compile(cell quot_) {
+  jit_writable_scope jit_writable;
   data_root<quotation> quot(quot_, this);
 
   FACTOR_ASSERT(!quotation_compiled_p(quot.untagged()));

@@ -82,7 +82,6 @@ code_heap::~code_heap() {
 
 void code_heap::add_block_start(cell addr) {
   add_block_start_no_invalidate(addr);
-  invalidate_callsite_cache();
 }
 
 void code_heap::clear_block_starts_range(cell addr, cell range_size) {
@@ -192,10 +191,13 @@ void code_heap::set_safepoint_guard(bool locked) {
 }
 
 void code_heap::sweep() {
-  auto clear_free_blocks_from_all_blocks = [&](code_block* block, cell size) {
-    clear_block_starts_range((cell)block, size);
-  };
-  allocator->sweep(clear_free_blocks_from_all_blocks);
+  allocator->sweep();
+  const cell* marked = allocator->state.marked;
+  cell nwords = allocator->state.bits_size;
+  FACTOR_ASSERT(nwords <= block_starts_size);
+  for (cell i = 0; i < nwords; i++)
+    block_starts[i] &= marked[i];
+  invalidate_callsite_cache();
 #ifdef FACTOR_DEBUG
   verify_all_blocks_set();
 #endif
@@ -294,8 +296,7 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
     each_code_block(pic_finder);
   }
 
-  cell dirty_min = ~(cell)0;
-  cell dirty_max = 0;
+  std::vector<std::pair<cell, cell>> dirty_ranges;
   auto word_updater = [&](code_block* block, cell size) {
     if (reset_inline_caches && !redefined_words && block->pic_p()) {
       blanket_pics.push_back(block);
@@ -303,16 +304,11 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
     }
     if (update_word_references(block, reset_inline_caches, stale_ptr, false)) {
       cell b_start = (cell)block;
-      cell b_end = b_start + size;
-      if (b_start < dirty_min)
-        dirty_min = b_start;
-      if (b_end > dirty_max)
-        dirty_max = b_end;
+      dirty_ranges.emplace_back(b_start, b_start + size);
     }
   };
   each_code_block(word_updater);
-  if (dirty_max > dirty_min)
-    factor::flush_icache(dirty_min, dirty_max - dirty_min);
+  flush_icache_ranges(dirty_ranges);
 
   // Free invalidated PICs only after all call sites have been patched so
   // code_block_owner() never reads from freed memory.
@@ -323,13 +319,8 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
 
   // Update live C-to-Factor callback stubs so redefined words don't leave
   // callbacks jumping into stale/freed code blocks.
-  if (callbacks && callbacks->allocator->occupied_space() > 0) {
-    auto callback_updater = [&](code_block* stub, cell size) {
-      (void)size;
-      callbacks->update(stub);
-    };
-    callbacks->allocator->iterate(callback_updater, no_fixup());
-  }
+  if (callbacks)
+    callbacks->update_all();
 }
 
 // Allocates memory

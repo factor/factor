@@ -62,11 +62,47 @@ void callback_heap::store_callback_operand(code_block* stub, cell index,
 void callback_heap::update(code_block* stub) {
   word* w = untag<word>(stub->owner);
 #if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
-  store_callback_operand(stub, 6, w->entry_point);
+  instruction_operand op = callback_operand(stub, 6);
 #else
-  store_callback_operand(stub, 1, w->entry_point);
+  instruction_operand op = callback_operand(stub, 1);
 #endif
-  stub->flush_icache();
+  if (op.load_value(op.pointer) != (fixnum)w->entry_point) {
+    op.store_value(w->entry_point);
+    stub->flush_icache();
+  }
+}
+
+void callback_heap::update_all() {
+  if (live_stubs.empty())
+    return;
+  tagged<array> base_template(parent->special_objects[CALLBACK_STUB]);
+  const relocation_entry* base_rels =
+      untag<byte_array>(array_nth(base_template.untagged(), 0))
+          ->data<relocation_entry>();
+  const relocation_entry* var_rels = NULL;
+  if (array_capacity(base_template.untagged()) >= 3) {
+    array* var_template = untag<array>(array_nth(base_template.untagged(), 2));
+    var_rels = untag<byte_array>(array_nth(var_template, 0))
+                   ->data<relocation_entry>();
+  }
+#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
+  const cell ep_rel_idx = 6;
+#else
+  const cell ep_rel_idx = 1;
+#endif
+  std::vector<std::pair<cell, cell>> dirty_ranges;
+  for (code_block* stub : live_stubs) {
+    word* w = untag<word>(stub->owner);
+    const relocation_entry* rels =
+        (variadic_callback_p(stub) && var_rels) ? var_rels : base_rels;
+    instruction_operand op(rels[ep_rel_idx], stub, 0);
+    if (op.load_value(op.pointer) != (fixnum)w->entry_point) {
+      op.store_value(w->entry_point);
+      cell s = (cell)stub;
+      dirty_ranges.emplace_back(s, s + stub->size());
+    }
+  }
+  flush_icache_ranges(dirty_ranges);
 }
 
 // Unlike ordinary code, callback stubs are pinned and are freed explicitly.
@@ -185,7 +221,19 @@ code_block* callback_heap::add(cell owner, cell return_rewind) {
     store_rel(3, return_rewind);
 
   stub->flush_icache();
+  live_stubs.push_back(stub);
   return stub;
+}
+
+void callback_heap::free(code_block* stub) {
+  for (size_t i = 0; i < live_stubs.size(); i++) {
+    if (live_stubs[i] == stub) {
+      live_stubs[i] = live_stubs.back();
+      live_stubs.pop_back();
+      break;
+    }
+  }
+  allocator->free(stub);
 }
 
 // Allocates memory (add(), allot_alien())
@@ -208,7 +256,7 @@ void factor_vm::primitive_free_callback() {
     return;
   // Writes a free-list header into the MAP_JIT callback heap.
   jit_writable_scope jit_writable;
-  callbacks->allocator->free(stub);
+  callbacks->free(stub);
 }
 
 // Allocates memory

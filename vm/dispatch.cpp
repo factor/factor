@@ -122,7 +122,10 @@ void factor_vm::update_method_cache(cell cache, cell klass, cell method) {
   volatile cell* vslot = slot;
   vslot[0] = klass;
   vslot[1] = method;
-  write_barrier(slot);
+  // Skip card marking when both stored values are immediates or already tenured.
+  if ((!immediate_p(klass) && !data->tenured->contains_p(untag<object>(klass))) ||
+      (!immediate_p(method) && !data->tenured->contains_p(untag<object>(method))))
+    write_barrier(slot);
 }
 
 void factor_vm::primitive_mega_cache_miss() {
@@ -156,15 +159,7 @@ void factor_vm::primitive_mega_cache_miss() {
     klass = tag_fixnum(tag);
   }
 
-  array* cache_elements = untag<array>(cache);
-  cell hashcode = method_cache_hashcode(klass, cache_elements);
-  // Separate 64-bit stores avoid ARM64 stp store-forwarding stalls against
-  // the JIT's separate 64-bit ldr probes on the megamorphic cache.
-  cell* slot = &cache_elements->data()[hashcode];
-  volatile cell* vslot = slot;
-  vslot[0] = klass;
-  vslot[1] = method;
-  write_barrier(slot);
+  update_method_cache(cache, klass, method);
 
   cell* new_ds = ds - 2;
   current_ctx->datastack = (cell)new_ds;
