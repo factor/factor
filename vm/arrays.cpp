@@ -5,7 +5,7 @@ namespace factor {
 // Allocates memory
 array* factor_vm::allot_array(cell capacity, cell fill_) {
   if (immediate_p(fill_)) {
-    array* new_array = allot_uninitialized_array<array>(capacity);
+    array* new_array = allot_uninitialized_array<array>(capacity, false);
     memset_cell(new_array->data(), fill_, capacity * sizeof(cell));
     return new_array;
   }
@@ -25,21 +25,37 @@ void factor_vm::primitive_array() {
 
 // Allocates memory
 cell factor_vm::allot_array_4(cell v1_, cell v2_, cell v3_, cell v4_) {
+  cell aligned_size = align(array_size<array>(4), data_alignment);
+  array* a;
+  if (FACTOR_LIKELY(aligned_size < (nursery.end - nursery.here))) {
+    cell here = nursery.here;
+    nursery.here = here + aligned_size;
+    a = (array*)here;
+    a->initialize(ARRAY_TYPE);
+    a->capacity = tag_fixnum(4);
+    cell* d = a->data();
+    d[0] = v1_;
+    d[1] = v2_;
+    d[2] = v3_;
+    d[3] = v4_;
+    return tag<array>(a);
+  }
   data_root<object> v1(v1_, this);
   data_root<object> v2(v2_, this);
   data_root<object> v3(v3_, this);
   data_root<object> v4(v4_, this);
-  array *a = allot_uninitialized_array<array>(4);
-  set_array_nth(a, 0, v1.value());
-  set_array_nth(a, 1, v2.value());
-  set_array_nth(a, 2, v3.value());
-  set_array_nth(a, 3, v4.value());
+  a = allot_uninitialized_array<array>(4);
+  cell* d = a->data();
+  d[0] = v1.value();
+  d[1] = v2.value();
+  d[2] = v3.value();
+  d[3] = v4.value();
   return tag<array>(a);
 }
 
 // Allocates memory
 void factor_vm::primitive_resize_array() {
-  data_root<array> a(ctx->pop(), this);
+  tagged<array> a(ctx->pop());
   check_tagged(a);
   cell capacity = unbox_array_size();
   ctx->push(tag<array>(reallot_array(a.untagged(), capacity)));
@@ -50,7 +66,7 @@ cell factor_vm::std_vector_to_array(std::vector<cell>& elements) {
 
   cell element_count = elements.size();
   if (element_count == 0)
-    return tag<array>(allot_uninitialized_array<array>(0));
+    return tag<array>(allot_uninitialized_array<array>(0, false));
 
   data_root_ranges.push_back(
       std::make_pair(&elements[0], &elements[0] + element_count));
@@ -70,11 +86,12 @@ void growable_array::reallot_array(cell capacity) {
 // Allocates memory
 void growable_array::add(cell elt_) {
   factor_vm* parent = elements.parent;
-  data_root<object> elt(elt_, parent);
-  if (count == array_capacity(elements.untagged())) {
+  if (FACTOR_UNLIKELY(count == array_capacity(elements.untagged()))) {
+    data_root<object> elt(elt_, parent);
     reallot_array(std::max((cell)1, 2 * count));
+    elt_ = elt.value();
   }
-  parent->set_array_nth(elements.untagged(), count++, elt.value());
+  parent->set_array_nth(elements.untagged(), count++, elt_);
 }
 
 // Allocates memory

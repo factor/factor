@@ -11,7 +11,8 @@ inline void factor_vm::set_array_nth(array* array, cell slot, cell value) {
   FACTOR_ASSERT(array->type() == ARRAY_TYPE);
   cell* slot_ptr = &array->data()[slot];
   *slot_ptr = value;
-  write_barrier(slot_ptr);
+  if (!immediate_p(value))
+    write_barrier(slot_ptr);
 }
 
 struct growable_array {

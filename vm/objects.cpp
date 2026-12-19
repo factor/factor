@@ -31,8 +31,23 @@ void factor_vm::primitive_compute_identity_hashcode() {
   object_counter++;
   if (object_counter == 0)
     object_counter++;
+  // Mix address and counter so low bits have good avalanche in power-of-2 tables.
   // Keep only the bits the header can hold; 0 means "not computed yet".
-  cell hashcode = ((cell)obj ^ object_counter) & (~(cell)0 >> 6);
+  cell h = (cell)obj ^ object_counter;
+#ifdef FACTOR_64
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdULL;
+  h ^= h >> 33;
+  h *= 0xc4ceb9fe1a85ec53ULL;
+  h ^= h >> 33;
+#else
+  h ^= h >> 16;
+  h *= 0x85ebca6bU;
+  h ^= h >> 13;
+  h *= 0xc2b2ae35U;
+  h ^= h >> 16;
+#endif
+  cell hashcode = h & (~(cell)0 >> 6);
   obj->set_hashcode(hashcode == 0 ? 1 : hashcode);
 }
 
@@ -49,16 +64,16 @@ void factor_vm::primitive_set_slot() {
 
 // Allocates memory
 void factor_vm::primitive_clone() {
-
-  data_root<object> obj(ctx->peek(), this);
-
-  if (immediate_p(obj.value()))
+  cell tagged = ctx->peek();
+  if (immediate_p(tagged))
     return;
-  cell size = object_size(obj.value());
-  object* new_obj = allot_object(obj.type(), size);
-  memcpy(new_obj, obj.untagged(), size);
+  cell type = TAG(tagged);
+  cell size = untag<object>(tagged)->size();
+  object* new_obj = allot_object(type, size);
+  object* old_obj = untag<object>(ctx->peek());
+  copy_aligned_object(new_obj, old_obj, size);
   new_obj->set_hashcode(0);
-  ctx->replace(tag_dynamic(new_obj));
+  ctx->replace(RETAG(new_obj, type));
 }
 
 // Allocates memory

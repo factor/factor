@@ -23,17 +23,20 @@ array* factor_vm::allot_growarr() {
 
 // Allocates memory
 void factor_vm::growarr_add(array *growarr_, cell elt_) {
+  cell count = growarr_capacity(growarr_);
+  array* contents_ptr = untag<array>(growarr_->data()[1]);
+  if (FACTOR_LIKELY(count < array_capacity(contents_ptr))) {
+    set_array_nth(contents_ptr, count, elt_);
+    growarr_->data()[0] = tag_fixnum(count + 1);
+    return;
+  }
+
   data_root<array> growarr(growarr_, this);
   data_root<object> elt(elt_, this);
-  data_root<array> contents(growarr.untagged()->data()[1], this);
-
-  cell count = growarr_capacity(growarr.untagged());
-  if (count == array_capacity(contents.untagged())) {
-    contents.set_untagged(reallot_array(contents.untagged(), 2 * count));
-    set_array_nth(growarr.untagged(), 1, contents.value());
-  }
-  set_array_nth(contents.untagged(), count, elt.value());
-  set_array_nth(growarr.untagged(), 0, tag_fixnum(count + 1));
+  array* grown = reallot_array(contents_ptr, 2 * count);
+  set_array_nth(growarr.untagged(), 1, tag<array>(grown));
+  set_array_nth(grown, count, elt.value());
+  growarr.untagged()->data()[0] = tag_fixnum(count + 1);
 }
 
 profiling_sample profiling_sample::record_counts() volatile {

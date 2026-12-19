@@ -144,10 +144,13 @@ static bool is_reusable_vector(cell obj, fixnum expected_len, cell expected_elem
   if (check_elem0 && array_nth(arr, 0) != expected_elem0)
     return false;
   // Clear any unused backing slots (immediates, so no write barrier needed)
-  // to avoid retaining dead objects inside unused_contexts.
+  // to avoid retaining dead objects inside unused_contexts, without dirtying
+  // tenured cache lines that are already false_object.
   cell* elems = arr->data();
-  for (cell i = (cell)expected_len; i < cap; i++)
-    elems[i] = false_object;
+  for (cell i = (cell)expected_len; i < cap; i++) {
+    if (elems[i] != false_object)
+      elems[i] = false_object;
+  }
   return true;
 }
 
@@ -157,9 +160,9 @@ static void pool_current_context(factor_vm* vm) {
 
   // Evict from the front (oldest pooled context), NEVER the back: end_callback
   // is still executing on ctx's callstack until CALLBACK_STUB restores C SP.
-  while (vm->unused_contexts.size() > 10) {
+  while (vm->unused_contexts.size() > 32) {
     context* stale_context = vm->unused_contexts.front();
-    vm->unused_contexts.erase(vm->unused_contexts.begin());
+    vm->unused_contexts.pop_front();
     delete stale_context;
   }
 }
@@ -183,6 +186,18 @@ VM_C_API void reset_context(factor_vm* parent) {
   // been resetted.
 
   context* ctx = parent->ctx;
+  cell existing = ctx->context_objects[OBJ_CONTEXT];
+  if (FACTOR_LIKELY(existing != false_object &&
+                    untag<alien>(existing)->expired == false_object)) {
+    cell arg1 = ctx->pop();
+    cell arg2 = ctx->pop();
+    ctx->context_objects[OBJ_NAMESTACK] = false_object;
+    ctx->context_objects[OBJ_CATCHSTACK] = false_object;
+    ctx->reset();
+    ctx->push(arg2);
+    ctx->push(arg1);
+    return;
+  }
   data_root<object> arg1(ctx->pop(), parent);
   data_root<object> arg2(ctx->pop(), parent);
   ctx->context_objects[OBJ_NAMESTACK] = false_object;
@@ -358,12 +373,13 @@ void factor_vm::primitive_check_datastack() {
 }
 
 void factor_vm::primitive_load_locals() {
-  fixnum count = untag_fixnum(ctx->pop());
-  memcpy((cell*)(ctx->retainstack + sizeof(cell)),
-         (cell*)(ctx->datastack - sizeof(cell) * (count - 1)),
-         sizeof(cell) * count);
-  ctx->datastack -= sizeof(cell) * count;
-  ctx->retainstack += sizeof(cell) * count;
+  cell ds = ctx->datastack;
+  cell count = (cell)untag_fixnum(*(cell*)ds);
+  cell bytes = sizeof(cell) * count;
+  cell ds_src = ds - bytes;
+  copy_cells((cell*)(ctx->retainstack + sizeof(cell)), (cell*)ds_src, count);
+  ctx->datastack = ds_src - sizeof(cell);
+  ctx->retainstack += bytes;
 }
 
 }

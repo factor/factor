@@ -84,7 +84,7 @@ struct factor_vm {
   std::list<void**> function_descriptors;
 
   // Pooling unused contexts to make context allocation cheaper
-  std::vector<context*> unused_contexts;
+  std::deque<context*> unused_contexts;
 
   // Active contexts, for tracing by the GC
   std::vector<context*> active_contexts;
