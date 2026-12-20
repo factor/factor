@@ -40,12 +40,14 @@ struct startargs {
 
 // arg must be new'ed because we're going to delete it!
 void* start_standalone_factor_thread(void* arg) {
+  jit_set_writable();
   factor_vm* newvm = new_factor_vm();
   startargs* args = (startargs*)arg;
   int argc = args->argc;
   vm_char** argv = args->argv;
   delete args;
   newvm->start_standalone_factor(argc, argv);
+  delete newvm;
   return 0;
 }
 

@@ -98,6 +98,7 @@ void factor_vm::general_error(vm_error_type error, cell arg1_, cell arg2_) {
     // Clear the data roots since arg1 and arg2's destructors won't be
     // called.
     data_roots.clear();
+    data_root_ranges.clear();
     code_roots.clear();
     atomic::store(&current_jit_count, (fixnum)0);
 
@@ -160,6 +161,9 @@ void memory_signal_handler_impl() {
     if (type == ERROR_CALLSTACK_OVERFLOW)
       vm->ctx->callstack_seg->set_border_locked(true);
 #endif
+    // Fix out-of-bounds stack pointers before from_unsigned_cell can allocate
+    // a bignum and trigger a GC that scans the stacks.
+    vm->ctx->fix_stacks();
     cell number = vm->from_unsigned_cell(vm->signal_fault_addr);
     vm->general_error(type, number, false_object);
   }

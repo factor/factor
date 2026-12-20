@@ -486,8 +486,8 @@ static inline const char* alien_c_string(factor_vm* vm, cell obj) {
 void factor_vm::primitive_format_float() {
   cell locale_obj = ctx->pop();
   cell format_obj = ctx->pop();
-  fixnum precision = untag_fixnum(ctx->pop());
-  fixnum width = untag_fixnum(ctx->pop());
+  fixnum precision = to_fixnum_strict(ctx->pop());
+  fixnum width = to_fixnum_strict(ctx->pop());
   cell fill_obj = ctx->pop();
   double value = untag_float_check(ctx->peek());
 
@@ -556,13 +556,16 @@ void factor_vm::primitive_format_float() {
     localized_stream << std::setfill(fill_ch_raw);
   }
   if (width >= 0) {
-    if (width >= array_size_max)
+    if (width >= array_size_max || width > std::numeric_limits<int>::max())
       general_error(ERROR_ARRAY_SIZE, from_signed_cell(width),
                     tag_fixnum(array_size_max));
     localized_stream << std::setw(static_cast<int>(width));
   }
   if (precision >= 0) {
-    localized_stream << std::setprecision(static_cast<int>(precision));
+    int clamped_precision = precision > std::numeric_limits<int>::max()
+                                ? std::numeric_limits<int>::max()
+                                : static_cast<int>(precision);
+    localized_stream << std::setprecision(clamped_precision);
   }
   localized_stream << value;
   const std::string& tmp = localized_stream.str();

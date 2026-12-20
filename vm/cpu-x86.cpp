@@ -96,7 +96,9 @@ void factor_vm::dispatch_signal_handler(cell* sp, cell* pc, cell handler) {
     // Poking with the stack pointer on non-resumable unwind abandons C++
     // stack frames without running root destructors, so clear the root stacks.
     data_roots.clear();
+    data_root_ranges.clear();
     code_roots.clear();
+    atomic::store(&current_jit_count, (fixnum)0);
   }
 }
 
