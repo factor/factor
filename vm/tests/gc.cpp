@@ -200,6 +200,106 @@ static void test_code_blocks_retry() {
     check(discarded->data()[i] == false_object,
           "code-blocks retry left uninitialized pointer slots in tenured space");
   vm.gc(COLLECT_AGING_OP, 0);
+
+  // Verify the tenured code-blocks result array has its write barrier set when
+  // code blocks reference young-generation objects.
+  vm.gc(COLLECT_FULL_OP, 0);
+  const cell live_blocks = vm.nursery.size / (6 * sizeof(cell)) + 2;
+  data_root<factor::array> holders(vm.allot_array(live_blocks, false_object), &vm);
+  {
+    jit_writable_scope writable;
+    delete vm.code;
+    vm.code = new code_heap(align(live_blocks * 48, deck_size) + deck_size);
+    for (cell i = 0; i < live_blocks; i++) {
+      code_block* block = vm.code->allocator->allot(48);
+      check(block != NULL, "test code heap filled up");
+      block->set_type(CODE_BLOCK_UNOPTIMIZED);
+      block->owner = block->parameters = block->relocation = false_object;
+      memset(block->block_gc_info(), 0, sizeof(gc_info));
+      quotation* quot = vm.allot<quotation>(sizeof(quotation));
+      quot->array = false_object;
+      quot->cached_effect = false_object;
+      quot->cache_counter = false_object;
+      quot->entry_point = block->entry_point();
+      vm.set_array_nth(holders.untagged(), i, tag<quotation>(quot));
+    }
+    vm.code->initialize_all_blocks_set();
+  }
+  vm.gc(COLLECT_FULL_OP, 0);
+
+  // Attach a nursery object to the last code block's owner slot.
+  data_root<byte_array> young_owner(vm.allot_byte_array(16), &vm);
+  young_owner->data<uint8_t>()[0] = 0x5a;
+  check(vm.nursery.contains_p(young_owner.untagged()),
+        "expected young_owner to reside in nursery");
+  code_block* target_block =
+      untag<quotation>(holders->data()[live_blocks - 1])->code();
+  {
+    jit_writable_scope writable;
+    target_block->owner = young_owner.value();
+    vm.code->write_barrier(target_block);
+  }
+
+  vm.primitive_code_blocks();
+  data_root<factor::array> snapshot(untag<factor::array>(vm.ctx->pop()), &vm);
+  check(vm.data->tenured->contains_p(snapshot.untagged()),
+        "expected large code-blocks snapshot in tenured space");
+  cell old_young_addr = young_owner.value();
+  vm.gc(COLLECT_NURSERY_OP, 0);
+  check(young_owner.value() != old_young_addr,
+        "nursery GC did not move young_owner");
+
+  bool found = false;
+  for (cell i = 0; i < live_blocks; i++) {
+    cell slot = snapshot->data()[i * 6];
+    if (slot != false_object) {
+      check(slot == young_owner.value(),
+            "code-blocks tenured array missed write barrier on young owner");
+      check(untag<byte_array>(slot)->data<uint8_t>()[0] == 0x5a,
+            "code-blocks young owner payload corrupted after nursery GC");
+      found = true;
+    }
+  }
+  check(found, "did not find young owner in code-blocks snapshot");
+}
+
+static void test_gc_worker_pool_safety() {
+  gc_worker_pool& pool = gc_worker_pool::instance();
+  {
+    auto lock1 = pool.try_acquire();
+    check(lock1.owns_lock(), "first try_acquire on gc_worker_pool failed");
+    std::atomic<bool> second_acquired(true);
+    std::thread other([&]() {
+      auto lock2 = pool.try_acquire();
+      second_acquired.store(lock2.owns_lock(), std::memory_order_relaxed);
+    });
+    other.join();
+    check(!second_acquired.load(),
+          "gc_worker_pool allowed concurrent acquisition across threads");
+  }
+#ifndef WINDOWS
+  // After fork(), the child must safely decline parallel pool use and exit
+  // cleanly without hanging or calling std::terminate() in ~gc_worker_pool().
+  pid_t pid = fork();
+  check(pid >= 0, "fork failed");
+  if (pid == 0) {
+    auto lock = pool.try_acquire();
+    if (lock.owns_lock())
+      _exit(2);
+    ::exit(0);
+  }
+  int status = 0;
+  check(waitpid(pid, &status, 0) == pid, "waitpid failed");
+  check(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "gc_worker_pool failed or terminated in forked child");
+#endif
+}
+
+static void test_code_heap_executable_mode_init() {
+  jit_executable_scope exec;
+  code_heap heap(deck_size);
+  check(heap.allocator->free_space == heap.allocator->size,
+        "code_heap allocator failed to initialize from executable W^X mode");
 }
 
 static void test_card_scan_after_dead_tenured_prefix() {
@@ -295,6 +395,30 @@ static void test_image_code_heap_capacity() {
   check(fgets(line, sizeof(line), log) &&
             strstr(line, "Code heap too small to fit image"),
         "code heap image larger than the allocator was not rejected");
+  fclose(log);
+  fclose(file);
+
+  // Unaligned code_size must be rejected before initial_free_list().
+  h.code_size = h.compressed_code_size = data_alignment / 2;
+  file = tmpfile();
+  check(file != NULL, "tmpfile failed");
+  log = tmpfile();
+  check(log != NULL, "tmpfile failed");
+  pid = fork();
+  check(pid >= 0, "fork failed");
+  if (pid == 0) {
+    dup2(fileno(log), STDERR_FILENO);
+    init_mvm();
+    test_vm vm;
+    delete vm.code;
+    vm.load_code_heap(file, &h, &p);
+    _exit(0);
+  }
+  check(waitpid(pid, &status, 0) == pid, "waitpid failed");
+  rewind(log);
+  check(fgets(line, sizeof(line), log) &&
+            strstr(line, "unaligned code heap size"),
+        "unaligned code heap size was not rejected");
   fclose(log);
   fclose(file);
 }
@@ -699,6 +823,10 @@ int main(int argc, char** argv) {
     test_gc_events();
   if (argc == 1 || strcmp(argv[1], "code-blocks") == 0)
     test_code_blocks_retry();
+  if (argc == 1 || strcmp(argv[1], "gc-worker-pool") == 0)
+    test_gc_worker_pool_safety();
+  if (argc == 1 || strcmp(argv[1], "code-heap-wx") == 0)
+    test_code_heap_executable_mode_init();
   if (argc == 1 || strcmp(argv[1], "card-scan") == 0)
     test_card_scan_after_dead_tenured_prefix();
   if (argc == 1 || strcmp(argv[1], "thread-vms") == 0)

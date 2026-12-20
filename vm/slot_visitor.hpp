@@ -176,6 +176,11 @@ cell slot_visitor<Fixup>::visit_pointer(cell pointer) {
 template <typename Fixup> void slot_visitor<Fixup>::visit_handle(cell* handle) {
   cell value = *handle;
   if (!immediate_p(value)) {
+    if constexpr (Fixup::deferred_range_mark) {
+      if (TAG(value) == FLOAT_TYPE &&
+          fixup.mark_tenured_float(untag<object>(value)))
+        return;
+    }
     cell forwarded = visit_pointer(value);
     if (forwarded != value)
       *handle = forwarded;
@@ -471,23 +476,32 @@ void slot_visitor<Fixup>::visit_callstack_object(callstack* stack) {
 template <typename Fixup>
 void slot_visitor<Fixup>::visit_callstack(context* ctx) {
   call_frame_slot_visitor<Fixup> call_frame_visitor(this);
-#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
-  if (std::is_base_of<no_fixup, Fixup>::value) {
+  if constexpr (std::is_base_of<no_fixup, Fixup>::value) {
     cell top = ctx->callstack_top;
     cell bottom = ctx->callstack_bottom;
     code_heap* ch = parent->code;
     uint32_t epoch = ch->callsite_cache_epoch;
     while (top < bottom) {
+#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
       cell addr = *(cell*)(top + FRAME_RETURN_ADDRESS);
+#else
+      cell addr = *(cell*)top;
+#endif
       FACTOR_ASSERT(addr != 0);
       cell slot = ((addr >> 2) ^ (addr >> 11)) & (code_heap::callsite_cache_size - 1);
       auto& entry = ch->callsite_cache[slot];
       gc_info* info;
       cell callsite;
+#if !defined(FACTOR_ARM64) && !defined(FACTOR_RISCV64) && !defined(FACTOR_RISCV32)
+      cell frame_size;
+#endif
       if (entry.addr == addr && entry.epoch == epoch) {
         fixup.translate_code(entry.owner);
         info = entry.info;
         callsite = (entry.callsite == (uint32_t)-1) ? (cell)-1 : (cell)entry.callsite;
+#if !defined(FACTOR_ARM64) && !defined(FACTOR_RISCV64) && !defined(FACTOR_RISCV32)
+        frame_size = entry.frame_size;
+#endif
       } else {
         code_block* owner = ch->code_block_for_address(addr);
         fixup.translate_code(owner);
@@ -499,16 +513,23 @@ void slot_visitor<Fixup>::visit_callstack(context* ctx) {
         entry.owner = owner;
         entry.info = info;
         entry.callsite = (callsite == (cell)-1) ? (uint32_t)-1 : (uint32_t)callsite;
+#if !defined(FACTOR_ARM64) && !defined(FACTOR_RISCV64) && !defined(FACTOR_RISCV32)
+        frame_size = owner->stack_frame_size_for_address(addr);
+        entry.frame_size = frame_size;
+#endif
         entry.epoch = epoch;
       }
       if (callsite != (cell)-1)
         visit_call_frame_roots(top, info, callsite);
+#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
       top = *(cell*)top;
+#else
+      top += frame_size;
+#endif
     }
     FACTOR_ASSERT(top == bottom);
     return;
   }
-#endif
   parent->iterate_callstack(ctx, call_frame_visitor, fixup);
 }
 
@@ -635,6 +656,9 @@ template <typename Fixup>
 void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
   mark_bits* tenured_state =
       Fixup::deferred_range_mark ? &parent->data->tenured->state : NULL;
+  const cell t_start = Fixup::deferred_range_mark ? tenured_state->start : 0;
+  const cell t_size = Fixup::deferred_range_mark ? tenured_state->size : 0;
+  cell* const t_marked = Fixup::deferred_range_mark ? tenured_state->marked : NULL;
   std::vector<std::pair<cell, cell>> dirty_code_ranges;
   while (!mark_stack->empty()) {
     cell ptr = mark_stack->back();
@@ -686,8 +710,23 @@ void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
       cell size, first_slot, slot_end;
       object_layout_no_fixup(obj, obj_type, size, first_slot, slot_end);
 
-      if (Fixup::deferred_range_mark && size > data_alignment)
-        tenured_state->set_marked_p(ptr + data_alignment, size - data_alignment);
+      if constexpr (Fixup::deferred_range_mark) {
+        if (size > data_alignment) {
+          cell start_line = (ptr + data_alignment - t_start) / data_alignment;
+          cell nlines = (size - data_alignment) / data_alignment;
+          cell word_idx = start_line / mark_bits_granularity;
+          cell bit_off = start_line & mark_bits_mask;
+          if (FACTOR_LIKELY(bit_off + nlines <= mark_bits_granularity)) {
+            cell mask = (nlines == mark_bits_granularity)
+                            ? ~(cell)0
+                            : (((cell)1 << nlines) - 1) << bit_off;
+            t_marked[word_idx] |= mask;
+          } else {
+            tenured_state->set_bitmap_range(t_marked, ptr + data_alignment,
+                                            size - data_alignment);
+          }
+        }
+      }
 
       if (obj_type == CALLSTACK_TYPE) {
         callstack* stack = (callstack*)obj;
@@ -699,7 +738,34 @@ void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
       } else {
         if (slot_end > first_slot) {
           cell* base = (cell*)obj;
-          visit_object_array(base + first_slot, base + slot_end);
+          if constexpr (Fixup::deferred_range_mark) {
+            cell* scan = base + first_slot;
+            cell* scan_end = base + slot_end;
+            for (; scan < scan_end; scan++) {
+              cell value = *scan;
+              if (immediate_p(value))
+                continue;
+              cell untagged = UNTAG(value);
+              cell off = untagged - t_start;
+              if (FACTOR_LIKELY(off < t_size)) {
+                cell line = off / data_alignment;
+                cell word_idx = line / mark_bits_granularity;
+                cell bit_mask = (cell)1 << (line & mark_bits_mask);
+                cell w = t_marked[word_idx];
+                if (!(w & bit_mask)) {
+                  t_marked[word_idx] = w | bit_mask;
+                  if (TAG(value) != FLOAT_TYPE)
+                    mark_stack->push_back(untagged);
+                }
+              } else {
+                cell forwarded = visit_pointer(value);
+                if (forwarded != value)
+                  *scan = forwarded;
+              }
+            }
+          } else {
+            visit_object_array(base + first_slot, base + slot_end);
+          }
         }
         if (obj_type == ALIEN_TYPE) {
           ((alien*)obj)->update_address();

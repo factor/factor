@@ -21,6 +21,19 @@ struct full_collection_copier : no_fixup {
         tenured_start(tenured->start),
         tenured_size(tenured->size) {}
 
+  // Boxed floats are always 16 bytes (one mark line) and contain no pointers.
+  // Mark their single bit directly without pushing onto mark_stack or reading
+  // the float's cache line.
+  inline bool mark_tenured_float(object* obj) {
+    static_assert(sizeof(boxed_float) == data_alignment,
+                  "boxed_float must occupy exactly one mark line");
+    if (((cell)obj - tenured_start) < tenured_size) {
+      tenured->state.test_and_set_start_bit((cell)obj);
+      return true;
+    }
+    return false;
+  }
+
   inline object* fixup_data(object* obj) {
     if (((cell)obj - tenured_start) < tenured_size) {
       if (tenured->state.test_and_set_start_bit((cell)obj))

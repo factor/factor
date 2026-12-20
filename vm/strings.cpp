@@ -4,7 +4,8 @@ namespace factor {
 
 // Allocates memory
 string* factor_vm::allot_string_internal(cell capacity) {
-  string* str = allot<string>(string_size(capacity));
+  // All header slots are initialized to immediates, so tenured cards stay clean.
+  string* str = (string*)allot_object(STRING_TYPE, string_size(capacity), false);
 
   str->length = tag_fixnum(capacity);
   str->hashcode = false_object;

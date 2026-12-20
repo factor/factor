@@ -115,6 +115,10 @@ inline void jit_force_executable() {}
 // coalescing gaps <= 4096 bytes so sparse patches avoid flushing megabytes
 // of untouched code on ARM64 while dense patches flush in a single range.
 inline void flush_icache_ranges(std::vector<std::pair<cell, cell>>& ranges) {
+#if defined(FACTOR_X86) || defined(FACTOR_AMD64)
+  (void)ranges;
+  return;
+#else
   if (ranges.empty())
     return;
   if (ranges.size() == 1) {
@@ -135,6 +139,7 @@ inline void flush_icache_ranges(std::vector<std::pair<cell, cell>>& ranges) {
     }
   }
   factor::flush_icache(cur_start, cur_end - cur_start);
+#endif
 }
 
 struct code_heap {
@@ -183,6 +188,9 @@ struct code_heap {
     gc_info* info;
     uint32_t callsite;
     uint32_t epoch;
+#if !defined(FACTOR_ARM64) && !defined(FACTOR_RISCV64) && !defined(FACTOR_RISCV32)
+    cell frame_size;
+#endif
   };
   callsite_cache_entry callsite_cache[callsite_cache_size];
   uint32_t callsite_cache_epoch;

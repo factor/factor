@@ -50,7 +50,11 @@ code_heap::code_heap(cell size, cell preferred_start) {
   // See os-windows-*.64.cpp for seh_area usage
   cell start = (cell)seh_area + seh_area_size;
 
-  allocator = new free_list_allocator<code_block>(seg->end - start, start);
+  // Initializing the allocator writes a free-list header into MAP_JIT memory.
+  {
+    jit_writable_scope writable;
+    allocator = new free_list_allocator<code_block>(seg->end - start, start);
+  }
 
   block_starts_size =
       (allocator->size / data_alignment + mark_bits_granularity - 1) /
@@ -176,7 +180,10 @@ void code_heap::free(code_block* compiled) {
   // sets so rapid PIC churn reusing this address does not append duplicates.
   // visit_code_heap_roots skips blocks where free_p() is true.
   block_starts[word] &= mask;
-  invalidate_callsite_cache();
+  // PIC blocks never push call frames onto the callstack, so freeing a PIC
+  // cannot invalidate cached callsite entries.
+  if (!compiled->pic_p())
+    invalidate_callsite_cache();
   // Writes a free-list header into the MAP_JIT code heap.
   jit_writable_scope jit_writable;
   allocator->free(compiled);
@@ -302,6 +309,8 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
       blanket_pics.push_back(block);
       return;
     }
+    if (stale_ptr && block->pic_p() && stale_ptr->count(block))
+      return;
     if (update_word_references(block, reset_inline_caches, stale_ptr, false)) {
       cell b_start = (cell)block;
       dirty_ranges.emplace_back(b_start, b_start + size);
@@ -476,6 +485,11 @@ void factor_vm::primitive_code_blocks() {
       data[count++] = entry_point;
     };
     each_code_block(code_block_accumulator);
+
+    // allot_array(..., false_object) skips marking cards because false_object
+    // is immediate, so tenured results need a barrier for young block slots.
+    if (!nursery.contains_p(objects.untagged()) && count > 0)
+      write_barrier(objects.untagged(), sizeof(array) + count * sizeof(cell));
 
     if (!count_changed && count == block_count * 6) {
       ctx->push(objects.value());

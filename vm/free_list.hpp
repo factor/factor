@@ -238,6 +238,7 @@ free_heap_block* free_list_allocator<Block>::find_large_block(cell requested_siz
 
   // 1. Check the exact (fl, sl) bucket first (bounded probe for tight fit).
   free_heap_block* exact_head = large_blocks[fl][sl];
+  free_heap_block* exact_resume = NULL;
   if (exact_head) {
     free_heap_block* best = NULL;
     cell best_size = ~(cell)0;
@@ -257,6 +258,7 @@ free_heap_block* free_list_allocator<Block>::find_large_block(cell requested_siz
       free_space -= best_size;
       return best;
     }
+    exact_resume = cur;
   }
 
   // 2. Round up to the next non-empty (fl, sl) bucket strictly above (fl, sl).
@@ -273,20 +275,14 @@ free_heap_block* free_list_allocator<Block>::find_large_block(cell requested_siz
                        ? (fl_bitmap & (~(cell)0 << (fl + 1)))
                        : 0;
     if (fl_mask == 0) {
-      // No larger bucket exists: finish scanning the exact bucket if > 8 entries.
-      if (exact_head) {
-        free_heap_block* cur = exact_head;
-        for (int skip = 0; cur && skip < 8; skip++)
-          cur = cur->large_next();
-        while (cur) {
-          cell s = cur->size();
-          if (s >= requested_size) {
-            unlink_large_block(cur, fl, sl);
-            free_block_count--;
-            free_space -= s;
-            return cur;
-          }
-          cur = cur->large_next();
+      // No larger bucket exists: continue scanning the exact bucket past 8 entries.
+      for (free_heap_block* cur = exact_resume; cur; cur = cur->large_next()) {
+        cell s = cur->size();
+        if (s >= requested_size) {
+          unlink_large_block(cur, fl, sl);
+          free_block_count--;
+          free_space -= s;
+          return cur;
         }
       }
       return NULL;
@@ -555,8 +551,12 @@ void free_list_allocator<Block>::compact(Iterator& iter, Fixup fixup,
     Block* block = (Block*)scan;
     cell block_size = block->size(fixup);
     *finger = (Block*)(scan + block_size);
-    if (dest_addr != scan)
-      memmove((Block*)dest_addr, block, block_size);
+    if (dest_addr != scan) {
+      if (dest_addr + block_size <= scan)
+        copy_aligned_object((Block*)dest_addr, block, block_size);
+      else
+        memmove((Block*)dest_addr, block, block_size);
+    }
     iter(block, (Block*)dest_addr, block_size);
     dest_addr += block_size;
     scan += block_size;

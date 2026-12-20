@@ -84,12 +84,14 @@ data_heap* data_heap::grow(bump_allocator* vm_nursery, cell requested_bytes) {
   if (extra > ~(cell)0 - base_size)
     fatal_error("Out of memory growing data_heap", requested_bytes);
   cell new_tenured_size = base_size + extra;
-  return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size);
+  return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size,
+                       preferred_data_heap_base);
 }
 
 data_heap* data_heap::resize(bump_allocator* vm_nursery, cell new_tenured_size) {
   FACTOR_ASSERT(vm_nursery->occupied_space() == 0);
-  return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size);
+  return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size,
+                       preferred_data_heap_base);
 }
 
 template <typename Generation> void data_heap::clear_cards(Generation* gen) {
@@ -180,7 +182,8 @@ object* factor_vm::allot_large_object(cell type, cell size, bool mark_cards) {
     if (!data->tenured->can_allot_p(required_free)) {
       if (data->nursery->occupied_space() > 0)
         primitive_minor_gc();
-      gc(COLLECT_GROWING_DATA_HEAP_OP, aligned_size);
+      if (!data->tenured->can_allot_p(required_free))
+        gc(COLLECT_GROWING_DATA_HEAP_OP, aligned_size);
     }
   }
   object* obj = data->tenured->allot(aligned_size);

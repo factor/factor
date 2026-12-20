@@ -39,7 +39,11 @@ struct data_heap {
   void reset_tenured();
   bool high_fragmentation_p();
   bool low_memory_p();
-  cell high_water_mark() { return nursery->size + aging->size; }
+  // Reserve enough contiguous tenured space for all live nursery + aging
+  // objects plus worst-case small-block page-slicing slack across buckets.
+  cell high_water_mark() {
+    return nursery->size + aging->size + free_list_count * allocation_page_size;
+  }
 };
 
 struct data_heap_room {

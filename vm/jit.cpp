@@ -110,7 +110,7 @@ code_block* jit::to_code_block(code_block_type type, cell frame_size,
   cell params_cell = false_object;
   if (!parameters->empty()) {
     cell pcnt = (cell)parameters->size();
-    array* parr = parent->allot_uninitialized_array<array>(pcnt);
+    array* parr = parent->allot_uninitialized_array<array>(pcnt, false);
     memcpy(parr->data(), parameters->data(), pcnt * sizeof(cell));
     if (!parent->nursery.contains_p(parr))
       parent->write_barrier((object*)parr->data(), pcnt * sizeof(cell));
@@ -127,7 +127,7 @@ code_block* jit::to_code_block(code_block_type type, cell frame_size,
       raw_lits = literals->data();
     } else {
       cell lcnt = (cell)literals->size();
-      array* larr = parent->allot_uninitialized_array<array>(lcnt);
+      array* larr = parent->allot_uninitialized_array<array>(lcnt, false);
       memcpy(larr->data(), literals->data(), lcnt * sizeof(cell));
       if (!parent->nursery.contains_p(larr))
         parent->write_barrier((object*)larr->data(), lcnt * sizeof(cell));

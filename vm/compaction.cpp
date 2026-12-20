@@ -4,13 +4,18 @@ namespace factor {
 
 struct compaction_fixup {
   static const bool translated_code_block_map = false;
+  static const bool deferred_range_mark = false;
 
-  mark_bits* data_forwarding_map;
-  mark_bits* code_forwarding_map;
+  const cell data_start;
+  const cell* const data_marked;
+  const cell* const data_forwarding;
+  const cell code_start;
+  const cell* const code_marked;
+  const cell* const code_forwarding;
   const object** data_finger;
   const code_block** code_finger;
-  cell first_free_data;
-  cell first_free_code;
+  const cell first_free_data;
+  const cell first_free_code;
 
   compaction_fixup(mark_bits* data_forwarding_map,
                    mark_bits* code_forwarding_map,
@@ -18,23 +23,39 @@ struct compaction_fixup {
                    const code_block** code_finger,
                    cell first_free_data,
                    cell first_free_code)
-      : data_forwarding_map(data_forwarding_map),
-        code_forwarding_map(code_forwarding_map),
+      : data_start(data_forwarding_map->start),
+        data_marked(data_forwarding_map->marked),
+        data_forwarding(data_forwarding_map->forwarding),
+        code_start(code_forwarding_map->start),
+        code_marked(code_forwarding_map->marked),
+        code_forwarding(code_forwarding_map->forwarding),
         data_finger(data_finger),
         code_finger(code_finger),
         first_free_data(first_free_data),
         first_free_code(first_free_code) {}
 
-  object* fixup_data(object* obj) {
-    if ((cell)obj < first_free_data)
+  inline object* fixup_data(object* obj) {
+    cell orig = (cell)obj;
+    if (orig < first_free_data)
       return obj;
-    return (object*)data_forwarding_map->forward_block((cell)obj);
+    cell line = (orig - data_start) / data_alignment;
+    cell word_idx = line / mark_bits_granularity;
+    cell bit_off = line & mark_bits_mask;
+    cell mask = ((cell)1 << bit_off) - 1;
+    cell new_line = data_forwarding[word_idx] + popcount(data_marked[word_idx] & mask);
+    return (object*)(new_line * data_alignment + data_start);
   }
 
-  code_block* fixup_code(code_block* compiled) {
-    if ((cell)compiled < first_free_code)
+  inline code_block* fixup_code(code_block* compiled) {
+    cell orig = (cell)compiled;
+    if (orig < first_free_code)
       return compiled;
-    return (code_block*)code_forwarding_map->forward_block((cell)compiled);
+    cell line = (orig - code_start) / data_alignment;
+    cell word_idx = line / mark_bits_granularity;
+    cell bit_off = line & mark_bits_mask;
+    cell mask = ((cell)1 << bit_off) - 1;
+    cell new_line = code_forwarding[word_idx] + popcount(code_marked[word_idx] & mask);
+    return (code_block*)(new_line * data_alignment + code_start);
   }
 
   object* translate_data(const object* obj) {
@@ -187,20 +208,25 @@ void factor_vm::collect_compact_impl() {
     };
     tenured->compact(compact_object_func, fixup, &data_finger);
 
-    // Slide everything in the code heap up, and update data and code heap
-    // pointers inside code blocks.
+    // Visit roots and active callstack code blocks while code->block_starts
+    // still reflects the pre-compaction code block addresses, so we can
+    // rebuild block_starts in a single pass during code compaction below.
+    forwarder.visit_all_roots();
+    forwarder.visit_context_code_blocks();
+
+    // Slide everything in the code heap up, update data and code heap
+    // pointers inside code blocks, and rebuild block_starts in one pass.
+    memset(code->block_starts, 0, code->block_starts_size * sizeof(cell));
     auto compact_code_func = [&](code_block* old_addr,
                                  code_block* new_addr,
                                  cell size) {
       (void)size;
+      code->add_block_start_no_invalidate((cell)new_addr);
       forwarder.visit_code_block_objects(new_addr);
       cell old_entry_point = old_addr->entry_point();
       forwarder.visit_instruction_operands(new_addr, old_entry_point);
     };
     code->allocator->compact(compact_code_func, fixup, &code_finger);
-
-    forwarder.visit_all_roots();
-    forwarder.visit_context_code_blocks();
   }
 
   update_code_roots_for_compaction();
@@ -213,7 +239,10 @@ void factor_vm::collect_compact_impl() {
   // pointers are invalid and we need to update them.
   callbacks->update_all();
 
-  code->initialize_all_blocks_set();
+  code->invalidate_callsite_cache();
+#ifdef FACTOR_DEBUG
+  code->verify_all_blocks_set();
+#endif
 
   if (event)
     event->ended_phase(PHASE_DATA_COMPACTION);
@@ -227,20 +256,22 @@ void factor_vm::collect_compact() {
   if (data->high_fragmentation_p()) {
     set_current_gc_op(COLLECT_GROWING_DATA_HEAP_OP);
     collect_growing_data_heap(0);
-    return;
+  } else {
+    // Shrink oversized tenured space with strong hysteresis:
+    // only shrink when size >= 256MB, occupied < size/3, and half fits with >= 2*hwm + 32MB headroom.
+    tenured_space* ten = data->tenured;
+    cell tsz = ten->size;
+    cell occ = ten->occupied_space();
+    cell headroom = 2 * data->high_water_mark() + (cell)32 * 1024 * 1024;
+    cell half_sz = align(tsz / 2, deck_size);
+    if (tsz >= (cell)256 * 1024 * 1024 && occ < tsz / 3 &&
+        half_sz >= headroom && occ <= half_sz - headroom) {
+      collect_resize_data_heap(data->resize(&nursery, half_sz));
+    }
   }
 
-  // Shrink oversized tenured space with strong hysteresis:
-  // only shrink when size >= 256MB, occupied < size/3, and half fits with >= 2*hwm + 32MB headroom.
-  tenured_space* ten = data->tenured;
-  cell tsz = ten->size;
-  cell occ = ten->occupied_space();
-  cell headroom = 2 * data->high_water_mark() + (cell)32 * 1024 * 1024;
-  cell half_sz = align(tsz / 2, deck_size);
-  if (tsz >= (cell)256 * 1024 * 1024 && occ * 3 < tsz && occ + headroom <= half_sz) {
-    collect_resize_data_heap(data->resize(&nursery, half_sz));
-  }
-
+  // Always flush the compacted code heap, including after the grow path whose
+  // resize pass only flushes blocks with updated literal/card/deck operands.
   factor::flush_icache(code->allocator->start,
                        code->allocator->occupied_space());
 }

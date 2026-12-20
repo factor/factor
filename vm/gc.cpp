@@ -108,7 +108,8 @@ void factor_vm::gc(gc_op op, cell requested_size) {
         current_gc->event->op = current_gc->op;
 
       if (ctx && !need_unlock &&
-          (current_gc->op == COLLECT_COMPACT_OP ||
+          (current_gc->op == COLLECT_FULL_OP ||
+           current_gc->op == COLLECT_COMPACT_OP ||
            current_gc->op == COLLECT_GROWING_DATA_HEAP_OP)) {
         need_unlock = true;
         ctx->callstack_seg->set_border_locked(false);
@@ -124,6 +125,10 @@ void factor_vm::gc(gc_op op, cell requested_size) {
           collect_aging();
           if (data->high_fragmentation_p()) {
             // Change GC op so that if we fail again, we crash.
+            if (ctx && !need_unlock) {
+              need_unlock = true;
+              ctx->callstack_seg->set_border_locked(false);
+            }
             set_current_gc_op(COLLECT_FULL_OP);
             collect_full();
           }
@@ -135,6 +140,10 @@ void factor_vm::gc(gc_op op, cell requested_size) {
           collect_to_tenured();
           if (data->high_fragmentation_p()) {
             // Change GC op so that if we fail again, we crash.
+            if (ctx && !need_unlock) {
+              need_unlock = true;
+              ctx->callstack_seg->set_border_locked(false);
+            }
             set_current_gc_op(COLLECT_FULL_OP);
             collect_full();
           }
