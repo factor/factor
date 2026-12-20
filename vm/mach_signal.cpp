@@ -103,6 +103,15 @@ static kern_return_t handle_exception(mach_port_t thread, mach_port_t task,
   // Get fault information and the faulting thread's register contents..
   // See http://web.mit.edu/darwin/src/modules/xnu/osfmk/man/thread_get_state.html.
   MACH_EXC_STATE_TYPE exc_state;
+  static_assert(MACH_EXC_STATE_COUNT * sizeof(natural_t) ==
+                    sizeof(MACH_EXC_STATE_TYPE),
+                "MACH_EXC_STATE_COUNT must match MACH_EXC_STATE_TYPE");
+  static_assert(MACH_THREAD_STATE_COUNT * sizeof(natural_t) ==
+                    sizeof(MACH_THREAD_STATE_TYPE),
+                "MACH_THREAD_STATE_COUNT must match MACH_THREAD_STATE_TYPE");
+  static_assert(MACH_FLOAT_STATE_COUNT * sizeof(natural_t) ==
+                    sizeof(MACH_FLOAT_STATE_TYPE),
+                "MACH_FLOAT_STATE_COUNT must match MACH_FLOAT_STATE_TYPE");
   mach_msg_type_number_t exc_state_count = MACH_EXC_STATE_COUNT;
   if (thread_get_state(thread, MACH_EXC_STATE_FLAVOR, (natural_t*)&exc_state,
                        &exc_state_count) !=

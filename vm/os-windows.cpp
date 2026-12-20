@@ -419,8 +419,12 @@ void factor_vm::sampler_thread_loop() {
   // Scale elapsed time only: scaling the absolute QPC value can overflow
   // after sufficient system uptime. Carry fractional samples between polls.
   double pending_samples = 0;
+  bool use_sleep = samples_per_second <= 100;
   while (atomic::load(&sampling_profiler_p)) {
-    SwitchToThread();
+    if (use_sleep)
+      Sleep(1);
+    else
+      SwitchToThread();
     ok = QueryPerformanceCounter(&new_counter);
     FACTOR_ASSERT(ok);
     pending_samples += (double)(new_counter.QuadPart - counter.QuadPart) /

@@ -40,4 +40,16 @@ int main() {
   volatile factor::fixnum signed_value = 0;
   factor::atomic::store(&signed_value, factor::fixnum(-42));
   assert(factor::atomic::load(&signed_value) == -42);
+
+  volatile factor::cell cas_cell = 10;
+  assert(!factor::atomic::cas(&cas_cell, factor::cell(11), factor::cell(20)));
+  assert(factor::atomic::load(&cas_cell) == 10);
+  assert(factor::atomic::cas(&cas_cell, factor::cell(10), factor::cell(20)));
+  assert(factor::atomic::load(&cas_cell) == 20);
+
+  volatile factor::fixnum cas_fixnum = -5;
+  assert(!factor::atomic::cas(&cas_fixnum, factor::fixnum(0), factor::fixnum(7)));
+  assert(factor::atomic::load(&cas_fixnum) == -5);
+  assert(factor::atomic::cas(&cas_fixnum, factor::fixnum(-5), factor::fixnum(7)));
+  assert(factor::atomic::load(&cas_fixnum) == 7);
 }
