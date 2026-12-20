@@ -85,7 +85,7 @@ void factor_vm::init_factor(vm_parameters* p) {
   p->executable_path = vm_executable_path();
 
   if (p->image_path == NULL) {
-    if (embedded_image_p()) {
+    if (embedded_image_p(p->executable_path)) {
       p->embedded_image = true;
       p->image_path = safe_strdup(p->executable_path);
     } else
@@ -169,6 +169,7 @@ void factor_vm::stop_factor() {
 char* factor_vm::factor_eval_string(char* string) {
   void* func = alien_offset(special_objects[OBJ_EVAL_CALLBACK]);
   CODE_TO_FUNCTION_POINTER(func);
+  jit_executable_scope jit_exec;
   return ((char * (*)(char*)) func)(string);
 }
 
@@ -177,12 +178,14 @@ void factor_vm::factor_eval_free(char* result) { free(result); }
 void factor_vm::factor_yield() {
   void* func = alien_offset(special_objects[OBJ_YIELD_CALLBACK]);
   CODE_TO_FUNCTION_POINTER(func);
+  jit_executable_scope jit_exec;
   ((void(*)()) func)();
 }
 
 void factor_vm::factor_sleep(long us) {
   void* func = alien_offset(special_objects[OBJ_SLEEP_CALLBACK]);
   CODE_TO_FUNCTION_POINTER(func);
+  jit_executable_scope jit_exec;
   ((void(*)(long)) func)(us);
 }
 

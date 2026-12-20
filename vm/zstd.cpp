@@ -5,6 +5,8 @@
 
 namespace lib { namespace zstd {
   void zstd_lib::open() {
+    if (handle)
+      return;
     handle = factor::native_dlopen(ZSTD_LIB);
     if (!handle)
       factor::fatal_error(
@@ -21,6 +23,8 @@ namespace lib { namespace zstd {
   }
 
   void zstd_lib::close() {
+    if (!handle)
+      return;
     factor::native_dlclose(handle);
     handle = NULL;
   }

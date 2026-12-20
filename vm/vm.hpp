@@ -776,16 +776,18 @@ struct factor_vm {
 
   // image
   void load_data_heap(FILE* file, image_header* h, vm_parameters* p,
-                      bool pre_fixed = false);
+                      bool pre_fixed = false,
+                      lib::zstd::zstd_lib* zstd = NULL);
   void load_code_heap(FILE* file, image_header* h, vm_parameters* p,
-                      bool pre_fixed = false);
+                      bool pre_fixed = false,
+                      lib::zstd::zstd_lib* zstd = NULL);
   bool save_image(const vm_char* saving_filename, const vm_char* filename,
                   bool then_die = false);
   void primitive_save_image();
   void fixup_heaps(cell data_offset, cell code_offset, bool pre_fixed = false);
   void load_image(vm_parameters* p);
   bool read_embedded_image_footer(FILE* file, embedded_image_footer* footer);
-  bool embedded_image_p();
+  bool embedded_image_p(const vm_char* vm_path = NULL);
 
   template <typename Iterator, typename Fixup>
   void iterate_callstack_object(callstack* stack_, Iterator& iterator,

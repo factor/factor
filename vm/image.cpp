@@ -103,7 +103,7 @@ void vm_parameters::init_from_args(int argc, vm_char** argv) {
 }
 
 void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
-                               bool pre_fixed) {
+                               bool pre_fixed, lib::zstd::zstd_lib* zstd_in) {
   cell preferred_tenured_start = preferred_data_heap_base;
 #if !defined(WINDOWS) && defined(FACTOR_64)
   if (pre_fixed && h->data_relocation_base != 0 &&
@@ -112,12 +112,19 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
   }
 #endif
 
+  if ((h->data_size & (data_alignment - 1)) != 0)
+    fatal_error("Bad image: unaligned data heap size", h->data_size);
+
   if (h->data_size > std::numeric_limits<cell>::max() - h->data_size / 2)
     fatal_error("Data heap size overflow", h->data_size);
   cell min_tenured = h->data_size + h->data_size / 2;
+  if (p->young_size > std::numeric_limits<cell>::max() - p->aging_size ||
+      p->young_size + p->aging_size > std::numeric_limits<cell>::max() - deck_size)
+    fatal_error("Data heap headroom overflow", p->young_size);
   cell headroom = p->young_size + p->aging_size + deck_size;
-  if (h->data_size <= std::numeric_limits<cell>::max() - headroom)
-    min_tenured = std::max(min_tenured, h->data_size + headroom);
+  if (h->data_size > std::numeric_limits<cell>::max() - headroom)
+    fatal_error("Data heap size overflow", h->data_size);
+  min_tenured = std::max(min_tenured, h->data_size + headroom);
   p->tenured_size = std::max(min_tenured, p->tenured_size);
 
   data_heap* d = new data_heap(&nursery, p->young_size, p->aging_size,
@@ -125,45 +132,51 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
                                pre_fixed);
   set_data_heap(d);
 
-  bool uncompress = h->data_size != h->compressed_data_size;
-  auto uncompressed_data_size = uncompress ? align_page(h->data_size) : 0;
-  auto temp = uncompress &&
-              (uncompressed_data_size > data->tenured->size ||
-               h->compressed_data_size > data->tenured->size - uncompressed_data_size);
-  auto buf = temp ? malloc(h->compressed_data_size) : (char*)data->tenured->start+uncompressed_data_size;
-  if (!buf) fatal_error("Out of memory in load_data_heap", 0);
+  if (h->data_size != 0) {
+    bool uncompress = h->data_size != h->compressed_data_size;
+    if (uncompress && h->compressed_data_size == 0)
+      fatal_error("Bad image: empty compressed data heap", h->data_size);
+    cell uncompressed_data_size = uncompress ? align_page(h->data_size) : 0;
+    if (uncompress && uncompressed_data_size < h->data_size)
+      fatal_error("Data heap size overflow", h->data_size);
+    auto temp = uncompress &&
+                (uncompressed_data_size > data->tenured->size ||
+                 h->compressed_data_size > data->tenured->size - uncompressed_data_size);
+    auto buf = temp ? malloc(h->compressed_data_size) : (char*)data->tenured->start+uncompressed_data_size;
+    if (!buf) fatal_error("Out of memory in load_data_heap", 0);
 
-  fixnum bytes_read = raw_fread(buf, 1, h->compressed_data_size, file);
+    size_t bytes_read = raw_fread(buf, 1, h->compressed_data_size, file);
 
-  if ((cell)bytes_read != h->compressed_data_size) {
-    std::cout << "truncated image: " << bytes_read << " bytes read, ";
-    std::cout << h->compressed_data_size << " bytes expected\n";
-    fatal_error("load_data_heap failed", 0);
-  }
-
-  if (uncompress) {
-    lib::zstd::zstd_lib zstd;
-    zstd.open();
-    size_t result = zstd.decompress((void*)data->tenured->start, h->data_size, buf, h->compressed_data_size);
-    if (zstd.is_error(result)) {
-      std::cout << "data heap decompression: " << zstd.get_error_name(result) << '\n';
+    if (bytes_read != h->compressed_data_size) {
+      std::cout << "truncated image: " << bytes_read << " bytes read, ";
+      std::cout << h->compressed_data_size << " bytes expected\n";
       fatal_error("load_data_heap failed", 0);
     }
-    if (result != h->data_size) {
-      std::cout << "data heap decompression size mismatch: " << result
-                << " bytes decompressed, " << h->data_size << " bytes expected\n";
-      fatal_error("load_data_heap failed", 0);
-    }
-    zstd.close();
-  }
 
-  if (temp) free(buf);
+    if (uncompress) {
+      lib::zstd::zstd_lib local_zstd;
+      lib::zstd::zstd_lib* zstd = zstd_in ? zstd_in : &local_zstd;
+      zstd->open();
+      size_t result = zstd->decompress((void*)data->tenured->start, h->data_size, buf, h->compressed_data_size);
+      if (zstd->is_error(result)) {
+        std::cout << "data heap decompression: " << zstd->get_error_name(result) << '\n';
+        fatal_error("load_data_heap failed", 0);
+      }
+      if (result != h->data_size) {
+        std::cout << "data heap decompression size mismatch: " << result
+                  << " bytes decompressed, " << h->data_size << " bytes expected\n";
+        fatal_error("load_data_heap failed", 0);
+      }
+    }
+
+    if (temp) free(buf);
+  }
 
   data->tenured->initial_free_list(h->data_size);
 }
 
 void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
-                               bool pre_fixed) {
+                               bool pre_fixed, lib::zstd::zstd_lib* zstd_in) {
   cell preferred_code_start = preferred_code_heap_base;
 #if !defined(WINDOWS) && defined(FACTOR_64)
   if (pre_fixed && h->code_relocation_base != 0 &&
@@ -176,6 +189,9 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
 
   code = new code_heap(p->code_size, preferred_code_start);
 
+  if ((h->code_size & (data_alignment - 1)) != 0)
+    fatal_error("Bad image: unaligned code heap size", h->code_size);
+
   if (h->code_size > code->allocator->size)
     fatal_error("Code heap too small to fit image", h->code_size);
 
@@ -183,7 +199,11 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
 
   if (h->code_size != 0) {
     auto uncompress = h->code_size != h->compressed_code_size;
-    auto uncompressed_code_size = uncompress ? align_page(h->code_size) : 0;
+    if (uncompress && h->compressed_code_size == 0)
+      fatal_error("Bad image: empty compressed code heap", h->code_size);
+    cell uncompressed_code_size = uncompress ? align_page(h->code_size) : 0;
+    if (uncompress && uncompressed_code_size < h->code_size)
+      fatal_error("Code heap size overflow", h->code_size);
 
 #if defined(__APPLE__) && defined(FACTOR_ARM64)
     if (!uncompress) {
@@ -231,17 +251,17 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
       }
 
       if (uncompress) {
-        lib::zstd::zstd_lib zstd;
-        zstd.open();
-#if defined(__APPLE__) && defined(FACTOR_ARM64)
-        auto buf2 = malloc(uncompressed_code_size);
-        if (!buf2) fatal_error("Out of memory in load_code_heap", 0);
-#else
-        auto buf2 = (void*)code->allocator->start;
-#endif
-        size_t result = zstd.decompress(buf2, h->code_size, buf, h->compressed_code_size);
-        if (zstd.is_error(result)) {
-          std::cout << "code heap decompression: " << zstd.get_error_name(result) << '\n';
+        lib::zstd::zstd_lib local_zstd;
+        lib::zstd::zstd_lib* zstd = zstd_in ? zstd_in : &local_zstd;
+        zstd->open();
+        // jit_writable_scope is already active above, so user-space
+        // decompression can write directly into code->allocator->start
+        // (including Apple Silicon MAP_JIT pages, unlike read(2)).
+        size_t result = zstd->decompress((void*)code->allocator->start,
+                                         h->code_size, buf,
+                                         h->compressed_code_size);
+        if (zstd->is_error(result)) {
+          std::cout << "code heap decompression: " << zstd->get_error_name(result) << '\n';
           fatal_error("load_code_heap failed", 0);
         }
         if (result != h->code_size) {
@@ -249,15 +269,9 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
                     << " bytes decompressed, " << h->code_size << " bytes expected\n";
           fatal_error("load_code_heap failed", 0);
         }
-        zstd.close();
-        if (temp) free(buf);
-        buf = buf2;
       }
 
-#if defined(__APPLE__) && defined(FACTOR_ARM64)
-      memcpy((void*)(code->allocator->start), buf, h->code_size);
-      free(buf);
-#endif
+      if (temp) free(buf);
     }
   }
 
@@ -266,6 +280,7 @@ void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
 
 struct startup_fixup {
   static const bool translated_code_block_map = true;
+  static const bool deferred_range_mark = false;
 
   cell data_offset;
   cell code_offset;
@@ -303,6 +318,7 @@ struct startup_fixup {
 // live unshifted addresses while being iterated.
 struct save_image_fixup {
   static const bool translated_code_block_map = true;
+  static const bool deferred_range_mark = false;
 
   cell data_delta;
 
@@ -495,8 +511,11 @@ void factor_vm::load_image(vm_parameters* p) {
     h.compressed_code_size = h.code_size;
   }
 
-  load_data_heap(file, &h, p, pre_fixed);
-  load_code_heap(file, &h, p, pre_fixed);
+  {
+    lib::zstd::zstd_lib zstd;
+    load_data_heap(file, &h, p, pre_fixed, &zstd);
+    load_code_heap(file, &h, p, pre_fixed, &zstd);
+  }
 
   raw_fclose(file);
 
@@ -734,17 +753,25 @@ void factor_vm::primitive_save_image() {
   }
 }
 
-bool factor_vm::embedded_image_p() {
-  const vm_char* vm_path = vm_executable_path();
+bool factor_vm::embedded_image_p(const vm_char* vm_path) {
+  bool owned = false;
+  if (!vm_path) {
+    vm_path = vm_executable_path();
+    owned = true;
+  }
+  if (!vm_path)
+    return false;
   FILE* file = OPEN_READ(vm_path);
   if (!file) {
-    free((vm_char *)vm_path);
+    if (owned)
+      free((vm_char *)vm_path);
     return false;
   }
   embedded_image_footer footer;
   bool embedded_p = read_embedded_image_footer(file, &footer);
   fclose(file);
-  free((vm_char *)vm_path);
+  if (owned)
+    free((vm_char *)vm_path);
   return embedded_p;
 }
 
