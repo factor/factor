@@ -229,8 +229,8 @@ set_cc() {
     if test_programs_installed clang clang++ ; then
         [ -z "$CC" ] && CC=clang
         [ -z "$CXX" ] && CXX=clang++
-        [ -z "$CC_OPT" ] && [ "$LTO" == "1" ] && CC_OPT="-flto"
-        [ -z "$CXX_OPT" ] && [ "$LTO" == "1" ] && CXX_OPT="-flto"
+        [ -z "$CC_OPT" ] && [ "$LTO" == "1" ] && CC_OPT="-flto=thin"
+        [ -z "$CXX_OPT" ] && [ "$LTO" == "1" ] && CXX_OPT="-flto=thin"
         return
     fi
 

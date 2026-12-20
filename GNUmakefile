@@ -85,7 +85,7 @@ ifdef CONFIG
 	CFLAGS += $(SITE_CFLAGS) $(COMMON_FLAGS) $(ARCHITECTURE_FLAG)
 	# Use C++17 standard
 	CXX_STD := c++17
-	CXXFLAGS += -std=$(CXX_STD) -fno-rtti $(SITE_CXXFLAGS) $(COMMON_FLAGS) $(ARCHITECTURE_FLAG)
+	CXXFLAGS += -std=$(CXX_STD) $(SITE_CXXFLAGS) $(COMMON_FLAGS) $(ARCHITECTURE_FLAG)
 	LINKER_FLAGS += $(SITE_COMMON_LINKER_FLAGS) $(CC_OPT)
 
 	# WARNINGS=1 ./build.sh compile - enable all reasonable warnings
