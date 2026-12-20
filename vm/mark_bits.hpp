@@ -100,8 +100,19 @@ struct mark_bits {
     return true;
   }
 
-  void set_marked_p(const cell address, const cell dsize) {
+  inline void set_marked_p(const cell address, const cell dsize) {
     FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
+    cell start_line = block_line(address);
+    cell nlines = dsize / data_alignment;
+    cell word_idx = start_line / mark_bits_granularity;
+    cell bit_off = start_line & mark_bits_mask;
+    if (FACTOR_LIKELY(bit_off + nlines <= mark_bits_granularity)) {
+      cell mask = (nlines == mark_bits_granularity)
+                      ? ~(cell)0
+                      : (((cell)1 << nlines) - 1) << bit_off;
+      marked[word_idx] |= mask;
+      return;
+    }
     set_bitmap_range(marked, address, dsize);
   }
 
@@ -167,34 +178,51 @@ struct mark_bits {
     }
     if (bits_size >= gc_par_min_words) {
       gc_worker_pool& pool = gc_worker_pool::instance();
-      cell chunk = bits_size / gc_par_threads;
-      for (int t = 0; t < gc_par_threads; t++) {
-        cell st = (cell)t * chunk;
-        cell en = (t == gc_par_threads - 1) ? bits_size : st + chunk;
-        pool.jobs[t] = {marked, forwarding, st, en, 0};
+      if (auto guard = pool.try_acquire()) {
+        cell chunk = bits_size / gc_par_threads;
+        for (int t = 0; t < gc_par_threads; t++) {
+          cell st = (cell)t * chunk;
+          cell en = (t == gc_par_threads - 1) ? bits_size : st + chunk;
+          pool.jobs[t] = {marked, forwarding, st, en, 0};
+        }
+        // Pass 1: parallel popcount sums
+        pool.dispatch(fwd_sum_job);
+        fwd_sum_job(&pool.jobs[0]);
+        pool.wait();
+        // Prefix sum of chunk totals
+        cell running = 0;
+        for (int t = 0; t < gc_par_threads; t++) {
+          cell csum = pool.jobs[t].acc;
+          pool.jobs[t].acc = running;
+          running += csum;
+        }
+        // Pass 2: parallel forwarding table writes
+        pool.dispatch(fwd_write_job);
+        fwd_write_job(&pool.jobs[0]);
+        pool.wait();
+        return;
       }
-      // Pass 1: parallel popcount sums
-      pool.dispatch(fwd_sum_job);
-      fwd_sum_job(&pool.jobs[0]);
-      pool.wait();
-      // Prefix sum of chunk totals
-      cell running = 0;
-      for (int t = 0; t < gc_par_threads; t++) {
-        cell csum = pool.jobs[t].acc;
-        pool.jobs[t].acc = running;
-        running += csum;
-      }
-      // Pass 2: parallel forwarding table writes
-      pool.dispatch(fwd_write_job);
-      fwd_write_job(&pool.jobs[0]);
-      pool.wait();
-      return;
     }
     cell accum = 0;
     for (cell index = 0; index < bits_size; index++) {
       forwarding[index] = accum;
       accum += popcount(marked[index]);
     }
+  }
+
+  // Fast path for data_alignment-aligned blocks (offset == 0).
+  inline cell forward_block_aligned(const cell original) {
+    FACTOR_ASSERT((original & (data_alignment - 1)) == 0);
+    FACTOR_ASSERT(marked_p(original));
+    cell line = block_line(original);
+    cell word_idx = line / mark_bits_granularity;
+    cell bit_off = line & mark_bits_mask;
+    cell mask = ((cell)1 << bit_off) - 1;
+    cell new_line_number =
+        forwarding[word_idx] + popcount(marked[word_idx] & mask);
+    cell new_block = line_block(new_line_number);
+    FACTOR_ASSERT(new_block <= original);
+    return new_block;
   }
 
   // We have the popcount for every mark_bits_granularity entries; look

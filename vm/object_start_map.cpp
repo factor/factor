@@ -100,16 +100,18 @@ void object_start_map::sweep_job(gc_par_job* j) {
 void object_start_map::update_for_sweep(mark_bits* state) {
   if (state->bits_size >= gc_par_min_words) {
     gc_worker_pool& pool = gc_worker_pool::instance();
-    cell chunk = state->bits_size / gc_par_threads;
-    for (int t = 0; t < gc_par_threads; t++) {
-      cell st = (cell)t * chunk;
-      cell en = (t == gc_par_threads - 1) ? state->bits_size : st + chunk;
-      pool.jobs[t] = {this, state, st, en, 0};
+    if (auto guard = pool.try_acquire()) {
+      cell chunk = state->bits_size / gc_par_threads;
+      for (int t = 0; t < gc_par_threads; t++) {
+        cell st = (cell)t * chunk;
+        cell en = (t == gc_par_threads - 1) ? state->bits_size : st + chunk;
+        pool.jobs[t] = {this, state, st, en, 0};
+      }
+      pool.dispatch(sweep_job);
+      sweep_job(&pool.jobs[0]);
+      pool.wait();
+      return;
     }
-    pool.dispatch(sweep_job);
-    sweep_job(&pool.jobs[0]);
-    pool.wait();
-    return;
   }
   update_range_for_sweep(state, 0, state->bits_size);
 }

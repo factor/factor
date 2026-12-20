@@ -309,6 +309,41 @@ static void test_disarm_safepoint_after_sample() {
   vm.code->set_safepoint_guard(false);
 }
 
+static void test_gc_worker_pool_blocks_signals() {
+  test_vm vm;
+  {
+    jit_writable_scope writable;
+    vm.code = new code_heap(deck_size);
+  }
+  // Start the GC worker pool and run one job so all workers are live.
+  gc_worker_pool& pool = gc_worker_pool::instance();
+  {
+    auto guard = pool.try_acquire();
+    check(guard.owns_lock(), "gc_worker_pool try_acquire failed");
+    static std::atomic<int> ran{0};
+    ran.store(0, std::memory_order_relaxed);
+    for (int i = 0; i < gc_par_threads; i++)
+      pool.jobs[i] = {&ran, NULL, 0, 0, 0};
+    pool.dispatch([](gc_par_job* j) {
+      static_cast<std::atomic<int>*>(j->a)->fetch_add(1, std::memory_order_relaxed);
+    });
+    pool.wait();
+    check(ran.load() == gc_par_workers, "gc worker pool did not run jobs");
+  }
+
+  // Send process-directed signals; workers must have them blocked so the VM
+  // thread always handles them instead of a worker aborting in fep_signal_handler.
+  install_handler(SIGINT, fep_signal_handler);
+  for (int i = 0; i < 8; i++) {
+    factor::atomic::store(&vm.safepoint_fep_p, false);
+    vm.code->set_safepoint_guard(false);
+    check(kill(getpid(), SIGINT) == 0, "kill(SIGINT) failed");
+    check(factor::atomic::load(&vm.safepoint_fep_p),
+          "process-directed SIGINT did not reach VM thread");
+  }
+  vm.code->set_safepoint_guard(false);
+}
+
 // Each test owns its process, handlers, timers, and descriptors. A regression
 // that crashes a signal handler must not prevent the other checks from running.
 static bool run_test(const char* name, void (*test)()) {
@@ -344,5 +379,6 @@ int main() {
   passed &= run_test("fault on a foreign thread without a VM", test_foreign_fault_without_vm);
   passed &= run_test("fatal error while fatal erroring", test_fatal_error_reentry);
   passed &= run_test("signal stack with a small callstack", test_small_callstack_signal_stack);
+  passed &= run_test("gc worker pool blocks process signals", test_gc_worker_pool_blocks_signals);
   return passed ? 0 : 1;
 }
