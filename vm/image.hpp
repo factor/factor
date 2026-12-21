@@ -9,7 +9,7 @@ static const cell image_version = 5;
 // Old v5 VMs ignore reserved_4 and run full fixup_heaps normally.
 static const cell image_flag_pre_fixed = 1;
 
-#if !defined(WINDOWS) && defined(FACTOR_64)
+#if defined(FACTOR_64)
 // Preferred high virtual addresses for zero-relocation image loading.
 // Must be deck_size (256 KB) aligned with plenty of headroom between data and code.
 static const cell preferred_data_heap_base = (cell)0x60000000000ULL;

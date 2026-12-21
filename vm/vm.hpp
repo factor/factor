@@ -234,7 +234,6 @@ struct factor_vm {
   inline void ensure_dll_open(dll* d) {
     if (d->handle == dll_unopened_sentinel()) {
       ffi_dlopen(d);
-      dlsym_cache.clear();
     }
   }
 

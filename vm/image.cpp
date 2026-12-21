@@ -105,7 +105,7 @@ void vm_parameters::init_from_args(int argc, vm_char** argv) {
 void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
                                bool pre_fixed, lib::zstd::zstd_lib* zstd_in) {
   cell preferred_tenured_start = preferred_data_heap_base;
-#if !defined(WINDOWS) && defined(FACTOR_64)
+#if defined(FACTOR_64)
   if (pre_fixed && h->data_relocation_base != 0 &&
       (h->data_relocation_base % deck_size) == 0) {
     preferred_tenured_start = h->data_relocation_base;
@@ -178,9 +178,9 @@ void factor_vm::load_data_heap(FILE* file, image_header* h, vm_parameters* p,
 void factor_vm::load_code_heap(FILE* file, image_header* h, vm_parameters* p,
                                bool pre_fixed, lib::zstd::zstd_lib* zstd_in) {
   cell preferred_code_start = preferred_code_heap_base;
-#if !defined(WINDOWS) && defined(FACTOR_64)
-  if (pre_fixed && h->code_relocation_base != 0 &&
-      (h->code_relocation_base % getpagesize()) == 0) {
+#if defined(FACTOR_64)
+  if (pre_fixed && h->code_relocation_base > seh_area_size &&
+      ((h->code_relocation_base - seh_area_size) % getpagesize()) == 0) {
     preferred_code_start = h->code_relocation_base;
   }
 #else
@@ -360,6 +360,16 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
     // lazy DLL sentinels are already valid at their loaded addresses, and
     // object_start_map will be populated lazily on the first GC that needs it.
     // We only build block_starts and patch external runtime relocations.
+    const cell sp_page = code->safepoint_page;
+    const cell cards_off = cards_offset;
+    const cell decks_off = decks_offset;
+    const cell vm_addr = (cell)this;
+    const cell ic_miss_addr = (cell)&factor::inline_cache_miss;
+    const cell mega_hits_addr = (cell)&dispatch_stats.megamorphic_cache_hits;
+#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
+    const cell tramp_addr = (cell)&factor::trampoline;
+    const cell tramp2_addr = (cell)&factor::trampoline2;
+#endif
     code->live_pics.clear();
     auto fast_updater = [&](code_block* compiled, cell size) {
       (void)size;
@@ -370,6 +380,9 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
         return;
 
       byte_array* rels = untag<byte_array>(compiled->relocation);
+      array* parameters = to_boolean(compiled->parameters)
+                              ? untag<array>(compiled->parameters)
+                              : NULL;
       cell index = 0;
       cell length = untag_fixnum(rels->capacity) / sizeof(relocation_entry);
       relocation_entry* entries = rels->data<relocation_entry>();
@@ -377,6 +390,8 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
       for (cell i = 0; i < length; i++) {
         relocation_entry rel = entries[i];
         relocation_type rtype = rel.type();
+        cell target = 0;
+        bool patch = true;
         switch (rtype) {
           case RT_LITERAL:
           case RT_ENTRY_POINT:
@@ -385,12 +400,52 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
           case RT_HERE:
           case RT_UNTAGGED:
           case RT_THIS:
+            patch = false;
             break;
+          case RT_SAFEPOINT:
+            target = sp_page;
+            break;
+          case RT_CARDS_OFFSET:
+            target = cards_off;
+            break;
+          case RT_DECKS_OFFSET:
+            target = decks_off;
+            break;
+          case RT_VM:
+            target = vm_addr + untag_fixnum(array_nth(parameters, index));
+            break;
+          case RT_INLINE_CACHE_MISS:
+            target = ic_miss_addr;
+            break;
+          case RT_MEGAMORPHIC_CACHE_HITS:
+            target = mega_hits_addr;
+            break;
+          case RT_DLSYM:
+            target = compute_dlsym_address(parameters, index, false);
+            break;
+#ifdef FACTOR_PPC
+          case RT_DLSYM_TOC:
+            target = compute_dlsym_address(parameters, index, true);
+            break;
+#endif
+#if defined(FACTOR_ARM64) || defined(FACTOR_RISCV64) || defined(FACTOR_RISCV32)
+          case RT_TRAMPOLINE:
+            target = tramp_addr;
+            break;
+          case RT_TRAMPOLINE2:
+            target = tramp2_addr;
+            break;
+#endif
           default: {
             instruction_operand op(rel, compiled, index);
-            op.store_value(compute_external_address(op));
+            target = compute_external_address(op);
             break;
           }
+        }
+        if (patch) {
+          instruction_operand op(rel, compiled, index);
+          if (op.load_value(op.pointer) != (fixnum)target)
+            op.store_value(target);
         }
         index += rel.number_of_parameters();
       }
@@ -435,7 +490,7 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
         break;
       }
       case DLL_TYPE: {
-        ffi_dlopen((dll*)obj);
+        ((dll*)obj)->handle = dll_unopened_sentinel();
         break;
       }
       default: {

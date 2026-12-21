@@ -106,7 +106,6 @@ void factor_vm::primitive_existsp() {
 
 segment::segment(cell size_, bool executable_p, cell low_guard_size_,
                  cell preferred_start) {
-  (void)preferred_start;
   const cell page_size = getpagesize();
   const cell max_size = std::numeric_limits<cell>::max();
   if (size_ == 0 || size_ % page_size != 0 ||
@@ -115,17 +114,44 @@ segment::segment(cell size_, bool executable_p, cell low_guard_size_,
   size = size_;
   low_guard_size = std::max(page_size, align_page(low_guard_size_));
 
-  if (low_guard_size > max_size - page_size ||
-      size > max_size - low_guard_size - page_size)
-    fatal_error("Windows segment size overflow", size);
+  DWORD prot = executable_p ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
+  char* mem = NULL;
 
-  char* mem;
-  cell alloc_size = low_guard_size + page_size + size;
-  if ((mem = (char*)VirtualAlloc(
-           NULL, alloc_size, MEM_COMMIT,
-           executable_p ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE)) ==
-      0) {
-    fatal_error("Out of memory in VirtualAlloc", alloc_size);
+#if defined(FACTOR_64)
+  if (preferred_start != 0) {
+    static const cell granularity = []() -> cell {
+      SYSTEM_INFO si;
+      GetSystemInfo(&si);
+      return (cell)si.dwAllocationGranularity;
+    }();
+    if (granularity > 0 && (preferred_start % granularity) == 0) {
+      cell aligned_guard = align(low_guard_size, granularity);
+      if (aligned_guard >= low_guard_size && preferred_start > aligned_guard &&
+          aligned_guard <= max_size - page_size &&
+          size <= max_size - aligned_guard - page_size) {
+        cell hint = preferred_start - aligned_guard;
+        cell hint_alloc_size = aligned_guard + page_size + size;
+        mem = (char*)VirtualAlloc((void*)hint, hint_alloc_size,
+                                  MEM_RESERVE | MEM_COMMIT, prot);
+        if (mem != NULL) {
+          low_guard_size = aligned_guard;
+        }
+      }
+    }
+  }
+#else
+  (void)preferred_start;
+#endif
+
+  if (mem == NULL) {
+    if (low_guard_size > max_size - page_size ||
+        size > max_size - low_guard_size - page_size)
+      fatal_error("Windows segment size overflow", size);
+
+    cell alloc_size = low_guard_size + page_size + size;
+    if ((mem = (char*)VirtualAlloc(NULL, alloc_size, MEM_COMMIT, prot)) == 0) {
+      fatal_error("Out of memory in VirtualAlloc", alloc_size);
+    }
   }
 
   start = (cell)mem + low_guard_size;
