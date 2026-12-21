@@ -65,6 +65,7 @@ M: ##inc visit-insn ( state insn -- state' )
 
 M: ##replace-imm visit-insn live-location ;
 M: ##replace visit-insn live-location ;
+M: ##clear visit-insn live-location ;
 
 M: ##call visit-insn ( state insn -- state' )
     drop dup ensure-no-vacant ;
