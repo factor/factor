@@ -175,8 +175,9 @@ static kern_return_t handle_exception(mach_port_t thread, mach_port_t task,
   return KERN_SUCCESS;
 }
 
-// macOS's exc_server needs to resolve this handler even with hidden visibility.
-VM_C_API kern_return_t catch_exception_raise(
+// macOS's exc_server needs to resolve this handler even with hidden visibility
+// and ThinLTO dead-stripping.
+VM_C_API __attribute__((used)) kern_return_t catch_exception_raise(
     mach_port_t exception_port, mach_port_t thread, mach_port_t task,
     exception_type_t exception, exception_data_t code,
     mach_msg_type_number_t code_count) {
