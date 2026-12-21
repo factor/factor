@@ -53,6 +53,7 @@ tool "fonts" f {
 { "ui.theme.switching" "ui.tools" } "ui.tools.theme" require-when
 
 : ui-tools-main ( -- )
+    ensure-vocab-monitors
     f ui-stop-after-last-window? set-global
     "resource:" absolute-path current-directory set-global
     listener-window ;

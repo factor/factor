@@ -21,6 +21,11 @@ IN: vocabs.refresh
 
 SYMBOL: changed-vocabs
 
+SYMBOL: start-vocab-monitors-hook
+
+: ensure-vocab-monitors ( -- )
+    start-vocab-monitors-hook get-global [ call( -- ) ] when* ;
+
 : changed-vocab ( vocab-name -- )
     dup lookup-vocab changed-vocabs get and
     [ changed-vocabs get adjoin ] [ drop ] if ;

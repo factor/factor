@@ -9,7 +9,10 @@ HOOK: default-temp-directory os ( -- path )
 SYMBOL: current-temp-directory
 
 : temp-directory ( -- path )
-    current-temp-directory get ;
+    current-temp-directory get [
+        default-temp-directory dup make-directories
+        dup current-temp-directory set-global
+    ] unless* ;
 
 : temp-file ( name -- path )
     temp-directory prepend-path ;
@@ -22,7 +25,10 @@ HOOK: default-cache-directory os ( -- path )
 SYMBOL: current-cache-directory
 
 : cache-directory ( -- path )
-    current-cache-directory get ;
+    current-cache-directory get [
+        default-cache-directory dup make-directories
+        dup current-cache-directory set-global
+    ] unless* ;
 
 : cache-file ( name -- path )
     cache-directory prepend-path ;
@@ -36,9 +42,6 @@ SYMBOL: current-cache-directory
 } cond require
 
 STARTUP-HOOK: [
-    default-temp-directory dup make-directories
-    current-temp-directory set-global
-
-    default-cache-directory dup make-directories
-    current-cache-directory set-global
+    f current-temp-directory set-global
+    f current-cache-directory set-global
 ]

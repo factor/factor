@@ -4,7 +4,7 @@ USING: accessors colors combinators.short-circuit
 compiler.units continuations debugger fry io io.styles kernel lexer
 math math.parser namespaces parser parser.notes prettyprint
 sequences sets source-files.errors system vocabs vocabs.loader
-vocabs.parser ;
+vocabs.parser vocabs.refresh ;
 IN: listener
 
 GENERIC: stream-read-quot ( stream -- quot/f )
@@ -228,6 +228,7 @@ SYMBOL: interactive-vocabs
     ] with-interactive-vocabs ;
 
 : listener-main ( -- )
+    ensure-vocab-monitors
     "q" get [ vm-info print flush ] unless listener ;
 
 MAIN: listener-main

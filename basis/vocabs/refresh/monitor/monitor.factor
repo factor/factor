@@ -62,17 +62,28 @@ TR: convert-separators "/\\" ".." ;
     ] [ "Root monitor: " prepend ]
     bi spawn drop ;
 
+SYMBOL: vocab-monitors-started?
+
 : init-vocab-monitor ( -- )
     HS{ } clone changed-vocabs set-global
     loaded-vocab-names [ changed-vocab ] each ;
 
+: start-vocab-monitors ( -- )
+    vocab-monitors-started? get-global [
+        t vocab-monitors-started? set-global
+        "-no-monitors" (command-line) member? [
+            [ drop ] add-vocab-root-hook set-global
+            f changed-vocabs set-global
+        ] [
+            init-vocab-monitor
+            vocab-roots get [ start-vocab-monitor ] each
+            [ start-vocab-monitor ] add-vocab-root-hook set-global
+        ] if
+    ] unless ;
+
 STARTUP-HOOK: [
-    "-no-monitors" (command-line) member? [
-        [ drop ] add-vocab-root-hook set-global
-        f changed-vocabs set-global
-    ] [
-        init-vocab-monitor
-        vocab-roots get [ start-vocab-monitor ] each
-        [ start-vocab-monitor ] add-vocab-root-hook set-global
-    ] if
+    f vocab-monitors-started? set-global
+    f changed-vocabs set-global
+    [ drop ] add-vocab-root-hook set-global
+    [ start-vocab-monitors ] start-vocab-monitors-hook set-global
 ]
