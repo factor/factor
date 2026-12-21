@@ -175,6 +175,10 @@ M: register displacement, drop ;
     [ 2dup t rex-prefix ] dip opcode,
     [ reg-code ] dip addressing ;
 
+: (2-operand-no-w) ( reg operand op -- )
+    [ 2dup f rex-prefix ] dip opcode,
+    [ reg-code ] dip addressing ;
+
 : direction-bit ( dst src op -- reg operand op' )
     pick register? pick register? not and
     [ 0b10 opcode-or ] [ swapd ] if ;
@@ -230,8 +234,9 @@ M: register (MOV-I)
     } cond ;
 
 M: operand (MOV-I)
-    { 0b000 t 0xc6 }
-    over byte? [ immediate-1 ] [ immediate-4 ] if ;
+    dup byte?
+    [ { 0b000 f 0xc6 } immediate-1 ]
+    [ { 0b000 t 0xc6 } immediate-4 ] if ;
 
 PRIVATE>
 
@@ -360,8 +365,26 @@ GENERIC: CMP ( dst src -- )
 M: immediate CMP { 0b111 t 0x80 } immediate-1/4 ;
 M: operand CMP 0o070 2-operand ;
 
+<PRIVATE
+
+: small-test-reg ( dst imm -- reg/f )
+    dup integer? [ 0 127 between? ] [ drop f ] if
+    [ dup register? [ 8-bit-version-of ] [ drop f ] if ]
+    [ drop f ] if ;
+
+PRIVATE>
+
 GENERIC: TEST ( dst src -- )
-M: immediate TEST maybe-zero-extend { 0b0 t 0xf7 } immediate-4 ;
+M: immediate TEST
+    2dup small-test-reg [
+        dup AL eq? [
+            drop nip 0xa8 , 1,
+        ] [
+            rot drop swap { 0b0 f 0xf6 } immediate-1*
+        ] if
+    ] [
+        maybe-zero-extend { 0b0 t 0xf7 } immediate-4
+    ] if* ;
 M: operand TEST 0o204 2-operand ;
 
 : XCHG ( dst src -- ) 0o207 2-operand ;
@@ -432,6 +455,12 @@ PRIVATE>
     0o266 extended-opcode
     over register-16? [ 0b1 opcode-or ] when
     (2-operand) ;
+
+: MOVSXB ( dst src -- ) { 0x0f 0xbe } (2-operand) ;
+: MOVSXW ( dst src -- ) { 0x0f 0xbf } (2-operand) ;
+: MOVSXD ( dst src -- ) 0x63 (2-operand) ;
+: MOVZXB ( dst src -- ) { 0x0f 0xb6 } (2-operand-no-w) ;
+: MOVZXW ( dst src -- ) { 0x0f 0xb7 } (2-operand-no-w) ;
 
 ! Conditional move
 : MOVcc ( dst src cc -- ) extended-opcode (2-operand) ;

@@ -1,6 +1,7 @@
-USING: alien alien.c-types assocs compiler.cfg.registers
+USING: alien alien.c-types arrays assocs compiler.cfg.comparisons
+compiler.cfg.registers compiler.codegen.labels compiler.codegen.relocation
 cpu.architecture cpu.x86.64 cpu.x86.assembler cpu.x86.assembler.operands make
-sequences tools.test ;
+namespaces sequences tools.test ;
 IN: cpu.x86.64.tests
 
 : assembly-test-1 ( -- x ) int { } cdecl [ RAX 3 MOV ] alien-assembly ;
@@ -31,4 +32,54 @@ IN: cpu.x86.64.tests
 
 { B{ 0x66 0x0f 0x15 0xc0 } } [
     [ XMM0 XMM0 float-4-rep %tail>head-vector ] B{ } make
+] unit-test
+
+! Narrow memory loads and integer conversions emit single MOVSX*/MOVZX*/MOV insns
+{
+    B{ 0x48 0x0f 0xbe 0x07 }
+    B{ 0x0f 0xb6 0x07 }
+    B{ 0x48 0x0f 0xbf 0x07 }
+    B{ 0x0f 0xb7 0x07 }
+    B{ 0x48 0x63 0x07 }
+    B{ 0x8b 0x07 }
+} [
+    [ RAX RDI 0 f char %load-memory-imm ] B{ } make
+    [ RAX RDI 0 f uchar %load-memory-imm ] B{ } make
+    [ RAX RDI 0 f short %load-memory-imm ] B{ } make
+    [ RAX RDI 0 f ushort %load-memory-imm ] B{ } make
+    [ RAX RDI 0 f int %load-memory-imm ] B{ } make
+    [ RAX RDI 0 f uint %load-memory-imm ] B{ } make
+] unit-test
+
+{
+    B{ 0x48 0x0f 0xbe 0xc6 }
+    B{ 0x40 0x0f 0xb6 0xc6 }
+    B{ 0x48 0x0f 0xbf 0xc6 }
+    B{ 0x0f 0xb7 0xc6 }
+    B{ 0x48 0x63 0xc6 }
+    B{ 0x89 0xf0 }
+} [
+    [ RAX RSI char %convert-integer ] B{ } make
+    [ RAX RSI uchar %convert-integer ] B{ } make
+    [ RAX RSI short %convert-integer ] B{ } make
+    [ RAX RSI ushort %convert-integer ] B{ } make
+    [ RAX RSI int %convert-integer ] B{ } make
+    [ RAX RSI uint %convert-integer ] B{ } make
+] unit-test
+
+! Direct [R13+off] nursery allocation & check, and REX.W-free %mark-card
+{ 23 18 8 } [
+    [ RAX 32 array RCX %allot ] B{ } make length
+    init-relocation [
+        V{ } clone label-table set
+        <label> dup 64 cc<= RAX RCX %check-nursery-branch resolve-label
+    ] B{ } make length
+    [ RAX RCX %mark-card ] B{ } make length
+] unit-test
+
+! +0.0 loads via XORPS (3 bytes, no literal pool); -0.0 preserves sign bit
+{ B{ 0x0f 0x57 0xc0 } B{ 0x0f 0x57 0xc0 } t } [
+    [ XMM0 0.0 %load-float ] B{ } make
+    [ XMM0 0.0 %load-double ] B{ } make
+    init-relocation [ XMM0 -0.0 %load-double ] B{ } make length 3 >
 ] unit-test

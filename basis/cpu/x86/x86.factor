@@ -7,7 +7,8 @@ compiler.cfg.intrinsics compiler.cfg.parallel-copy compiler.cfg.registers
 compiler.cfg.stack-frame compiler.codegen.gc-maps
 compiler.codegen.labels compiler.codegen.relocation compiler.constants
 compiler.units cpu.architecture cpu.x86.assembler
-cpu.x86.assembler.operands cpu.x86.assembler.private cpu.x86.features
+cpu.x86.assembler.operands cpu.x86.assembler.operands.private
+cpu.x86.assembler.private cpu.x86.features
 cpu.x86.features.private fry io kernel layouts locals make math
 math.order memory namespaces sequences system vm vocabs ;
 QUALIFIED-WITH: alien.c-types c
@@ -369,26 +370,13 @@ M: x86.64 has-small-reg? 2drop t ;
 
 M: x86 %convert-integer
     {
-        { c:char   [ 8 %sign-extend ] }
-        { c:uchar  [ 8 %zero-extend ] }
-        { c:short  [ 16 %sign-extend ] }
-        { c:ushort [ 16 %zero-extend ] }
-        { c:int    [ 32 %sign-extend ] }
-        { c:uint   [ [ 32 n-bit-version-of ] bi@ MOV ] }
+        { c:char   [ dup 8 has-small-reg? [ 8-bit-version-of MOVSXB ] [ 8 %sign-extend ] if ] }
+        { c:uchar  [ dup 8 has-small-reg? [ 8-bit-version-of MOVZXB ] [ 8 %zero-extend ] if ] }
+        { c:short  [ 16-bit-version-of MOVSXW ] }
+        { c:ushort [ 16-bit-version-of MOVZXW ] }
+        { c:int    [ over register-64? [ 32-bit-version-of MOVSXD ] [ int-rep %copy ] if ] }
+        { c:uint   [ [ 32-bit-version-of ] bi@ MOV ] }
     } case ;
-
-:: %alien-integer-getter ( dst exclude address bits quot -- )
-    dst exclude bits [| new-dst |
-        new-dst dup bits n-bit-version-of dup address MOV
-        quot call
-        dst new-dst int-rep %copy
-    ] with-small-register ; inline
-
-: %alien-unsigned-getter ( dst exclude address bits -- )
-    [ MOVZX ] %alien-integer-getter ; inline
-
-: %alien-signed-getter ( dst exclude address bits -- )
-    [ MOVSX ] %alien-integer-getter ; inline
 
 :: %alien-integer-setter ( value exclude address bits -- )
     value exclude bits [| new-value |
@@ -404,13 +392,13 @@ M: x86 %convert-integer
 
 : (%load-memory) ( dst exclude address rep c-type -- )
     or? [
-        {
-            { c:char   [ 8 %alien-signed-getter ] }
-            { c:uchar  [ 8 %alien-unsigned-getter ] }
-            { c:short  [ 16 %alien-signed-getter ] }
-            { c:ushort [ 16 %alien-unsigned-getter ] }
-            { c:int    [ 32 %alien-signed-getter ] }
-            { c:uint   [ 32 [ 2drop ] %alien-integer-getter ] }
+        [ nip ] dip {
+            { c:char   [ MOVSXB ] }
+            { c:uchar  [ MOVZXB ] }
+            { c:short  [ MOVSXW ] }
+            { c:ushort [ MOVZXW ] }
+            { c:int    [ over register-64? [ MOVSXD ] [ MOV ] if ] }
+            { c:uint   [ [ 32-bit-version-of ] dip MOV ] }
         } case
     ] [ nipd %copy ] if ;
 

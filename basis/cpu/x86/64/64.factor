@@ -1,10 +1,11 @@
 ! Copyright (C) 2005, 2011 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: alien alien.c-types assocs combinators compiler.cfg.intrinsics
-compiler.codegen.gc-maps compiler.codegen.labels
+USING: alien alien.c-types assocs combinators compiler.cfg.comparisons
+compiler.cfg.intrinsics compiler.codegen.gc-maps compiler.codegen.labels
 compiler.codegen.relocation compiler.constants cpu.architecture
 cpu.x86 cpu.x86.assembler cpu.x86.assembler.operands cpu.x86.features
-kernel locals math sequences specialized-arrays system vocabs ;
+kernel layouts locals math math.bitwise namespaces sequences
+specialized-arrays system vocabs ;
 SPECIALIZED-ARRAY: uint
 IN: cpu.x86.64
 
@@ -51,6 +52,22 @@ M: x86.64 %set-vm-field
 
 M: x86.64 %vm-field-ptr
     [ vm-reg ] dip [+] LEA ;
+
+M:: x86.64 %allot ( dst size class temp -- )
+    dst vm-reg vm-nursery-here-offset [+] MOV
+    temp dst size data-alignment get align [+] LEA
+    vm-reg vm-nursery-here-offset [+] temp MOV
+    dst [] class type-number tag-header MOV
+    dst class type-number OR ;
+
+M:: x86.64 %check-nursery-branch ( label size cc temp1 temp2 -- )
+    temp1 vm-reg vm-nursery-here-offset [+] MOV
+    temp1 size ADD
+    temp1 vm-reg vm-nursery-end-offset [+] CMP
+    cc {
+        { cc<= [ label JLE ] }
+        { cc/<= [ label JG ] }
+    } case ;
 
 M: x86.64 %prepare-jump
     pic-tail-reg xt-tail-pic-offset [RIP+] LEA ;
