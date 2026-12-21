@@ -1,5 +1,5 @@
-USING: compiler.test grouping kernel math math.constants math.order sequences
-tools.test ;
+USING: compiler.test grouping kernel kernel.private math math.constants
+math.order sequences tools.test ;
 
 { t } [ 0.0 float? ] unit-test
 { t } [ 3.1415 number? ] unit-test
@@ -110,6 +110,25 @@ unit-test
 { t } [ -0.0 abs 0.0 fp-bitwise= ] unit-test
 { 1.5 } [ -1.5 abs ] unit-test
 { 1.5 } [ 1.5 abs ] unit-test
+
+! Compiled float abs / fp-sign / neg? preserve signed zeros, infinities, and NaN payloads
+{ t } [ -0.0 [ { float } declare abs ] compile-call 0.0 fp-bitwise= ] unit-test
+{ t } [ 0.0 [ { float } declare abs ] compile-call 0.0 fp-bitwise= ] unit-test
+{ 3.5 } [ -3.5 [ { float } declare abs ] compile-call ] unit-test
+{ 3.5 } [ 3.5 [ { float } declare abs ] compile-call ] unit-test
+{ 1/0. } [ -1/0. [ { float } declare abs ] compile-call ] unit-test
+{ 0x7ff0000000000001 } [ 0xfff0000000000001 bits>double [ { float } declare abs ] compile-call double>bits ] unit-test
+{ 0x7ff8000000000042 } [ 0xfff8000000000042 bits>double [ { float } declare abs ] compile-call double>bits ] unit-test
+{ t t f f t f t f } [
+    -0.0 [ { float } declare fp-sign ] compile-call
+    -1.0 [ { float } declare fp-sign ] compile-call
+    0.0 [ { float } declare fp-sign ] compile-call
+    1.0 [ { float } declare fp-sign ] compile-call
+    -0.0 [ { float } declare neg? ] compile-call
+    0.0 [ { float } declare neg? ] compile-call
+    0xfff0000000000001 bits>double [ { float } declare fp-sign ] compile-call
+    0x7ff0000000000001 bits>double [ { float } declare fp-sign ] compile-call
+] unit-test
 
 { 5.0 } [ 3 5.0 max ] unit-test
 { 3 } [ 3 5.0 min ] unit-test

@@ -302,8 +302,6 @@ big-endian off
 
 ! Comparisons
 : jit-compare ( insn -- )
-    ! load t
-    temp3 0 MOV t rc-absolute-cell rel-literal
     ! load f
     temp1 \ f type-number MOV
     ! load first value
@@ -313,7 +311,12 @@ big-endian off
     ! compare with second value
     ds-reg [] temp0 CMP
     ! move t if true
-    [ temp1 temp3 ] dip execute( dst src -- )
+    bootstrap-cell 8 = [
+        [ temp1 vm-reg 76 vm-special-object-offset [+] ] dip execute( dst src -- )
+    ] [
+        temp3 0 MOV t rc-absolute-cell rel-literal
+        [ temp1 temp3 ] dip execute( dst src -- )
+    ] if
     ! store
     ds-reg [] temp1 MOV ;
 

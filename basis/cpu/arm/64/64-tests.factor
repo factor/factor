@@ -727,4 +727,12 @@ cpu arm.64? [
         float-4{ 0/0. 2.0 0/0. 5.0 } [ { float-4 } declare vmin-element ] compile-call
         double-2{ 0/0. 2.0 } [ { double-2 } declare vmax-element ] compile-call
     ] unit-test
+
+    ! Read-based safepoint (LDR XZR, [X24]), [VM + 688] t load, %abs-float, %float-sign-bit
+    { B{ 0x1f 0x03 0x40 0xf9 } 4 4 8 } [
+        [ %safepoint ] B{ } make
+        [ X0 t %load-reference ] B{ } make length
+        [ V0 V1 %abs-float ] B{ } make length
+        [ X0 V1 %float-sign-bit ] B{ } make length
+    ] unit-test
 ] when

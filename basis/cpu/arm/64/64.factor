@@ -96,7 +96,11 @@ M: arm.64 %load-immediate
     ] if ;
 
 M: arm.64 %load-reference
-    [ %load-reference-pool ] [ \ f type-number MOV ] if* ;
+    {
+        { [ dup t eq? ] [ drop VM vm-canonical-true-offset [+] LDR ] }
+        { [ dup ] [ %load-reference-pool ] }
+        [ drop \ f type-number MOV ]
+    } cond ;
 
 :: (%load-binary-inline) ( reg bytes -- )
     <label> :> data
@@ -312,7 +316,7 @@ M:: arm.64 %bit-count ( DST SRC -- )
 
 :: (%boolean) ( DST TEMP -- )
     DST \ f type-number MOV
-    TEMP t %load-reference-pool ;
+    TEMP VM vm-canonical-true-offset [+] LDR ;
 
 :: %boolean ( DST cc TEMP -- )
     DST TEMP (%boolean)
@@ -450,6 +454,10 @@ M: arm.64 %div-float [ >D ] tri@ FDIVs ;
 M: arm.64 %min-float [ >D ] tri@ FMINNMs ;
 M: arm.64 %max-float [ >D ] tri@ FMAXNMs ;
 M: arm.64 %sqrt [ >D ] bi@ FSQRTs ;
+M: arm.64 %abs-float [ >D ] bi@ FABSs ;
+M:: arm.64 %float-sign-bit ( DST SRC -- )
+    DST SRC >D FMOV
+    DST DST 63 LSR ;
 
 M: arm.64 %single>double-float [ >D ] [ >S ] bi* FCVT ;
 M: arm.64 %double>single-float [ >S ] [ >D ] bi* FCVT ;
@@ -1009,7 +1017,9 @@ M: arm.64 %epilogue
     16 - [ [ SP dup ] dip %add-offset ] unless-zero
     FP LR SP 16 [post] LDP ;
 
-M: arm.64 %safepoint SAFEPOINT dup [] STR ;
+M: arm.64 %safepoint XZR SAFEPOINT [] LDR ;
+
+M: arm.64 safepoint-preserved-reg-classes { int-regs float-regs } ;
 
 : cc>cond ( cc -- cond )
     order-cc {
@@ -1364,6 +1374,8 @@ M: arm.64 enable-cpu-features
     enable-alien-4-intrinsics
     enable-float-intrinsics
     enable-fsqrt
+    enable-float-abs
+    enable-float-sign-bit
     enable-float-min/max
     enable-min/max
     enable-log2

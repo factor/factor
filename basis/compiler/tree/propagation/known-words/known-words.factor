@@ -552,6 +552,18 @@ AL{
 \ float-max { float float } "input-classes" set-word-prop
 \ float-max [ [ interval-max ] float-minmax-output ] "outputs" set-word-prop
 
+\ float-abs { float } "input-classes" set-word-prop
+\ float-abs [
+    dup non-nan-info? [
+        interval>> interval-abs float swap <class/interval-info>
+    ] [ drop float <class-info> ] if
+] "outputs" set-word-prop
+
+\ float-sign-bit { float } "input-classes" set-word-prop
+\ float-sign-bit [
+    drop fixnum 0 1 [a,b] <class/interval-info>
+] "outputs" set-word-prop
+
 \ fixnum-min { fixnum fixnum } "input-classes" set-word-prop
 \ fixnum-min [ interval-min ] [ fixnum-valued ] binary-op
 

@@ -315,6 +315,8 @@ HOOK: %div-float cpu ( dst src1 src2 -- )
 HOOK: %min-float cpu ( dst src1 src2 -- )
 HOOK: %max-float cpu ( dst src1 src2 -- )
 HOOK: %sqrt cpu ( dst src -- )
+HOOK: %abs-float cpu ( dst src -- )
+HOOK: %float-sign-bit cpu ( dst src -- )
 
 HOOK: %single>double-float cpu ( dst src -- )
 HOOK: %double>single-float cpu ( dst src -- )
@@ -534,6 +536,12 @@ HOOK: %prologue cpu ( n -- )
 HOOK: %epilogue cpu ( n -- )
 
 HOOK: %safepoint cpu ( -- )
+
+! Register classes preserved by the target's signal handler across ##safepoint.
+! Live non-GC-root values in these classes do not need spilling around safepoints.
+HOOK: safepoint-preserved-reg-classes cpu ( -- seq )
+
+M: object safepoint-preserved-reg-classes { } ;
 
 HOOK: test-instruction? cpu ( -- ? )
 

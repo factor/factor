@@ -132,6 +132,16 @@ ERROR: inline-intrinsics-not-supported word quot ;
         { math.floats.private:float-max [ drop [ ^^max-float ] binary-op ] }
     } enable-intrinsics ;
 
+: enable-float-abs ( -- )
+    {
+        { math.floats.private:float-abs [ drop [ ^^abs-float ] unary-op ] }
+    } enable-intrinsics ;
+
+: enable-float-sign-bit ( -- )
+    {
+        { math.floats.private:float-sign-bit [ drop [ ^^float-sign-bit ] unary-op ] }
+    } enable-intrinsics ;
+
 : enable-min/max ( -- )
     {
         { math.integers.private:fixnum-min [ drop [ ^^min ] binary-op ] }

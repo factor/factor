@@ -264,6 +264,14 @@ FOLDABLE-INSN: ##sqrt
 def: dst/double-rep
 use: src/double-rep ;
 
+FOLDABLE-INSN: ##abs-float
+def: dst/double-rep
+use: src/double-rep ;
+
+FOLDABLE-INSN: ##float-sign-bit
+def: dst/int-rep
+use: src/double-rep ;
+
 ! Single/double float conversion
 FOLDABLE-INSN: ##single>double-float
 def: dst/double-rep

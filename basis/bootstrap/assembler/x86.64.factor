@@ -230,7 +230,7 @@ IN: bootstrap.assembler.x86
     jit-jump-quot ;
 
 [
-    0 [RIP+] EAX MOV rc-relative rel-safepoint
+    0 [RIP+] ESP TEST rc-relative rel-safepoint
 ] JIT-SAFEPOINT jit-define
 
 ! # All x86.64 subprimitives

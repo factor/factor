@@ -83,3 +83,16 @@ IN: cpu.x86.64.tests
     [ XMM0 0.0 %load-double ] B{ } make
     init-relocation [ XMM0 -0.0 %load-double ] B{ } make length 3 >
 ] unit-test
+
+! Read-based safepoint (TEST [RIP+sp], ESP), [R13+688] t load, %abs-float, %float-sign-bit
+{
+    B{ 0x85 0x25 0x00 0x00 0x00 0x00 }
+    B{ 0x49 0x8b 0x85 0xb0 0x02 0x00 0x00 }
+    8
+    B{ 0x66 0x0f 0x50 0xc1 0x83 0xe0 0x01 }
+} [
+    init-relocation [ %safepoint ] B{ } make
+    [ RAX t %load-reference ] B{ } make
+    init-relocation [ V{ } clone label-table set V{ } clone binary-literal-table set XMM0 XMM0 %abs-float ] B{ } make length
+    [ RAX XMM1 %float-sign-bit ] B{ } make
+] unit-test

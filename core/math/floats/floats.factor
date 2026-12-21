@@ -7,6 +7,8 @@ IN: math.floats
 : float-unordered? ( x y -- ? ) [ fp-nan? ] either? ;
 : float-min ( x y -- z ) [ float< ] most ; foldable
 : float-max ( x y -- z ) [ float> ] most ; foldable
+: float-abs ( x -- y ) double>bits 63 2^ bitnot bitand bits>double ; foldable
+: float-sign-bit ( x -- n ) double>bits -63 shift ; foldable
 
 M: float >fixnum float>fixnum ; inline
 M: float >bignum float>bignum ; inline
@@ -75,10 +77,10 @@ M: float prev-float
         ] if
     ] if ; inline
 
-M: float fp-sign double>bits 63 bit? ; inline
+M: float fp-sign float-sign-bit 1 eq? ; inline
 
 M: float neg? fp-sign ; inline
 
-M: float abs double>bits 63 2^ bitnot bitand bits>double ; inline
+M: float abs float-abs ; inline
 
 PRIVATE>

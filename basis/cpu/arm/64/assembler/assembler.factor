@@ -1341,6 +1341,7 @@ PRIVATE>
     } encode ;
 PRIVATE>
 
+: FABSs  ( Rd Rn -- ) 2encode-width*** 1 0 fp-data-processing-1-source ;
 : FSQRTs ( Rd Rn -- ) 2encode-width*** 3 0 fp-data-processing-1-source ;
 
 : FCVT ( Rd Rn -- ) 2dup [ encode-width*** ] bi@ swap 1 fp-data-processing-1-source ;

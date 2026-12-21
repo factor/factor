@@ -41,6 +41,7 @@ CONSTANT: deck-bits 18
 : vm-signal-handler-addr-offset ( -- n ) 8 bootstrap-cells ; inline
 : vm-fault-flag-offset ( -- n ) 9 bootstrap-cells ; inline
 : vm-special-object-offset ( n -- offset ) bootstrap-cells 10 bootstrap-cells + ;
+: vm-canonical-true-offset ( -- offset ) 76 vm-special-object-offset ; inline
 
 CONSTANT: rc-absolute-cell 0
 CONSTANT: rc-absolute 1

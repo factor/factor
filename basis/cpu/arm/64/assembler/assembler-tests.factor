@@ -465,3 +465,8 @@ USE: cpu.architecture
 0x20c8b07e [ V0 V1 2S FMINNMP ] test-insn
 0xfecb707e [ V30 V31 2D FMAXNMP ] test-insn
 0xfecbf07e [ V30 V31 2D FMINNMP ] test-insn
+
+! Clang oracle: scalar FABSs (D and S)
+0x20c0601e [ D0 D1 FABSs ] test-insn
+0x20c0201e [ S0 S1 FABSs ] test-insn
+0xfec3601e [ D30 D31 FABSs ] test-insn

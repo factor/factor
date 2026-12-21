@@ -59,6 +59,8 @@ M: x86 fused-unboxing? t ;
 
 M: x86 test-instruction? t ;
 
+M: x86 safepoint-preserved-reg-classes { int-regs } ;
+
 M: x86 immediate-store? immediate-comparand? ;
 
 M: x86 %load-immediate
@@ -512,10 +514,12 @@ M: x86 %prologue cell - decr-stack-reg ;
 
 M: x86 %epilogue cell - incr-stack-reg ;
 
-:: (%boolean) ( dst temp insn -- )
+HOOK: (%boolean) cpu ( dst temp insn -- )
+
+M:: x86 (%boolean) ( dst temp insn -- )
     dst \ f type-number MOV
     temp 0 MOV \ t rc-absolute-cell rel-literal
-    dst temp insn execute ; inline
+    dst temp insn execute( dst src -- ) ;
 
 : %boolean ( dst cc temp -- )
     swap order-cc {
@@ -809,6 +813,8 @@ M: x86 enable-cpu-features
         20 < [ "cpu.x86.x87" require ] [
             "cpu.x86.sse" require
             enable-float-min/max
+            enable-float-sign-bit
+            cpu x86.64? [ enable-float-abs ] when
         ] if
     ] bi
 

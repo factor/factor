@@ -131,6 +131,10 @@ M: riscv.64 %div-float FDIV.D ;
 M: riscv.64 %min-float FMIN.D ;
 M: riscv.64 %max-float FMAX.D ;
 M: riscv.64 %sqrt FSQRT.D ;
+M: riscv.64 %abs-float FABS.D ;
+M:: riscv.64 %float-sign-bit ( DST SRC -- )
+    DST SRC FMV.X.D
+    DST DST 63 SRLI ;
 M: riscv.64 %single>double-float FCVT.D.S ;
 M: riscv.64 %double>single-float FCVT.S.D ;
 M: riscv.64 %integer>float 7 FCVT.D.L ;
@@ -373,6 +377,7 @@ M: riscv.64 %callback-outputs
     arg1 VM MV "end_callback" f f %c-invoke [ first3 store-reg-param ] each ;
 M: riscv.64 enable-cpu-features
     enable-alien-4-intrinsics enable-float-intrinsics enable-fsqrt
+    enable-float-abs enable-float-sign-bit
     enable-float-min/max enable-min/max ;
 M: riscv.64 complex-addressing? f ;
 M: riscv.64 integer-float-needs-stack-frame? f ;

@@ -41,11 +41,28 @@ M: x86.64 machine-registers
 : vm-reg ( -- reg ) R13 ; inline
 : nv-reg ( -- reg ) RBX ; inline
 
+M: x86.64 %load-reference
+    {
+        { [ dup t eq? ] [ drop vm-reg vm-canonical-true-offset [+] MOV ] }
+        { [ dup ] [ swap 0 MOV rc-absolute-cell rel-literal ] }
+        [ drop \ f type-number MOV ]
+    } cond ;
+
+M:: x86.64 (%boolean) ( dst temp insn -- )
+    dst \ f type-number MOV
+    dst vm-reg vm-canonical-true-offset [+] insn execute( dst src -- ) ;
+
 M: x86.64 %vm-field
     [ vm-reg ] dip [+] MOV ;
 
 M:: x86.64 %load-vector ( dst val rep -- )
     dst 0 [RIP+] rep copy-memory* val rc-relative rel-binary-literal ;
+
+CONSTANT: double-abs-mask B{ 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0x7f 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0x7f }
+
+M:: x86.64 %abs-float ( dst src -- )
+    dst src eq? [ dst src MOVAPS ] unless
+    dst 0 [RIP+] ANDPD double-abs-mask rc-relative rel-binary-literal ;
 
 M: x86.64 %set-vm-field
     [ vm-reg ] dip [+] swap MOV ;
@@ -131,7 +148,7 @@ M: x86.64 %end-callback
 M: x86.64 %cleanup 0 assert= ;
 
 M: x86.64 %safepoint
-    0 [RIP+] EAX MOV rc-relative rel-safepoint ;
+    0 [RIP+] ESP TEST rc-relative rel-safepoint ;
 
 M: x86.64 long-long-on-stack? f ;
 
