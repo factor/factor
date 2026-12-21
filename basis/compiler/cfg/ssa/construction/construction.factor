@@ -61,6 +61,7 @@ SYMBOLS: stacks pushed ;
 
 : gen-name ( vreg -- vreg' )
     [ next-vreg dup ] dip
+    [ proven-rep-of [ over swap record-proven-rep ] when* ] keep
     dup pushed get ?adjoin
     [ stacks get push-at ]
     [ stacks get at set-last ]

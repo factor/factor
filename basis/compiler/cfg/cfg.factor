@@ -1,7 +1,7 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors compiler.cfg.stack-frame kernel layouts math
-namespaces vectors ;
+USING: accessors assocs compiler.cfg.stack-frame kernel layouts locals
+math namespaces vectors ;
 IN: compiler.cfg
 
 TUPLE: basic-block < identity-tuple
@@ -28,7 +28,8 @@ TUPLE: cfg
     stack-frame
     frame-pointer?
     post-order linear-order
-    predecessors-valid? dominance-valid? loops-valid? ;
+    predecessors-valid? dominance-valid? loops-valid?
+    proven-reps ;
 
 : <cfg> ( word label entry -- cfg )
     cfg new
@@ -54,3 +55,11 @@ TUPLE: cfg
 
 : spill-offset ( n -- offset )
     cfg get stack-frame>> spill-area-base>> + ;
+
+:: record-proven-rep ( vreg rep -- )
+    cfg get :> c
+    c proven-reps>> [ H{ } clone dup c proven-reps<< ] unless* :> reps
+    rep vreg reps set-at ;
+
+: proven-rep-of ( vreg -- rep/f )
+    cfg get dup [ proven-reps>> [ at ] [ drop f ] if* ] [ 2drop f ] if ;

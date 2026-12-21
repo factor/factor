@@ -1,6 +1,6 @@
 ! Copyright (C) 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors assocs compiler.cfg.def-use
+USING: accessors assocs compiler.cfg compiler.cfg.def-use
 compiler.cfg.instructions compiler.cfg.rpo disjoint-sets kernel
 namespaces sequences ;
 IN: compiler.cfg.representations.coalescing
@@ -20,7 +20,9 @@ SYMBOL: components
 GENERIC#: visit-insn 1 ( insn disjoint-set -- )
 
 M: ##copy visit-insn
-    [ [ dst>> ] [ src>> ] bi ] dip equate ;
+    over dst>> proven-rep-of
+    [ 2drop ]
+    [ [ [ dst>> ] [ src>> ] bi ] dip equate ] if ;
 
 M: ##phi visit-insn
     [ [ inputs>> values ] [ dst>> ] bi ] dip equate-all-with ;

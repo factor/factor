@@ -1,11 +1,11 @@
 ! Copyright (C) 2008, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors classes.algebra classes.builtin
-combinators.short-circuit compiler.cfg.builder.blocks
+combinators.short-circuit compiler.cfg compiler.cfg.builder.blocks
 compiler.cfg.hats compiler.cfg.instructions
 compiler.cfg.registers compiler.cfg.stacks
 compiler.tree.propagation.info cpu.architecture kernel layouts
-math namespaces sequences ;
+locals math namespaces sequences ;
 IN: compiler.cfg.intrinsics.slots
 
 : class-tag ( class -- tag/f )
@@ -31,14 +31,16 @@ IN: compiler.cfg.intrinsics.slots
 : immediate-slot-offset? ( object -- ? )
     { [ fixnum? ] [ cell * immediate-arithmetic? ] } 1&& ;
 
-: emit-slot ( block node -- block' )
-    dup node-input-infos
-    dup first value-tag [
-        nip
-        dup second literal>> immediate-slot-offset?
-        [ (emit-slot-imm) ] [ (emit-slot) ] if
-        ds-push
-    ] [ drop emit-primitive ] if ;
+:: emit-slot ( block node -- block' )
+    node node-input-infos :> infos
+    infos first value-tag [
+        infos second literal>> immediate-slot-offset?
+        [ infos (emit-slot-imm) ] [ infos (emit-slot) ] if
+        node node-output-infos first class>>
+        dup float class<= swap null eq? not and
+        [ dup double-rep record-proven-rep ] when
+        ds-push block
+    ] [ block node emit-primitive ] if ;
 
 :: (emit-set-slot-imm) ( write-barrier? tag slot -- )
     ds-drop

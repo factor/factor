@@ -1,6 +1,6 @@
 ! Copyright (C) 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: arrays assocs compiler.cfg.instructions
+USING: accessors arrays assocs compiler.cfg.instructions
 compiler.cfg.registers compiler.cfg.renaming.functor
 compiler.cfg.representations.conversion
 compiler.cfg.representations.preferred compiler.cfg.rpo kernel
@@ -78,7 +78,8 @@ GENERIC: conversions-for-insn ( insn -- )
 
 M: ##phi conversions-for-insn , ;
 
-M: ##copy conversions-for-insn , ;
+M: ##copy conversions-for-insn
+    [ dst>> ] [ src>> ] bi 2dup [ rep-of ] bi@ emit-conversion ;
 
 M: insn conversions-for-insn , ;
 

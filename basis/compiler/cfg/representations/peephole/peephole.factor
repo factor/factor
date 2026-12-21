@@ -250,22 +250,14 @@ M: ##test-branch optimize-insn
         [ call-next-method ]
     } cond ;
 
-! Identities:
-! tag(neg(untag(x))) = x
-! tag(neg(x)) = x * -2^tag-bits
+! Identity:
+! tag(neg(untag(x))) = neg(x)
 : inert-tag/untag-unary? ( insn -- ? )
     [ dst>> ] [ src>> ] bi [ rep-of tagged-rep? ] both? ;
-
-: combine-neg-tag ( insn -- )
-    [ dst>> ] [ src>> ] bi tag-bits get 2^ neg ##mul-imm, here ;
 
 M: ##neg optimize-insn
     {
         { [ dup inert-tag/untag-unary? ] [ unchanged ] }
-        {
-            [ dup dst>> rep-of tagged-rep? ]
-            [ [ emit-use-conversion ] [ combine-neg-tag ] [ no-def-conversion ] tri ]
-        }
         [ call-next-method ]
     } cond ;
 

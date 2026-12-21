@@ -1,16 +1,17 @@
 ! Copyright (C) 2004, 2010 Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors arrays assocs combinators compiler.cfg
+USING: accessors arrays assocs classes.algebra combinators compiler.cfg
 compiler.cfg.builder.blocks compiler.cfg.comparisons
 compiler.cfg.hats compiler.cfg.instructions
 compiler.cfg.registers compiler.cfg.stacks
 compiler.cfg.stacks.local compiler.cfg.utilities compiler.tree
-cpu.architecture kernel make math namespaces sequences words ;
+cpu.architecture kernel locals make math namespaces sequences words ;
 IN: compiler.cfg.builder
 
 SLOT: id
 SLOT: loop?
 SLOT: return
+SLOT: enter-recursive
 SYMBOL: procedures
 SYMBOL: loops
 
@@ -72,7 +73,29 @@ GENERIC: emit-node ( block node -- block' )
     [ [ label>> id>> ] [ recursive-height ] bi emit-call ] keep
     [ child>> ] [ label>> word>> ] [ label>> id>> ] tri (build-cfg) ;
 
+: proven-float-info? ( info -- ? )
+    [ class>> dup float class<= swap null eq? not and ] [ f ] if* ;
+
+:: emit-loop-proven-reps ( #recursive -- )
+    #recursive label>> enter-recursive>> :> enter
+    enter [
+        enter out-d>> :> vals
+        enter info>> :> infos
+        vals length :> n
+        vals [| val i |
+            val infos at proven-float-info? [
+                n 1 - i - <ds-loc> :> loc
+                loc peek-loc :> src
+                next-vreg :> dst
+                dst src any-rep ##copy,
+                dst double-rep record-proven-rep
+                dst loc replace-loc
+            ] when
+        ] each-index
+    ] when ;
+
 : emit-loop ( block #recursive -- block' )
+    dup emit-loop-proven-reps
     ##branch, [ begin-basic-block ] dip
     [ label>> id>> loops get set-at ] [ child>> emit-nodes ] 2bi ;
 

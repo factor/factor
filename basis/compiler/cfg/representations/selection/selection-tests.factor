@@ -139,3 +139,31 @@ IN: compiler.cfg.representations.selection.tests
         ] with-scope
     ] map first2 =
 ] unit-test
+
+! Parameter-initialized float loop accumulators stay unboxed in the loop
+! (zero in-loop ##allot and zero in-loop float unboxing loads).
+{ 0 0 } [
+    [ { float float fixnum } declare swapd [ over + ] times nip ]
+    test-builder [| graph |
+        graph cfg set graph optimize-cfg graph select-representations
+        graph linearization-order [| block |
+            block loop-nesting-at 0 > [
+                block instructions>> [ ##allot? ] count
+            ] [ 0 ] if
+        ] map-sum
+    ] map-sum
+    [ { float fixnum } declare [ >float + ] each-integer ]
+    test-builder [| graph |
+        graph cfg set graph optimize-cfg graph select-representations
+        graph linearization-order [| block |
+            block loop-nesting-at 0 > [
+                block instructions>> [ ##allot? ] count
+            ] [ 0 ] if
+        ] map-sum
+    ] map-sum
+] unit-test
+
+! Non-float entering a 0-iteration loop with inner float declaration must not fault.
+{ f } [
+    f 0 [ [ { float } declare 1.0 + ] times ] compile-call
+] unit-test

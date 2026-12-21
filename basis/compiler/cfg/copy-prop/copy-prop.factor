@@ -31,8 +31,12 @@ SYMBOL: phis
 GENERIC: visit-insn ( insn -- )
 
 M: ##copy visit-insn
-    [ dst>> ] [ src>> resolve ] bi
-    [ record-copy ] [ drop ] if* ;
+    dup dst>> proven-rep-of [
+        dst>> dup record-copy
+    ] [
+        [ dst>> ] [ src>> resolve ] bi
+        [ record-copy ] [ drop ] if*
+    ] if ;
 
 : useless-phi ( dst inputs -- ) first record-copy ;
 
@@ -73,7 +77,8 @@ M: insn visit-insn drop ;
 
 GENERIC: update-insn ( insn -- keep? )
 
-M: ##copy update-insn drop f ;
+M: ##copy update-insn
+    dup dst>> proven-rep-of [ rename-insn-uses t ] [ drop f ] if ;
 
 M: ##phi update-insn
     dup call-next-method drop

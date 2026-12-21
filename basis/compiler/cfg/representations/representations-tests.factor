@@ -874,7 +874,8 @@ ${
         T{ ##sar-imm { dst 5 } { src1 0 } { src2 4 } }
         T{ ##sar-imm { dst 6 } { src1 1 } { src2 4 } }
         T{ ##mul { dst 2 } { src1 5 } { src2 6 } }
-        T{ ##mul-imm { dst 3 } { src1 2 } { src2 -16 } }
+        T{ ##neg { dst 7 } { src 2 } }
+        T{ ##shl-imm { dst 3 } { src1 7 } { src2 4 } }
         T{ ##replace { src 3 } { loc D: 0 } }
     }
 } [

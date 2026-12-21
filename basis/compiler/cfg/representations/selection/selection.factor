@@ -35,9 +35,20 @@ M: ##load-reference (collect-vreg-reps)
         [ drop { } ]
     } cond handle-def ;
 
+M: ##copy (collect-vreg-reps)
+    dup dst>> proven-rep-of [
+        [ dst>> ] dip { tagged-rep } swap suffix handle-def
+    ] [ drop ] if* ;
+
 M: vreg-insn (collect-vreg-reps)
     [ [ handle-use ] each-use-rep ]
-    [ [ 1array handle-def ] each-def-rep ]
+    [
+        [
+            over proven-rep-of [
+                over tagged-rep? [ 2array ] [ drop 1array ] if
+            ] [ 1array ] if* handle-def
+        ] each-def-rep
+    ]
     [ [ 1array handle-def ] each-temp-rep ]
     tri ;
 
@@ -67,6 +78,7 @@ SYMBOL: costs
 ! Opt in until whole-compiler and runtime measurements establish the cost
 ! of this more accurate model. Representation possibilities are unchanged.
 SYMBOL: conversion-aware-representation-costs?
+conversion-aware-representation-costs? [ t ] initialize
 SYMBOL: costed-use-conversions
 
 SYMBOL: block-weight
@@ -154,12 +166,33 @@ M: insn compute-shared-conversion-costs compute-insn-costs ;
 
 ! Copies bypass conversion insertion, unlike ordinary vreg instructions.
 ! Retain their existing cost treatment; do not claim cache sharing here.
-M: ##copy compute-shared-conversion-costs compute-insn-costs ;
+: allocating-rep? ( rep -- ? )
+    dup { float-rep double-rep } member-eq? [ drop t ] [ vector-rep? ] if ;
+
+:: increase-def-costs ( vreg preferred factor -- )
+    vreg vreg>scc :> scc
+    scc possibilities get at :> reps
+    reps length 1 > [
+        scc costs get at :> cost-table
+        current-block-weight :> weight
+        reps [| rep |
+            rep preferred eq? [
+                weight
+                rep tagged-rep? preferred allocating-rep? and 15 factor ? *
+                rep cost-table [ + ] change-at
+            ] unless
+        ] each
+    ] when ; inline
+
+M: ##copy compute-shared-conversion-costs
+    dup dst>> proven-rep-of [
+        dst>> tagged-rep 5 increase-costs
+    ] [ compute-insn-costs ] if ;
 
 M: vreg-insn compute-shared-conversion-costs
     dup peephole-optimizable? [ compute-insn-costs ] [
         [ [ compute-shared-use-cost ] each-use-rep ]
-        [ [ 5 increase-costs ] each-def-rep ]
+        [ [ 5 increase-def-costs ] each-def-rep ]
         [ [ 5 increase-costs ] each-temp-rep ] tri
     ] if ;
 
