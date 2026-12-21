@@ -554,30 +554,28 @@ CALLBACK-STUB special-objects get set-at
     ] }
     { fixnum+ [
         arg1 arg2 DS -8 [pre] LDP
-        FP CTX context-callstack-top-offset [+] STR
-        DS RS CTX context-datastack-offset [+] STP
         ds-0 arg1 arg2 ADDS
         ds-0 DS [] STR
         [ BVC ] [
+            FP CTX context-callstack-top-offset [+] STR
+            DS RS CTX context-datastack-offset [+] STP
             arg3 VM MOV
             "overflow_fixnum_add" LDR=BLR*
         ] jit-conditional*
     ] }
     { fixnum- [
         arg1 arg2 DS -8 [pre] LDP
-        FP CTX context-callstack-top-offset [+] STR
-        DS RS CTX context-datastack-offset [+] STP
         ds-0 arg1 arg2 SUBS
         ds-0 DS [] STR
         [ BVC ] [
+            FP CTX context-callstack-top-offset [+] STR
+            DS RS CTX context-datastack-offset [+] STP
             arg3 VM MOV
             "overflow_fixnum_subtract" LDR=BLR*
         ] jit-conditional*
     ] }
     { fixnum* [
         arg1 arg2 DS -8 [pre] LDP
-        FP CTX context-callstack-top-offset [+] STR
-        DS RS CTX context-datastack-offset [+] STP
         arg1 dup tag-bits get ASR
         ds-0 arg1 arg2 MUL
         ds-0 DS [] STR
@@ -585,6 +583,8 @@ CALLBACK-STUB special-objects get set-at
         temp arg1 arg2 SMULH
         ds-0 temp CMP
         [ BEQ ] [
+            FP CTX context-callstack-top-offset [+] STR
+            DS RS CTX context-datastack-offset [+] STP
             arg2 dup tag-bits get ASR
             arg3 VM MOV
             "overflow_fixnum_multiply" LDR=BLR*
