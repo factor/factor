@@ -30,13 +30,26 @@ SYMBOL: edge-live-ins
 
 SYMBOL: base-pointers
 
+SYMBOL: leader-members
+
 GENERIC: visit-insn ( live-set insn -- )
+
+: kill-def-with-members ( live-set vreg members -- live-set )
+    over ?leader swap at [
+        nip [ over delete-at ] each
+    ] [
+        over delete-at
+    ] if* ; inline
 
 : kill-defs ( live-set insn -- )
     defs-vregs [ drop ] [
         leader-map get [
-            [ ?leader ] map
-            '[ drop ?leader _ in? ] assoc-reject! drop
+            leader-members get [
+                '[ _ kill-def-with-members ] each drop
+            ] [
+                [ ?leader ] map
+                '[ drop ?leader _ in? ] assoc-reject! drop
+            ] if*
         ] [
             ! Before coalescing there are no aliases to search for.
             [ over delete-at ] each drop
@@ -133,8 +146,9 @@ M: vreg-insn lookup-base-pointer* 2drop f ;
     } case ;
 
 : gc-roots ( live-set -- derived-roots gc-roots )
-    keys V{ } clone HS{ } clone
-    [ '[ _ _ visit-gc-root ] each ] 2keep members ;
+    V{ } clone HS{ } clone [
+        '[ drop _ _ visit-gc-root ] assoc-each
+    ] 2keep members ;
 
 : fill-gc-map ( live-set gc-map -- )
     [ gc-roots ] dip [ gc-roots<< ] [ derived-roots<< ] bi ;
@@ -191,18 +205,27 @@ CONSTANT: empty-edge-live-in H{ }
 : liveness-step ( basic-block -- basic-blocks )
     [ update-live-out/in ] keep predecessors>> { } ? ;
 
+: compute-leader-members ( -- members/f )
+    leader-map get [
+        H{ } clone [
+            '[ drop dup leader _ push-at ] assoc-each
+        ] keep
+    ] [ f ] if* ;
+
 : init-liveness ( -- )
     H{ } clone live-ins namespaces:set
     H{ } clone edge-live-ins namespaces:set
     H{ } clone live-outs namespaces:set
     initial-base-pointers get [ clone ] [ H{ } clone ] if*
-    base-pointers namespaces:set ;
+    base-pointers namespaces:set
+    compute-leader-members leader-members namespaces:set ;
 
 : compute-live-sets-with-insns ( cfg -- )
     init-liveness
     dup needs-predecessors
     post-order <hashed-dlist> [ push-all-front ] keep
-    [ liveness-step ] slurp/replenish-deque ;
+    [ liveness-step ] slurp/replenish-deque
+    f leader-members namespaces:set ;
 
 : compute-live-sets ( cfg -- )
     dup compute-insns compute-live-sets-with-insns ;

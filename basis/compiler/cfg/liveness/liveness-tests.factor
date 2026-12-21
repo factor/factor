@@ -559,3 +559,14 @@ H{
         [ T{ ##call-gc { gc-map T{ gc-map } } } clone visit-insn ] keep
     ] with-scope
 ] unit-test
+
+! Coalesced liveness kills aliases via leader-members without scanning the live set.
+{ H{ { 4 4 } } 0 } [
+    [
+        H{ { 1 3 } { 2 3 } { 3 3 } { 4 4 } } clone leader-map set
+        compute-leader-members leader-members set
+        counted-live-set new H{ { 1 1 } { 2 2 } { 4 4 } } clone >>assoc
+        [ T{ ##peek f 2 D: 0 } kill-defs ] keep
+        [ assoc>> ] [ scans>> ] bi
+    ] with-scope
+] unit-test
