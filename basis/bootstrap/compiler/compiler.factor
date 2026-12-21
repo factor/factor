@@ -15,7 +15,7 @@ IN: bootstrap.compiler
     "alien.remote-control" require
 ] unless
 
-{ "boostrap.compiler" "prettyprint" } "alien.prettyprint" require-when
+{ "bootstrap.compiler" "prettyprint" } "alien.prettyprint" require-when
 
 "cpu." cpu name>> append require
 
@@ -176,18 +176,57 @@ gc
         { "write-barriers-step" "compiler.cfg.write-barrier" }
     } [ first2 lookup-word ] map compile-unoptimized
 
-    ! Optimize the compiler passes before using them for the full sweep.
+    ! Optimize core data structures and hot compiler passes in execution-hotness
+    ! order before large vocabs and the batched final sweep.
     {
+        "kernel"
+        "arrays"
+        "byte-arrays"
+        "vectors"
+        "growable"
+        "namespaces"
+        "words"
+        "quotations"
+        "dlists"
+        "deques"
+        "disjoint-sets"
+        "hash-sets"
+        "hashtables"
+        "compiler.utilities"
+        "compiler.constants"
+        "math.order"
+        "math.bitwise"
+        "classes.algebra"
+        "math.intervals"
+        "assocs"
+        "sets"
+        "sequences"
         "compiler.codegen"
         "stack-checker"
+        "compiler.tree.propagation"
         "compiler.tree"
+        "compiler.cfg.rpo"
+        "compiler.cfg.predecessors"
+        "compiler.cfg.def-use"
+        "compiler.cfg.dominance"
+        "compiler.cfg.liveness"
+        "compiler.cfg.copy-prop"
+        "compiler.cfg.dce"
+        "compiler.cfg.stacks"
+        "compiler.cfg.ssa"
+        "compiler.cfg.value-numbering"
+        "compiler.cfg.representations"
+        "compiler.cfg.linear-scan"
+        "cpu."
         "compiler.cfg"
+        "compiler"
     } [
         loaded-vocab-names swap [ head? ] curry filter
         [ vocab-words compile-unoptimized ] each
+        "." write flush
     ] each
 
-    loaded-vocab-names [ vocab-words compile-unoptimized "." write flush ] each
+    loaded-vocab-names [ vocab-words ] map concat compile-unoptimized "." write flush
 
     " done" print flush
 
