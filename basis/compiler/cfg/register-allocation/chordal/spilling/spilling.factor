@@ -59,12 +59,7 @@ ERROR: missing-spill-value value ;
     value rep-of next-vreg-rep :> version
     value memory-location :> location
     location constant-recipe? [
-        ##load-integer new version >>dst location val>> >>val :> insn
-        rematerialization-observer get [
-            location original-insn>> insn rot call( original insn -- )
-        ] when*
-        "loads" rematerialization-statistics get inc-at
-        insn
+        location version make-rematerialization
     ] [
         ##reload new version >>dst value rep-of >>rep location >>src
     ] if spill-output get push

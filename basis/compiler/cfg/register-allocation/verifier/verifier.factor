@@ -43,13 +43,23 @@ ERROR: invalid-allocation-operand-constraint insn ;
 : value-flow-operands ( values -- operands )
     [ dup rep-of value-flow-operand boa ] map ;
 
+: insn-constant-value ( insn -- value/f )
+    {
+        { [ dup ##load-integer? ] [ val>> \ ##load-integer swap 2array ] }
+        { [ dup ##load-tagged? ] [ val>> \ ##load-tagged swap 2array ] }
+        { [ dup ##load-reference? ] [ obj>> [ f ] [ { ##load-reference f } ] if ] }
+        { [ dup ##zero-vector? ] [ rep>> \ ##zero-vector swap 2array ] }
+        { [ dup ##fill-vector? ] [ rep>> \ ##fill-vector swap 2array ] }
+        [ drop f ]
+    } cond ;
+
 : snapshot-value-flow-instruction ( insn -- snapshot )
     { [ uses-vregs value-flow-operands ]
     [ defs-vregs value-flow-operands ]
     [ temp-vregs value-flow-operands ]
     [ dup gc-map-insn? [ gc-map>> gc-roots>> clone ] [ drop f ] if ]
     [ dup gc-map-insn? [ gc-map>> derived-roots>> H{ } assoc-clone-like ] [ drop f ] if ]
-    [ dup ##load-integer? [ val>> ] [ drop f ] if ]
+    [ insn-constant-value ]
     } cleave value-flow-instruction boa ;
 
 :: snapshot-value-flow ( cfg -- snapshot )
@@ -89,9 +99,7 @@ ERROR: invalid-allocation-operand-constraint insn ;
     active-value-flow-snapshot get [| snapshot |
         original snapshot instructions>> at :> expected
         expected [
-            expected constant>> integer? insn ##load-integer? and [
-                expected constant>> insn val>> =
-            ] [ f ] if
+            expected constant>> [ insn insn-constant-value = ] [ f ] if*
         ] [ f ] if [ ] [ original insn invalid-allocation-rematerialization ] if
         expected insn snapshot instructions>> set-at
     ] when* ;
@@ -139,7 +147,7 @@ ERROR: invalid-allocation-operand-constraint insn ;
 
 :: define-value-flow-outputs ( insn expected state snapshot -- )
     expected outputs>> [ snapshot value-flow-token ] map :> values
-    expected constant>> integer? [ ] [ values state value-flow-forget ] if
+    expected constant>> [ ] [ values state value-flow-forget ] if
     insn defs-vregs expected outputs>> [| location operand |
         operand snapshot value-flow-token 1array
         location operand rep>> state value-flow-write
@@ -243,10 +251,10 @@ ERROR: invalid-allocation-operand-constraint insn ;
 :: transfer-value-flow-insn ( insn state snapshot checking? -- )
     insn snapshot instructions>> at :> expected
     expected checking? and [
-        expected constant>> integer? [
-            insn ##load-integer? [ expected constant>> insn val>> = ] [ f ] if
+        expected constant>> [
+            insn insn-constant-value =
             [ ] [ insn insn invalid-allocation-rematerialization ] if
-        ] when
+        ] when*
         insn expected state snapshot check-value-flow-inputs
         insn expected check-value-flow-temps
         insn expected check-value-flow-output-constraints

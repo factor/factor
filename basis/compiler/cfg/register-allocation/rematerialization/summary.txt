@@ -1,1 +1,1 @@
-Conservative cheap integer rematerialization shared by register allocators
+Conservative cheap constant rematerialization shared by register allocators
