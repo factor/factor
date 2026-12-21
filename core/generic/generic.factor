@@ -59,12 +59,16 @@ PRIVATE>
 : nearest-class ( class generic -- class/f )
     method-classes interesting-classes smallest-class ;
 
+: reset-generic-caches ( generic -- )
+    method-for-class-cache get delete-at
+    next-method-quot-cache get clear-assoc ;
+
 : method-for-class ( class generic -- method/f )
-    ! Class and method changes reset this with the class algebra caches.
+    ! Class and method changes reset this without wiping class algebra caches.
     method-for-class-cache get [
         [ nip ] [ nearest-class ] 2bi
         [ swap ?lookup-method ] [ drop f ] if*
-    ] 2cache ;
+    ] 2level-cache ;
 
 GENERIC: effective-method ( generic -- method )
 
@@ -158,8 +162,7 @@ M: anonymous-predicate implementor-classes class>> 1array ;
     2dup ?lookup-method dup [ 2nip dup reset-generic ] [
         drop
         [ <method> dup ] 2keep
-        reveal-method
-        reset-caches
+        [ reveal-method ] [ nip reset-generic-caches ] 2bi
     ] if ;
 
 PREDICATE: default-method < word "default" word-prop ;
@@ -187,7 +190,8 @@ M: method forget*
                 [
                     [ [ delete-at ] with-methods ]
                     [ [ [ delete ] with each ] with-implementors ]
-                    2bi reset-caches
+                    [ nip reset-generic-caches ]
+                    2tri
                 ] [ 2drop ] if
             ] if
         ]

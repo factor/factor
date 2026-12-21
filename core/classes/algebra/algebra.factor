@@ -79,8 +79,22 @@ GENERIC: normalize-class ( class -- class' )
 
 M: object normalize-class ;
 
+: ?sub-cache ( key outer -- inner )
+    2dup at [ 2nip ] [ H{ } clone [ -rot set-at ] keep ] if* ; inline
+
+: 2level-cache ( key1 key2 outer quot: ( key1 key2 -- value ) -- value )
+    [ [ dup ] dip ?sub-cache ] dip
+    [ pick over at* ] dip
+    swap [
+        drop [ 3drop ] dip
+    ] [
+        [ drop ] dip swap
+        [ [ dup ] 2dip call ] dip
+        swap [ -rot set-at ] keep
+    ] if ; inline
+
 : symmetric-class-op ( first second cache quot -- result )
-    [ 2dup [ rank-class ] bi@ > [ swap ] when ] 2dip 2cache ; inline
+    [ 2dup [ rank-class ] bi@ > [ swap ] when ] 2dip 2level-cache ; inline
 
 PRIVATE>
 
@@ -88,10 +102,13 @@ PRIVATE>
     dup classoid? [ class? not ] [ drop f ] if ;
 
 : class<= ( first second -- ? )
-    ! Reflexivity needs no cache key or hash lookup.
-    2dup eq? [ 2drop t ] [
-        class<=-cache get [ (class<=) ] 2cache
-    ] if ;
+    ! Reflexivity and top/bottom bounds need no cache lookup.
+    {
+        { [ 2dup eq? ] [ 2drop t ] }
+        { [ dup object eq? ] [ 2drop t ] }
+        { [ over null eq? ] [ 2drop t ] }
+        [ class<=-cache get [ (class<=) ] 2level-cache ]
+    } cond ;
 
 : class< ( first second -- ? )
     {

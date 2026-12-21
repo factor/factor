@@ -36,14 +36,17 @@ method-for-class-cache [ H{ } clone ] initialize
     H{ } clone next-method-quot-cache namespaces:set
     H{ } clone method-for-class-cache namespaces:set ;
 
+: reset-method-caches ( -- )
+    next-method-quot-cache get clear-assoc
+    method-for-class-cache get clear-assoc ;
+
 : reset-caches ( -- )
     class<=-cache get clear-assoc
     class-not-cache get clear-assoc
     classes-intersect-cache get clear-assoc
     class-and-cache get clear-assoc
     class-or-cache get clear-assoc
-    next-method-quot-cache get clear-assoc
-    method-for-class-cache get clear-assoc ;
+    reset-method-caches ;
 
 SYMBOL: update-map
 
