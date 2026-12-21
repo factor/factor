@@ -656,24 +656,65 @@ template <typename Fixup>
 void slot_visitor<Fixup>::visit_mark_stack(std::vector<cell>* mark_stack) {
   mark_bits* tenured_state =
       Fixup::deferred_range_mark ? &parent->data->tenured->state : NULL;
+  mark_bits* code_state =
+      Fixup::deferred_range_mark ? &parent->code->allocator->state : NULL;
   const cell t_start = Fixup::deferred_range_mark ? tenured_state->start : 0;
   const cell t_size = Fixup::deferred_range_mark ? tenured_state->size : 0;
   cell* const t_marked = Fixup::deferred_range_mark ? tenured_state->marked : NULL;
   std::vector<std::pair<cell, cell>> dirty_code_ranges;
-  while (!mark_stack->empty()) {
-    cell ptr = mark_stack->back();
-    mark_stack->pop_back();
 
+  // Small FIFO prefetch ring hides DRAM/L3 pointer-chasing latency even when
+  // popped objects immediately push new children onto the LIFO mark_stack.
+  static const size_t pf_cap = 16;
+  static const size_t pf_mask = pf_cap - 1;
+  cell pf_buf[pf_cap];
+  size_t pf_head = 0;
+  size_t pf_tail = 0;
+
+  while (true) {
+    while ((pf_tail - pf_head) < pf_cap && !mark_stack->empty()) {
+      cell p = mark_stack->back();
+      mark_stack->pop_back();
 #if defined(__GNUC__) || defined(__clang__)
-    if (mark_stack->size() >= 4) {
-      cell pf = (*mark_stack)[mark_stack->size() - 4];
-      __builtin_prefetch((const void*)(pf & ~(cell)1));
-    }
+      __builtin_prefetch((const void*)(p & ~(cell)1));
 #endif
+      pf_buf[pf_tail++ & pf_mask] = p;
+    }
+    if (pf_head == pf_tail)
+      break;
+    cell ptr = pf_buf[pf_head++ & pf_mask];
 
     if (ptr & 1) {
       code_block* compiled = (code_block*)(ptr - 1);
-      visit_code_block_objects(compiled);
+      if constexpr (Fixup::deferred_range_mark) {
+        cell csize = compiled->size();
+        if (csize > data_alignment) {
+          code_state->set_marked_p((cell)compiled + data_alignment,
+                                   csize - data_alignment);
+        }
+        visit_handle(&compiled->owner);
+        visit_handle(&compiled->parameters);
+        // Relocation is always a pointer-free byte_array (or f). If tenured,
+        // mark its full bit range inline instead of pushing onto mark_stack,
+        // since we immediately read it below while it is hot in L1.
+        cell rel_val = compiled->relocation;
+        if (to_boolean(rel_val)) {
+          cell rel_untagged = UNTAG(rel_val);
+          if (FACTOR_LIKELY((rel_untagged - t_start) < t_size)) {
+            if (tenured_state->test_and_set_start_bit(rel_untagged)) {
+              cell rel_size = ((byte_array*)rel_untagged)->size();
+              if (rel_size > data_alignment) {
+                tenured_state->set_marked_p(rel_untagged + data_alignment,
+                                            rel_size - data_alignment);
+              }
+            }
+          } else {
+            compiled->relocation = visit_pointer(rel_val);
+          }
+        }
+      } else {
+        visit_code_block_objects(compiled);
+      }
       if (!parent->code->uninitialized_p(compiled)) {
         bool modified = false;
         auto visit_embedded = [&](instruction_operand op) {

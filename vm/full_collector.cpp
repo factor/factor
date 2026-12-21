@@ -68,10 +68,8 @@ struct full_collection_copier : no_fixup {
   }
 
   code_block* fixup_code(code_block* compiled) {
-    if (!code->allocator->state.marked_p((cell)compiled)) {
-      code->allocator->state.set_marked_p((cell)compiled, compiled->size());
+    if (code->allocator->state.test_and_set_start_bit((cell)compiled))
       mark_stack->push_back((cell)compiled + 1);
-    }
     return compiled;
   }
 };
