@@ -220,8 +220,10 @@ PREDICATE: uninterned-word < word vocabulary>> not ;
     [ gensym dup ] 2dip define-declared ;
 
 : reveal ( word -- )
-    dup [ name>> ] [ vocabulary>> ] bi
-    [ vocab-words-assoc ] [ no-vocab ] ?unless set-at ;
+    [
+        dup [ name>> ] [ vocabulary>> ] bi
+        [ vocab-words-assoc ] [ no-vocab ] ?unless set-at
+    ] [ name>> notify-vocab-word-changed ] bi ;
 
 ERROR: bad-create name vocab ;
 
@@ -260,7 +262,7 @@ M: word forget*
     dup "forgotten" word-prop [ drop ] [
         [ subwords forget-all ]
         [ [ name>> ] [ vocabulary>> vocab-words-assoc ] bi delete-at ]
-        [ t "forgotten" set-word-prop ]
+        [ [ t "forgotten" set-word-prop ] [ name>> notify-vocab-word-changed ] bi ]
         tri
     ] if ;
 

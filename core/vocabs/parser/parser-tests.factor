@@ -1,4 +1,4 @@
-USING: accessors compiler.units definitions eval kernel
+USING: accessors assocs compiler.units definitions eval hashtables kernel
 tools.test vocabs vocabs.parser words ;
 IN: vocabs.parser.tests
 
@@ -47,5 +47,19 @@ must-fail-with
     [ end-private ] [ error>> no-current-vocab-error? ] must-fail-with
 
     [ f ] [ "bbb" search >boolean ] unit-test
+
+    ! Cached vocab-search must stay live across in-place extra-words mutations
+    ! (used by functors:with-bindings).
+    [ ] [ "kernel" use-vocab ] unit-test
+    [ dup ] [ "dup" search ] unit-test
+    [ dup ] [ "dup" search ] unit-test
+    [ t ] [
+        H{ } clone dup [
+            "dup" search \ dup eq? swap
+            "dup" <uninterned-word> "dup" rot set-at
+            "dup" search \ dup eq? not and
+        ] with-words
+    ] unit-test
+    [ dup ] [ "dup" search ] unit-test
 
 ] with-manifest

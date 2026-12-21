@@ -1,10 +1,26 @@
 ! Copyright (C) 2007, 2009 Eduardo Cavazos, Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
-USING: accessors assocs definitions kernel namespaces sequences
+USING: accessors assocs definitions kernel math namespaces sequences
 sets sorting splitting strings ;
 IN: vocabs
 
 SYMBOL: dictionary
+
+SYMBOL: vocab-words-version
+
+: current-vocab-words-version ( -- n )
+    vocab-words-version get-global [ 0 ] unless* ; inline
+
+: bump-vocab-words-version ( -- )
+    current-vocab-words-version 1 + vocab-words-version set-global ; inline
+
+GENERIC: (notify-vocab-word-changed) ( name obj -- )
+
+M: object (notify-vocab-word-changed) 2drop ;
+
+: notify-vocab-word-changed ( name -- )
+    bump-vocab-words-version
+    f (notify-vocab-word-changed) ; inline
 
 TUPLE: vocab < identity-tuple
 name words
@@ -144,7 +160,8 @@ M: object >vocab-link [ lookup-vocab ] [ <vocab-link> ] ?unless ;
 : (forget-vocab) ( vocab -- )
     [ vocab-words forget-all ]
     [ vocab-name dictionary get delete-at ]
-    [ notify-vocab-observers ] tri ;
+    [ notify-vocab-observers ] tri
+    bump-vocab-words-version ;
 
 PRIVATE>
 

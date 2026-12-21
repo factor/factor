@@ -27,21 +27,39 @@ current-vocab
 { search-vocab-names hash-set }
 { search-vocabs vector }
 { qualified-vocabs vector }
-{ auto-used vector } ;
+{ auto-used vector }
+{ lookup-cache hashtable }
+{ cache-version integer } ;
 
 : <manifest> ( -- manifest )
     manifest new
         HS{ } clone >>search-vocab-names
         V{ } clone >>search-vocabs
         V{ } clone >>qualified-vocabs
-        V{ } clone >>auto-used ;
+        V{ } clone >>auto-used
+        H{ } clone >>lookup-cache
+        current-vocab-words-version >>cache-version ;
 
 M: manifest clone
     call-next-method
         [ clone ] change-search-vocab-names
         [ clone ] change-search-vocabs
         [ clone ] change-qualified-vocabs
-        [ clone ] change-auto-used ;
+        [ clone ] change-auto-used
+        H{ } clone >>lookup-cache
+        current-vocab-words-version >>cache-version ;
+
+: clear-manifest-cache ( -- )
+    manifest get [ lookup-cache>> clear-assoc ] when* ; inline
+
+M: f (notify-vocab-word-changed)
+    drop manifest get [
+        dup cache-version>> current-vocab-words-version 1 - eq? [
+            [ lookup-cache>> delete-at ]
+            [ current-vocab-words-version >>cache-version drop ]
+            bi
+        ] [ 2drop ] if
+    ] [ drop ] if* ;
 
 TUPLE: extra-words words ;
 
@@ -118,6 +136,7 @@ ERROR: unbalanced-private-declaration vocab ;
         [ [ ?load-vocab ] dip search-vocabs>> push ]
         [ [ vocab-name ] dip search-vocab-names>> adjoin ]
         2bi
+        clear-manifest-cache
     ] if ;
 
 : auto-use-vocab ( vocab -- )
@@ -138,6 +157,7 @@ ERROR: unbalanced-private-declaration vocab ;
                 ] if
             ] with reject! drop
         ] 2tri
+        clear-manifest-cache
     ] [ drop ] if ;
 
 TUPLE: qualified vocab prefix words ;
@@ -206,39 +226,70 @@ TUPLE: ambiguous-use-error name words ;
 
 <PRIVATE
 
-: (lookup-word) ( words name vocab -- words )
-    words>> (lookup) [ suffix! ] when* ; inline
+: add-found-word ( found word -- found' )
+    over [
+        over vector? [ suffix! ] [ 2array >vector ] if
+    ] [ nip ] if ; inline
 
-: (vocab-search) ( name assocs -- words )
-    [ V{ } clone ] 2dip [ (lookup-word) ] with each ;
+: (lookup-word) ( found name vocab -- found' )
+    words>> (lookup) [ add-found-word ] when* ; inline
 
-: (vocab-search-qualified) ( words name assocs -- words )
-    [ ":" split1 swap ] dip pick [
-        [ name>> = ] with find nip [ (lookup-word) ] with when*
+: (vocab-search) ( name assocs -- found )
+    [ f ] 2dip [ (lookup-word) ] with each ;
+
+: (vocab-search-qualified) ( found name assocs -- found' )
+    over CHAR: : swap member-eq? [
+        [ ":" split1 swap ] dip pick [
+            [ name>> = ] with find nip [
+                words>> (lookup) [ add-found-word ] when*
+            ] [ drop ] if*
+        ] [
+            3drop
+        ] if
     ] [
-        3drop
+        2drop
     ] if ;
 
-: (vocab-search-full) ( name assocs -- words )
+: (vocab-search-full) ( name assocs -- found )
     [ (vocab-search) ] [ (vocab-search-qualified) ] 2bi ;
 
 : vocab-search ( name manifest -- word/f )
-    dupd search-vocabs>> (vocab-search-full) dup length {
-        { 0 [ 2drop f ] }
-        { 1 [ first nip ] }
-        [
-            drop <ambiguous-use-error> throw-restarts
-            dup [ vocabulary>> ] [ name>> 1array ] bi add-words-from
-        ]
-    } case ;
+    dupd search-vocabs>> (vocab-search-full) dup vector? [
+        <ambiguous-use-error> throw-restarts
+        dup [ vocabulary>> ] [ name>> 1array ] bi add-words-from
+    ] [
+        nip
+    ] if ;
 
 : qualified-search ( name manifest -- word/f )
-    qualified-vocabs>> (vocab-search) ?last ;
+    qualified-vocabs>> <reversed> [ words>> (lookup) ] with map-find drop ;
+
+: sync-manifest-cache ( manifest -- manifest )
+    dup cache-version>> current-vocab-words-version eq? [
+        dup lookup-cache>> clear-assoc
+        current-vocab-words-version >>cache-version
+    ] unless ; inline
+
+: vocab-search-cached ( name manifest -- word/f )
+    CHAR: : pick member-eq? [
+        vocab-search
+    ] [
+        sync-manifest-cache
+        2dup lookup-cache>> at [
+            dup forward-reference? [
+                drop vocab-search
+            ] [ 2nip ] if
+        ] [
+            2dup vocab-search dup [
+                [ -rot lookup-cache>> set-at ] keep
+            ] [ 2nip ] if
+        ] if*
+    ] if ;
 
 PRIVATE>
 
 : search-manifest ( name manifest -- word/f )
-    2dup qualified-search [ 2nip ] [ vocab-search ] if* ;
+    2dup qualified-search [ 2nip ] [ vocab-search-cached ] if* ;
 
 : search ( name -- word/f )
     manifest get search-manifest ;
@@ -283,7 +334,9 @@ M: vocab update dup name>> lookup-vocab eq? ;
 : update-manifest ( manifest -- manifest )
     update-current-vocab
     update-search-vocabs
-    update-qualified-vocabs ; inline
+    update-qualified-vocabs
+    dup lookup-cache>> clear-assoc
+    current-vocab-words-version >>cache-version ; inline
 
 M: manifest definitions-changed
     nip update-manifest drop ;
