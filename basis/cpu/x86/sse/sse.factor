@@ -25,14 +25,14 @@ M: x86 %mul-float double-rep two-operand MULSD ;
 M: x86 %div-float double-rep two-operand DIVSD ;
 M: x86 %min-float double-rep two-operand MINSD ;
 M: x86 %max-float double-rep two-operand MAXSD ;
+: %clear-unless-in-place ( dst src -- )
+    over = [ drop ] [ dup XORPS ] if ;
+
 M: x86 %sqrt [ %clear-unless-in-place ] [ SQRTSD ] 2bi ;
 
 M:: x86 %float-sign-bit ( dst src -- )
     dst 32-bit-version-of src MOVMSKPD
     dst 32-bit-version-of 1 AND ;
-
-: %clear-unless-in-place ( dst src -- )
-    over = [ drop ] [ dup XORPS ] if ;
 
 M: x86 %single>double-float [ %clear-unless-in-place ] [ CVTSS2SD ] 2bi ;
 M: x86 %double>single-float [ %clear-unless-in-place ] [ CVTSD2SS ] 2bi ;
