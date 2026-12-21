@@ -119,10 +119,10 @@ ERROR: unsupported-pixel-format component-order ;
 PRIVATE>
 
 M: gdi+-image stream>image*
-    drop
+    drop ensure-gdi+
     stream>gdi+-bitmap
     gdi+-bitmap>data
     data>image ;
 
 M: gdi+-image image>stream
-    drop [ output-stream get swap write-image-to-stream ] with-destructors ;
+    drop ensure-gdi+ [ output-stream get swap write-image-to-stream ] with-destructors ;

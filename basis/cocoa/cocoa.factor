@@ -36,10 +36,19 @@ SYNTAX: SUPER->
     [ lookup-objc-method suffix! ] [ suffix! ] bi \ super-send suffix! ;
 
 SYMBOL: frameworks
+SYMBOL: frameworks-loaded?
 
 frameworks [ V{ } clone ] initialize
 
-STARTUP-HOOK: [ frameworks get [ load-framework ] each ]
+: ensure-frameworks-loaded ( -- )
+    frameworks-loaded? get-global [
+        frameworks get [ load-framework ] each
+        t frameworks-loaded? set-global
+    ] unless ;
+
+[ ensure-frameworks-loaded ] framework-loader-hook set-global
+
+STARTUP-HOOK: [ f frameworks-loaded? set-global ]
 
 SYNTAX: FRAMEWORK: scan-token [ load-framework ] [ frameworks get push ] bi ;
 

@@ -1651,6 +1651,9 @@ DESTRUCTOR: stop-gdi+
 
 SYMBOL: gdi-token
 
-STARTUP-HOOK: [ start-gdi+ gdi-token set-global ]
+: ensure-gdi+ ( -- )
+    gdi-token get-global [ start-gdi+ gdi-token set-global ] unless ;
 
-SHUTDOWN-HOOK: [ gdi-token get-global [ stop-gdi+ ] when* ]
+STARTUP-HOOK: [ f gdi-token set-global ]
+
+SHUTDOWN-HOOK: [ gdi-token get-global [ stop-gdi+ f gdi-token set-global ] when* ]

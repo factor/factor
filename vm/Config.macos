@@ -11,7 +11,7 @@ CXXFLAGS += -fvisibility=hidden -fvisibility-inlines-hidden
 ifdef X11
 	LIBS := -lm -framework Cocoa -L/opt/local/lib -Wl,-dylib_file,/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib:/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib
 else
-	LIBS := -lm -framework Cocoa -framework AppKit
+	LIBS := -lm -framework Cocoa
 endif
 
 LINK_ENGINE = $(TOOLCHAIN_PREFIX)$(CXX) $(CXXFLAGS) $(SHARED_FLAG) \

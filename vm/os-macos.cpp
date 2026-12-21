@@ -1,5 +1,3 @@
-#import <Cocoa/Cocoa.h>
-
 #include <mach/mach_time.h>
 #include <mach-o/dyld.h>
 #include <sys/utsname.h>
@@ -9,6 +7,23 @@
 #include "master.hpp"
 
 namespace factor {
+
+static std::string resolve_executable_path() {
+  uint32_t size = 1024;
+  std::vector<char> executable(size);
+  if (_NSGetExecutablePath(executable.data(), &size) != 0) {
+    executable.resize(size);
+    if (_NSGetExecutablePath(executable.data(), &size) != 0)
+      return std::string();
+  }
+  char* resolved = realpath(executable.data(), nullptr);
+  if (resolved) {
+    std::string result(resolved);
+    free(resolved);
+    return result;
+  }
+  return std::string(executable.data());
+}
 
 void reexec_from_app_bundle(char** argv) {
   // NSBundle uses the invocation path, so a symlink outside the bundle
@@ -55,45 +70,38 @@ void early_init(void) {
 
 // You must free() this yourself.
 const char* vm_executable_path(void) {
-  @autoreleasepool {
-    return safe_strdup([[[NSBundle mainBundle] executablePath] UTF8String]);
-  }
+  return safe_strdup(resolve_executable_path().c_str());
 }
 
 const char* default_image_path(void) {
-  @autoreleasepool {
-    NSBundle* bundle = [NSBundle mainBundle];
-    NSString* path = [bundle bundlePath];
-    NSString* executablePath = [[bundle executablePath] stringByResolvingSymlinksInPath];
-    NSString* executable = [executablePath lastPathComponent];
-    NSString* image = [executable stringByAppendingString:@".image"];
+  std::string executable_path = resolve_executable_path();
+  size_t last_slash = executable_path.rfind('/');
+  std::string executable = last_slash == std::string::npos
+                               ? executable_path
+                               : executable_path.substr(last_slash + 1);
+  std::string image = executable + ".image";
 
-    NSString* returnVal;
+  static const char app_macos[] = ".app/Contents/MacOS/";
+  size_t contents = executable_path.rfind(app_macos);
+  if (contents != std::string::npos &&
+      executable_path.find('/', contents + strlen(app_macos)) ==
+          std::string::npos) {
+    std::string bundle_path = executable_path.substr(0, contents + 4);
+    std::string image_in_bundle = bundle_path + "/Contents/Resources/" + image;
+    if (access(image_in_bundle.c_str(), F_OK) == 0)
+      return safe_strdup(image_in_bundle.c_str());
 
-    if ([path hasSuffix:@".app"] || [path hasSuffix:@".app/"]) {
-      NSFileManager* mgr = [NSFileManager defaultManager];
-      NSString* root = [path stringByDeletingLastPathComponent];
-      NSString* resources = [path stringByAppendingPathComponent:@"Contents/Resources"];
-
-      NSString* imageInBundle = [resources stringByAppendingPathComponent:image];
-      NSString* imageAlongBundle = [root stringByAppendingPathComponent:image];
-
-      returnVal = ([mgr fileExistsAtPath:imageInBundle] ? imageInBundle
-                                                        : imageAlongBundle);
-    } else if ([executablePath hasSuffix:@".app/Contents/MacOS/factor"]) {
-      returnVal = executablePath;
-      returnVal = [returnVal stringByDeletingLastPathComponent];
-      returnVal = [returnVal stringByDeletingLastPathComponent];
-      returnVal = [returnVal stringByDeletingLastPathComponent];
-      returnVal = [returnVal stringByDeletingLastPathComponent];
-      returnVal = [returnVal stringByAppendingPathComponent:image];
-
-    } else {
-      returnVal = [path stringByAppendingPathComponent:image];
-    }
-
-    return safe_strdup([returnVal UTF8String]);
+    size_t bundle_slash = bundle_path.rfind('/');
+    std::string root = bundle_slash == std::string::npos
+                           ? std::string(".")
+                           : bundle_path.substr(0, bundle_slash);
+    return safe_strdup((root + "/" + image).c_str());
   }
+
+  std::string dir = last_slash == std::string::npos
+                        ? std::string(".")
+                        : executable_path.substr(0, last_slash);
+  return safe_strdup((dir + "/" + image).c_str());
 }
 
 void factor_vm::init_signals(void) {

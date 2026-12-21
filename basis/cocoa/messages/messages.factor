@@ -94,14 +94,18 @@ MACRO: (send) ( signature selector super? -- quot )
 
 ! Runtime introspection
 SYMBOL: class-init-hooks
+SYMBOL: framework-loader-hook
 
 class-init-hooks [ H{ } clone ] initialize
 
 : (objc-class) ( name word -- class )
     2dup execute [ 2nip ] [
-        over class-init-hooks get at [ call( -- ) ] when*
+        framework-loader-hook get-global [ call( -- ) ] when*
         2dup execute [ 2nip ] [
-            drop "No such class: " prepend throw
+            over class-init-hooks get at [ call( -- ) ] when*
+            2dup execute [ 2nip ] [
+                drop "No such class: " prepend throw
+            ] if*
         ] if*
     ] if* ; inline
 
