@@ -491,12 +491,14 @@ AL{
     class>> alien class-or alien ? <class-info>
 ] "outputs" set-word-prop
 
-{ <tuple> <tuple-boa> } [
-    [
-        literal>> dup array? [ first ] [ drop tuple ] if <class-info>
-        [ clear ] dip
-    ] "outputs" set-word-prop
-] each
+\ <tuple> [
+    literal>> dup array? [ first ] [ drop tuple ] if <class-info>
+] "outputs" set-word-prop
+
+\ <tuple-boa> [
+    literal>> dup array? [ first ] [ drop tuple ] if <class-info>
+    [ clear ] dip
+] "outputs" set-word-prop
 
 \ new [
     literal>> dup tuple-class? [ drop tuple ] unless <class-info>

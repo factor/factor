@@ -2,11 +2,11 @@
 ! See https://factorcode.org/license.txt for BSD license.
 USING: accessors alien.c-types arrays assocs classes classes.algebra
 classes.algebra.private classes.maybe classes.tuple.private
-combinators combinators.short-circuit compiler.tree
+combinators combinators.private combinators.short-circuit compiler.tree
 compiler.tree.propagation.constraints compiler.tree.propagation.info
 compiler.tree.propagation.inlining compiler.tree.propagation.nodes
 compiler.tree.propagation.slots continuations fry kernel make
-sequences sets stack-checker.dependencies words ;
+sequences sequences.private sets stack-checker.dependencies words ;
 IN: compiler.tree.propagation.simple
 
 M: #introduce propagate-before
@@ -32,8 +32,26 @@ M: #declare propagate-before
     3bi 2array ;
 
 : custom-constraints ( #call quot -- )
-    [ [ in-d>> ] [ out-d>> ] bi append ] dip
-    with-datastack first assume ;
+    over out-d>> length 1 = [
+        over in-d>> length {
+            { 1 [
+                [ [ in-d>> first-unsafe ] [ out-d>> first-unsafe ] bi ] dip
+                ( in1 out -- constraint ) call-effect-unsafe assume
+            ] }
+            { 2 [
+                [ [ in-d>> first2-unsafe ] [ out-d>> first-unsafe ] bi ] dip
+                ( in1 in2 out -- constraint ) call-effect-unsafe assume
+            ] }
+            [
+                drop
+                [ [ in-d>> ] [ out-d>> ] bi append ] dip
+                with-datastack first assume
+            ]
+        } case
+    ] [
+        [ [ in-d>> ] [ out-d>> ] bi append ] dip
+        with-datastack first assume
+    ] if ;
 
 : compute-constraints ( #call word -- )
     dup "constraints" word-prop [ nip custom-constraints ] [
@@ -50,17 +68,57 @@ ERROR: invalid-outputs #call infos ;
     over out-d>> over 2length =
     [ nip ] [ invalid-outputs ] if ;
 
-: call-outputs-quot ( #call word -- infos )
+: call-outputs-quot-fallback ( #call word -- infos )
     dupd
     [ in-d>> [ value-info ] map ]
     [ "outputs" word-prop ] bi*
     with-datastack check-outputs ;
 
+: call-outputs-quot ( #call word -- infos )
+    over out-d>> length {
+        { 1 [
+            over in-d>> length {
+                { 1 [
+                    [ in-d>> first-unsafe value-info ] [ "outputs" word-prop ] bi*
+                    ( info1 -- info ) call-effect-unsafe 1array
+                ] }
+                { 2 [
+                    [ in-d>> first2-unsafe [ value-info ] bi@ ] [ "outputs" word-prop ] bi*
+                    ( info1 info2 -- info ) call-effect-unsafe 1array
+                ] }
+                { 3 [
+                    [ in-d>> first3-unsafe [ value-info ] tri@ ] [ "outputs" word-prop ] bi*
+                    ( info1 info2 info3 -- info ) call-effect-unsafe 1array
+                ] }
+                [ drop call-outputs-quot-fallback ]
+            } case
+        ] }
+        { 2 [
+            over in-d>> length {
+                { 1 [
+                    [ in-d>> first-unsafe value-info ] [ "outputs" word-prop ] bi*
+                    ( info1 -- info1' info2' ) call-effect-unsafe 2array
+                ] }
+                { 2 [
+                    [ in-d>> first2-unsafe [ value-info ] bi@ ] [ "outputs" word-prop ] bi*
+                    ( info1 info2 -- info1' info2' ) call-effect-unsafe 2array
+                ] }
+                [ drop call-outputs-quot-fallback ]
+            } case
+        ] }
+        [ drop call-outputs-quot-fallback ]
+    } case ;
+
 : call-value-outputs-quot ( #call word -- infos )
-    dupd
-    [ in-d>> ]
-    [ "value-outputs" word-prop ] bi*
-    with-datastack check-outputs ;
+    over [ in-d>> length 2 = ] [ out-d>> length 1 = ] bi and [
+        [ in-d>> first2-unsafe ] [ "value-outputs" word-prop ] bi*
+        ( v1 v2 -- info ) call-effect-unsafe 1array
+    ] [
+        dupd
+        [ in-d>> ]
+        [ "value-outputs" word-prop ] bi*
+        with-datastack check-outputs
+    ] if ;
 
 : literal-inputs? ( #call -- ? )
     in-d>> [ value-info literal?>> ] all? ;
