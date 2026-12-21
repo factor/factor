@@ -88,50 +88,70 @@ cell factor_vm::compute_entry_point_pic_tail_address(cell w_) {
 // a called code block (a cached method). Such a PIC may dispatch stale
 // methods after the redefinition, so it must be thrown away.
 bool factor_vm::pic_references_words(code_block* compiled,
-                                     const std::set<cell>& words) {
-  bool stale = false;
-  auto check_func = [&](instruction_operand op) {
-    switch (op.rel.type()) {
+                                     const redefined_word_set& words) {
+  if (!to_boolean(compiled->relocation))
+    return false;
+  byte_array* rels = untag<byte_array>(compiled->relocation);
+  cell index = 0;
+  cell length = array_capacity(rels) / sizeof(relocation_entry);
+  relocation_entry* entries = rels->data<relocation_entry>();
+  for (cell i = 0; i < length; i++) {
+    relocation_entry rel = entries[i];
+    switch (rel.type()) {
       case RT_LITERAL: {
+        instruction_operand op(rel, compiled, index);
         cell value = op.load_value(op.pointer);
-        if (TAG(value) == WORD_TYPE && words.count(value))
-          stale = true;
+        if (TAG(value) == WORD_TYPE && words.contains(value))
+          return true;
         break;
       }
       case RT_ENTRY_POINT:
       case RT_ENTRY_POINT_PIC:
       case RT_ENTRY_POINT_PIC_TAIL: {
+        instruction_operand op(rel, compiled, index);
         cell owner = op.load_code_block()->owner;
-        if (TAG(owner) == WORD_TYPE && words.count(owner))
-          stale = true;
+        if (TAG(owner) == WORD_TYPE && words.contains(owner))
+          return true;
         break;
       }
       default:
         break;
     }
-  };
-  compiled->each_instruction_operand(check_func);
-  return stale;
+    index += rel.number_of_parameters();
+  }
+  return false;
 }
 
 bool factor_vm::update_word_references(
     code_block* compiled,
     bool reset_inline_caches,
     const std::unordered_set<code_block*>* stale_pics,
-    bool flush_icache_p) {
+    const redefined_word_set* redefined_words,
+    bool flush_icache_p,
+    cell* dirty_start_out,
+    cell* dirty_end_out) {
   // Most blocks already point at the correct entry points, so only store
   // when the value changes and only flush the icache when a store happened.
   bool modified = false;
+  cell min_dirty = ~(cell)0;
+  cell max_dirty = 0;
   auto store_if_changed = [&](instruction_operand& op, fixnum old_val, cell value) {
     if (old_val != (fixnum)value) {
       op.store_value(value);
       modified = true;
+      cell op_start = op.pointer - op.store_byte_width();
+      cell op_end = op.pointer;
+      if (op_start < min_dirty)
+        min_dirty = op_start;
+      if (op_end > max_dirty)
+        max_dirty = op_end;
     }
   };
   // With a stale_pics set (selective invalidation), a call site is reset
   // when its target PIC is in stale_pics (or is not a PIC). Invalidated PICs
   // are freed after this pass finishes so dest->owner is always read live.
   bool selective = (stale_pics != NULL);
+  bool has_stale_pics = selective && !stale_pics->empty();
   auto visit_func = [&](instruction_operand op) {
 
     switch (op.rel.type()) {
@@ -139,31 +159,45 @@ bool factor_vm::update_word_references(
         fixnum old_val = op.load_value(op.pointer);
         code_block* dest = ((code_block*)old_val) - 1;
         cell owner = dest->owner;
-        if (to_boolean(owner))
+        if (to_boolean(owner)) {
+          if (redefined_words && TAG(owner) == WORD_TYPE &&
+              !redefined_words->contains(owner))
+            break;
           store_if_changed(op, old_val, compute_entry_point_address(owner));
+        }
         break;
       }
       case RT_ENTRY_POINT_PIC: {
         fixnum old_val = op.load_value(op.pointer);
         code_block* dest = ((code_block*)old_val) - 1;
-        if (!dest->pic_p() ||
-            (selective ? (!stale_pics->empty() && stale_pics->count(dest) > 0)
+        bool is_pic = dest->pic_p();
+        if (!is_pic ||
+            (selective ? (has_stale_pics && stale_pics->count(dest) > 0)
                        : reset_inline_caches)) {
           cell owner = code_block_owner(dest);
-          if (to_boolean(owner))
+          if (to_boolean(owner)) {
+            if (!is_pic && redefined_words && TAG(owner) == WORD_TYPE &&
+                !redefined_words->contains(owner))
+              break;
             store_if_changed(op, old_val, compute_entry_point_pic_address(owner));
+          }
         }
         break;
       }
       case RT_ENTRY_POINT_PIC_TAIL: {
         fixnum old_val = op.load_value(op.pointer);
         code_block* dest = ((code_block*)old_val) - 1;
-        if (!dest->pic_p() ||
-            (selective ? (!stale_pics->empty() && stale_pics->count(dest) > 0)
+        bool is_pic = dest->pic_p();
+        if (!is_pic ||
+            (selective ? (has_stale_pics && stale_pics->count(dest) > 0)
                        : reset_inline_caches)) {
           cell owner = code_block_owner(dest);
-          if (to_boolean(owner))
+          if (to_boolean(owner)) {
+            if (!is_pic && redefined_words && TAG(owner) == WORD_TYPE &&
+                !redefined_words->contains(owner))
+              break;
             store_if_changed(op, old_val, compute_entry_point_pic_tail_address(owner));
+          }
         }
         break;
       }
@@ -172,8 +206,14 @@ bool factor_vm::update_word_references(
     }
   };
   compiled->each_instruction_operand(visit_func);
-  if (modified && flush_icache_p)
-    compiled->flush_icache();
+  if (modified) {
+    if (dirty_start_out)
+      *dirty_start_out = min_dirty;
+    if (dirty_end_out)
+      *dirty_end_out = max_dirty;
+    if (flush_icache_p)
+      factor::flush_icache(min_dirty, max_dirty - min_dirty);
+  }
   return modified;
 }
 

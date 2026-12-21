@@ -360,9 +360,12 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
     // lazy DLL sentinels are already valid at their loaded addresses, and
     // object_start_map will be populated lazily on the first GC that needs it.
     // We only build block_starts and patch external runtime relocations.
+    code->live_pics.clear();
     auto fast_updater = [&](code_block* compiled, cell size) {
       (void)size;
       code->add_block_start_no_invalidate((cell)compiled);
+      if (compiled->pic_p())
+        code->add_live_pic(compiled);
       if (!to_boolean(compiled->relocation))
         return;
 
@@ -409,9 +412,12 @@ void factor_vm::fixup_heaps(cell data_offset, cell code_offset,
 
   // Populate code block starts before scanning tenured objects so any
   // CALLSTACK_TYPE objects can resolve their owning code blocks.
+  code->live_pics.clear();
   auto record_block_start = [&](code_block* compiled, cell size) {
     (void)size;
     code->add_block_start_no_invalidate((cell)compiled);
+    if (compiled->pic_p())
+      code->add_live_pic(compiled);
   };
   code->allocator->iterate(record_block_start, no_fixup());
 

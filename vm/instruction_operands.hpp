@@ -117,6 +117,7 @@ struct instruction_operand {
 
   void store_value_masked(fixnum value, cell mask, cell lsb, cell scaling);
   void store_value(fixnum value);
+  cell store_byte_width() const;
 };
 
 }

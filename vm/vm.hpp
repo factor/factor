@@ -731,8 +731,12 @@ struct factor_vm {
   bool update_word_references(
       code_block* compiled, bool reset_inline_caches,
       const std::unordered_set<code_block*>* stale_pics = NULL,
-      bool flush_icache_p = true);
-  bool pic_references_words(code_block* compiled, const std::set<cell>& words);
+      const redefined_word_set* redefined_words = NULL,
+      bool flush_icache_p = true,
+      cell* dirty_start_out = NULL,
+      cell* dirty_end_out = NULL);
+  bool pic_references_words(code_block* compiled,
+                            const redefined_word_set& words);
   void undefined_symbol();
   cell compute_dlsym_address(array* literals, cell index, bool toc);
   cell lookup_external_address(relocation_type rel_type,
@@ -763,7 +767,7 @@ struct factor_vm {
   }
 
   void update_code_heap_words(bool reset_inline_caches,
-                              const std::set<cell>* redefined_words = NULL);
+                              const redefined_word_set* redefined_words = NULL);
   void primitive_modify_code_heap();
   void primitive_code_room();
   void primitive_strip_stack_traces();

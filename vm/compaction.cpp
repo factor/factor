@@ -217,11 +217,14 @@ void factor_vm::collect_compact_impl() {
     // Slide everything in the code heap up, update data and code heap
     // pointers inside code blocks, and rebuild block_starts in one pass.
     memset(code->block_starts, 0, code->block_starts_size * sizeof(cell));
+    code->live_pics.clear();
     auto compact_code_func = [&](code_block* old_addr,
                                  code_block* new_addr,
                                  cell size) {
       (void)size;
       code->add_block_start_no_invalidate((cell)new_addr);
+      if (new_addr->pic_p())
+        code->add_live_pic(new_addr);
       forwarder.visit_code_block_objects(new_addr);
       cell old_entry_point = old_addr->entry_point();
       forwarder.visit_instruction_operands(new_addr, old_entry_point);

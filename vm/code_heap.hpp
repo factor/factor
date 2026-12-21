@@ -142,6 +142,40 @@ inline void flush_icache_ranges(std::vector<std::pair<cell, cell>>& ranges) {
 #endif
 }
 
+struct redefined_word_set {
+  std::vector<cell> words;
+  cell min_word;
+  cell max_word;
+
+  redefined_word_set() : min_word(0), max_word(0) {}
+
+  void finalize() {
+    if (words.empty()) {
+      min_word = 0;
+      max_word = 0;
+      return;
+    }
+    std::sort(words.begin(), words.end());
+    words.erase(std::unique(words.begin(), words.end()), words.end());
+    min_word = words.front();
+    max_word = words.back();
+  }
+
+  inline bool contains(cell w) const {
+    if (words.empty() || w < min_word || w > max_word)
+      return false;
+    size_t n = words.size();
+    if (n <= 16) {
+      for (size_t i = 0; i < n; i++) {
+        if (words[i] == w)
+          return true;
+      }
+      return false;
+    }
+    return std::binary_search(words.begin(), words.end(), w);
+  }
+};
+
 struct code_heap {
   // The actual memory area
   segment* seg;
@@ -178,6 +212,24 @@ struct code_heap {
   cell* aging_bits;
   std::vector<code_block*> points_to_nursery;
   std::vector<code_block*> points_to_aging;
+
+  // Compact list of live CODE_BLOCK_PIC blocks so selective PIC invalidation
+  // inspects only PICs rather than scanning the entire code heap.
+  std::vector<code_block*> live_pics;
+
+  inline void add_live_pic(code_block* block) {
+    live_pics.push_back(block);
+  }
+
+  inline void remove_live_pic(code_block* block) {
+    for (size_t i = live_pics.size(); i > 0; i--) {
+      if (live_pics[i - 1] == block) {
+        live_pics[i - 1] = live_pics.back();
+        live_pics.pop_back();
+        return;
+      }
+    }
+  }
 
   // Direct-mapped cache of return address -> (code_block, gc_info, callsite).
   // Invalidated in O(1) by incrementing callsite_cache_epoch on code mutations.
@@ -220,6 +272,7 @@ struct code_heap {
   void clear_remembered_set();
   bool uninitialized_p(code_block* compiled);
   void free(code_block* compiled);
+  void free_without_pic_list_removal(code_block* compiled);
   void flush_icache();
   void set_safepoint_guard(bool locked);
   void verify_all_blocks_set();

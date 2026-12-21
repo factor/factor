@@ -209,6 +209,28 @@ inline void instruction_operand::store_value_masked(fixnum value, cell mask,
   store_unaligned<uint32_t>(address, instruction);
 }
 
+inline cell instruction_operand::store_byte_width() const {
+  relocation_class klass = rel.klass();
+  if (FACTOR_LIKELY(klass == RC_ABSOLUTE_CELL))
+    return sizeof(cell);
+  switch (klass) {
+    case RC_ABSOLUTE_1:
+      return sizeof(uint8_t);
+    case RC_ABSOLUTE_2:
+      return sizeof(uint16_t);
+    case RC_RELATIVE_RISCV:
+      return 8;
+    case RC_ABSOLUTE_RISCV_LI:
+#if defined(FACTOR_RISCV32)
+      return 8;
+#else
+      return 32;
+#endif
+    default:
+      return sizeof(uint32_t);
+  }
+}
+
 inline void instruction_operand::store_value(fixnum absolute_value) {
   relocation_class klass = rel.klass();
   if (FACTOR_LIKELY(klass == RC_ABSOLUTE_CELL)) {

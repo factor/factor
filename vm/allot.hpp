@@ -34,6 +34,8 @@ inline code_block* factor_vm::allot_code_block(cell size,
   this->code->write_barrier(block);
 
   block->set_type(type);
+  if (type == CODE_BLOCK_PIC)
+    this->code->add_live_pic(block);
   return block;
 }
 

@@ -170,7 +170,7 @@ bool code_heap::uninitialized_p(code_block* compiled) {
   return !uninitialized_blocks.empty() && uninitialized_blocks.count(compiled) > 0;
 }
 
-void code_heap::free(code_block* compiled) {
+void code_heap::free_without_pic_list_removal(code_block* compiled) {
   FACTOR_ASSERT(!uninitialized_p(compiled));
   cell addr = (cell)compiled;
   cell line = (addr - allocator->start) / data_alignment;
@@ -189,6 +189,12 @@ void code_heap::free(code_block* compiled) {
   allocator->free(compiled);
 }
 
+void code_heap::free(code_block* compiled) {
+  if (compiled->pic_p())
+    remove_live_pic(compiled);
+  free_without_pic_list_removal(compiled);
+}
+
 void code_heap::flush_icache() { factor::flush_icache(seg->start, seg->size); }
 
 void code_heap::set_safepoint_guard(bool locked) {
@@ -204,6 +210,13 @@ void code_heap::sweep() {
   FACTOR_ASSERT(nwords <= block_starts_size);
   for (cell i = 0; i < nwords; i++)
     block_starts[i] &= marked[i];
+  size_t write_idx = 0;
+  for (size_t i = 0; i < live_pics.size(); i++) {
+    code_block* pic = live_pics[i];
+    if (allocator->state.marked_p((cell)pic))
+      live_pics[write_idx++] = pic;
+  }
+  live_pics.resize(write_idx);
   invalidate_callsite_cache();
 #ifdef FACTOR_DEBUG
   verify_all_blocks_set();
@@ -264,9 +277,12 @@ cell code_heap::frame_predecessor(cell frame_top) {
 // Recomputes the block_starts bitmap of live code blocks
 void code_heap::initialize_all_blocks_set() {
   memset(block_starts, 0, block_starts_size * sizeof(cell));
+  live_pics.clear();
   auto all_blocks_set_inserter = [&](code_block* block, cell size) {
     (void)size;
     add_block_start_no_invalidate((cell)block);
+    if (block->pic_p())
+      add_live_pic(block);
   };
   allocator->iterate(all_blocks_set_inserter, no_fixup());
   invalidate_callsite_cache();
@@ -281,7 +297,7 @@ void code_heap::initialize_all_blocks_set() {
 // When redefined_words is given, only PICs referencing one of those words
 // are invalidated instead of every PIC in the code heap.
 void factor_vm::update_code_heap_words(bool reset_inline_caches,
-                                       const std::set<cell>* redefined_words) {
+                                       const redefined_word_set* redefined_words) {
   // Patches call sites in every existing code block.
   jit_writable_scope jit_writable;
 
@@ -295,25 +311,32 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
 
   if (reset_inline_caches && redefined_words) {
     stale_ptr = &stale_pics;
-    auto pic_finder = [&](code_block* block, cell size) {
-      (void)size;
-      if (block->pic_p() && pic_references_words(block, *redefined_words))
-        stale_pics.insert(block);
-    };
-    each_code_block(pic_finder);
+    size_t write_idx = 0;
+    for (size_t i = 0; i < code->live_pics.size(); i++) {
+      code_block* pic = code->live_pics[i];
+      if (pic_references_words(pic, *redefined_words))
+        stale_pics.insert(pic);
+      else
+        code->live_pics[write_idx++] = pic;
+    }
+    code->live_pics.resize(write_idx);
+  } else if (reset_inline_caches && !redefined_words) {
+    blanket_pics.swap(code->live_pics);
   }
 
   std::vector<std::pair<cell, cell>> dirty_ranges;
   auto word_updater = [&](code_block* block, cell size) {
-    if (reset_inline_caches && !redefined_words && block->pic_p()) {
-      blanket_pics.push_back(block);
+    (void)size;
+    if (reset_inline_caches && !redefined_words && block->pic_p())
       return;
-    }
-    if (stale_ptr && block->pic_p() && stale_ptr->count(block))
+    if (stale_ptr && block->pic_p() && !stale_pics.empty() &&
+        stale_pics.count(block))
       return;
-    if (update_word_references(block, reset_inline_caches, stale_ptr, false)) {
-      cell b_start = (cell)block;
-      dirty_ranges.emplace_back(b_start, b_start + size);
+    cell dirty_start = 0, dirty_end = 0;
+    if (update_word_references(block, reset_inline_caches, stale_ptr,
+                               redefined_words, false, &dirty_start,
+                               &dirty_end)) {
+      dirty_ranges.emplace_back(dirty_start, dirty_end);
     }
   };
   each_code_block(word_updater);
@@ -322,9 +345,9 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
   // Free invalidated PICs only after all call sites have been patched so
   // code_block_owner() never reads from freed memory.
   for (code_block* pic : stale_pics)
-    code->free(pic);
+    code->free_without_pic_list_removal(pic);
   for (code_block* pic : blanket_pics)
-    code->free(pic);
+    code->free_without_pic_list_removal(pic);
 
   // Update live C-to-Factor callback stubs so redefined words don't leave
   // callbacks jumping into stale/freed code blocks.
@@ -415,11 +438,13 @@ void factor_vm::primitive_modify_code_heap() {
     // Collect the words being (re)defined in this compilation unit. Built
     // after the compile loop above since jit_compile_word can trigger GC,
     // which would move the word objects; nothing below allocates.
-    std::set<cell> redefined_words;
+    redefined_word_set redefined_words;
+    redefined_words.words.reserve(count);
     for (cell i = 0; i < count; i++) {
       array* pair = untag<array>(array_nth(alist.untagged(), i));
-      redefined_words.insert(array_nth(pair, 0));
+      redefined_words.words.push_back(array_nth(pair, 0));
     }
+    redefined_words.finalize();
     update_code_heap_words(reset_inline_caches, &redefined_words);
   } else {
     // Fast path for compilation units that only define new words.

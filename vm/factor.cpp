@@ -44,7 +44,10 @@ void factor_vm::prepare_boot_image() {
     FACTOR_ASSERT(!word->entry_point);
     jit_compile_word(word.value(), word->def, false);
   }
-  update_code_heap_words(true);
+  {
+    jit_writable_scope jit_writable;
+    initialize_uninitialized_code_blocks();
+  }
 
   // Initialize all boot-image quotations in-place in tenured (zero GC, zero array alloc).
   cell ljep = lazy_jit_compile_entry_point();
