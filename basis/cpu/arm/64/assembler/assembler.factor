@@ -1592,6 +1592,41 @@ PRIVATE>
 : UMAXV  ( Rd Rn shape -- ) 1 0b01010 simd-across-lanes ;
 : UMINV  ( Rd Rn shape -- ) 1 0b11010 simd-across-lanes ;
 
+<PRIVATE
+: simd-fp-across-lanes ( Rd Rn shape U o0 opcode -- )
+    [ dup ] 3dip {
+        { 0b01110 24 }
+        { 0b11000 17 }
+        { 0b10 10 }
+        { V 0 }
+        { V 5 }
+        { Q 30 }
+        { sz 22 }
+        29
+        23
+        12
+    } encode ;
+
+: simd-fp-scalar-pairwise ( Rd Rn shape U o0 opcode -- )
+    {
+        { 0b01 30 }
+        { 0b11110 24 }
+        { 0b11000 17 }
+        { 0b10 10 }
+        { V 0 }
+        { V 5 }
+        { sz 22 }
+        29
+        23
+        12
+    } encode ;
+PRIVATE>
+
+: FMAXNMV ( Rd Rn shape -- ) 1 0 0b01100 simd-fp-across-lanes ;
+: FMINNMV ( Rd Rn shape -- ) 1 1 0b01100 simd-fp-across-lanes ;
+: FMAXNMP ( Rd Rn shape -- ) 1 0 0b01100 simd-fp-scalar-pairwise ;
+: FMINNMP ( Rd Rn shape -- ) 1 1 0b01100 simd-fp-scalar-pairwise ;
+
 
 <PRIVATE
 : simd-3-different ( Rd Rn Rm size U opcode Q -- )

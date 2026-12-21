@@ -513,10 +513,13 @@ HOOK: %set-vm-field cpu ( src offset -- )
 
 : %context ( dst -- ) 0 %vm-field ;
 
-: %context-field ( dst slot -- )
+HOOK: %context-field cpu ( dst slot -- )
+HOOK: %set-context-field cpu ( src slot temp -- )
+
+M: object %context-field
     [ dup %context dup ] dip 0 %slot-imm ;
 
-: %set-context-field ( src slot temp -- )
+M: object %set-context-field
     dup %context swap 0 %set-slot-imm ;
 
 HOOK: %allot cpu ( dst size class temp -- )

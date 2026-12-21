@@ -453,3 +453,15 @@ USE: cpu.architecture
 [ [ D0 SP FMOV ] { } make ] must-fail
 [ [ V0 V1 V2 8 8B EXT ] { } make ] must-fail
 [ [ V0 V1 V2 16 16B EXT ] { } make ] must-fail
+
+! Clang oracle: FMAXNMV/FMINNMV (4S) and scalar pairwise FMAXNMP/FMINNMP (2S/2D)
+0x20c8306e [ V0 V1 4S FMAXNMV ] test-insn
+0x20c8b06e [ V0 V1 4S FMINNMV ] test-insn
+0xfecb306e [ V30 V31 4S FMAXNMV ] test-insn
+0xfecbb06e [ V30 V31 4S FMINNMV ] test-insn
+0x20c8707e [ V0 V1 2D FMAXNMP ] test-insn
+0x20c8f07e [ V0 V1 2D FMINNMP ] test-insn
+0x20c8307e [ V0 V1 2S FMAXNMP ] test-insn
+0x20c8b07e [ V0 V1 2S FMINNMP ] test-insn
+0xfecb707e [ V30 V31 2D FMAXNMP ] test-insn
+0xfecbf07e [ V30 V31 2D FMINNMP ] test-insn

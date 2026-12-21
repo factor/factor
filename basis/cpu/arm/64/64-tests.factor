@@ -654,4 +654,77 @@ cpu arm.64? [
         char-16{ -1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 }
         [ { char-16 } declare underlying>> char-16-rep (simd-vgetmask) ] compile-call
     ] unit-test
+
+    ! Direct CTX addressing for context fields (single LDR/STR instead of double load via VM)
+    { 4 4 } [
+        [ X0 3 %context-field ] B{ } make length
+        [ X0 3 X1 %set-context-field ] B{ } make length
+    ] unit-test
+
+    ! Non-flag-setting ADD/SUB and 2-insn CLZ + EOR #63 %log2
+    { 4 4 8 } [
+        [ X0 X1 X2 %add ] B{ } make length
+        [ X0 X1 X2 %sub ] B{ } make length
+        [ X0 X1 %log2 ] B{ } make length
+    ] unit-test
+
+    ! SMINV/SMAXV vector test emits 3 insns + B.cond (16 bytes, no literal pool)
+    { 16 16 16 16 } [
+        { { float-4-rep vcc-any } { float-4-rep vcc-all } { char-16-rep vcc-none } { char-16-rep vcc-notall } }
+        [
+            first2 [| rep vcc |
+                init-relocation [
+                    V{ } clone label-table set
+                    <label> :> done
+                    done V0 X1 rep vcc %test-vector-branch
+                    done resolve-label
+                ] B{ } make length
+            ] call
+        ] map first4
+    ] unit-test
+
+    ! Float vector reductions use FMINNMV/FMAXNMV (4S) and FMINNMP/FMAXNMP (2D) + DUP (8 bytes)
+    { 8 8 8 8 } [
+        [ V0 V1 "min-element" float-4-rep %unary-vector-function ] B{ } make length
+        [ V0 V1 "max-element" float-4-rep %unary-vector-function ] B{ } make length
+        [ V0 V1 "min-element" double-2-rep %unary-vector-function ] B{ } make length
+        [ V0 V1 "max-element" double-2-rep %unary-vector-function ] B{ } make length
+    ] unit-test
+
+    ! Execute compiled %test-vector and float %reduce-vector on ARM64 hardware
+    { t f f t t f f t } [
+        float-4{ -1.0 1.0 1.0 1.0 } [ { float-4 } declare vany? ] compile-call
+        float-4{ 1.0 1.0 1.0 1.0 } [ { float-4 } declare vany? ] compile-call
+        float-4{ -1.0 1.0 -1.0 -1.0 } [ { float-4 } declare vall? ] compile-call
+        float-4{ -1.0 -2.0 -3.0 -4.0 } [ { float-4 } declare vall? ] compile-call
+        char-16{ 0 0 0 0 0 0 0 -1 0 0 0 0 0 0 0 0 } [ { char-16 } declare vany? ] compile-call
+        char-16{ 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 } [ { char-16 } declare vany? ] compile-call
+        char-16{ -1 -1 -1 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 } [ { char-16 } declare vall? ] compile-call
+        char-16{ -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 } [ { char-16 } declare vall? ] compile-call
+    ] unit-test
+
+    {
+        float-4{ -3.5 -3.5 -3.5 -3.5 }
+        float-4{ 9.25 9.25 9.25 9.25 }
+        double-2{ -4.0 -4.0 }
+        double-2{ 7.5 7.5 }
+        float-4{ 2.0 2.0 2.0 2.0 }
+        double-2{ 2.0 2.0 }
+    } [
+        float-4{ 1.5 -3.5 9.25 0.0 } [ underlying>> "min-element" float-4-rep (simd-unary) float-4 boa ] compile-call
+        float-4{ 1.5 -3.5 9.25 0.0 } [ underlying>> "max-element" float-4-rep (simd-unary) float-4 boa ] compile-call
+        double-2{ 7.5 -4.0 } [ underlying>> "min-element" double-2-rep (simd-unary) double-2 boa ] compile-call
+        double-2{ 7.5 -4.0 } [ underlying>> "max-element" double-2-rep (simd-unary) double-2 boa ] compile-call
+        float-4{ 0/0. 2.0 0/0. 5.0 } [ underlying>> "min-element" float-4-rep (simd-unary) float-4 boa ] compile-call
+        double-2{ 0/0. 2.0 } [ underlying>> "max-element" double-2-rep (simd-unary) double-2 boa ] compile-call
+    ] unit-test
+
+    { -3.5 9.25 -4.0 7.5 2.0 2.0 } [
+        float-4{ 1.5 -3.5 9.25 0.0 } [ { float-4 } declare vmin-element ] compile-call
+        float-4{ 1.5 -3.5 9.25 0.0 } [ { float-4 } declare vmax-element ] compile-call
+        double-2{ 7.5 -4.0 } [ { double-2 } declare vmin-element ] compile-call
+        double-2{ 7.5 -4.0 } [ { double-2 } declare vmax-element ] compile-call
+        float-4{ 0/0. 2.0 0/0. 5.0 } [ { float-4 } declare vmin-element ] compile-call
+        double-2{ 0/0. 2.0 } [ { double-2 } declare vmax-element ] compile-call
+    ] unit-test
 ] when

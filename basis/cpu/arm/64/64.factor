@@ -255,10 +255,10 @@ M: arm.64 %slot-imm slot-offset extend-offset LDR ;
 M: arm.64 %set-slot (%slot-operand) STR ;
 M: arm.64 %set-slot-imm slot-offset extend-offset STR ;
 
-M: arm.64 %add ADDS ;
-M: arm.64 %add-imm dup 0 < [ neg SUBS ] [ ADDS ] if ;
-M: arm.64 %sub SUBS ;
-M: arm.64 %sub-imm dup 0 < [ neg ADDS ] [ SUBS ] if ;
+M: arm.64 %add ADD ;
+M: arm.64 %add-imm dup 0 < [ neg SUB ] [ ADD ] if ;
+M: arm.64 %sub SUB ;
+M: arm.64 %sub-imm dup 0 < [ neg ADD ] [ SUB ] if ;
 M: arm.64 %mul MUL ;
 M: arm.64 %mneg MNEG ;
 
@@ -302,8 +302,7 @@ M: arm.64 %neg NEG ;
 
 M:: arm.64 %log2 ( DST SRC -- )
     DST SRC CLZ
-    DST DST 64 SUB
-    DST DST MVN ;
+    DST DST 63 EOR ;
 
 M:: arm.64 %bit-count ( DST SRC -- )
     fp-temp >D SRC FMOV
@@ -614,24 +613,23 @@ M: arm.64 %compare-vector
 M: arm.64 %move-vector-mask
     float-vector-rep? [ %move-float-vector-mask ] [ %move-int-vector-mask ] if ;
 
-: vector-test-mask ( rep -- mask )
-    float-vector-rep? 0x0f 0xffff ? ;
-
 : vector-test-condition ( vcc -- condition )
     {
-        { vcc-any    [ NE ] }
-        { vcc-none   [ EQ ] }
-        { vcc-all    [ EQ ] }
-        { vcc-notall [ NE ] }
+        { vcc-any    [ LT ] }
+        { vcc-none   [ GE ] }
+        { vcc-all    [ LT ] }
+        { vcc-notall [ GE ] }
     } case ;
 
 :: prepare-vector-test ( SRC TEMP rep vcc -- condition )
-    TEMP SRC rep %move-vector-mask
-    vcc { vcc-all vcc-notall } member-eq? [
-        rep vector-test-mask dup add/sub-immediate?
-        [ TEMP swap CMP ]
-        [ temp2 swap (%load-immediate) TEMP temp2 CMP ] if
-    ] [ TEMP XZR CMP ] if
+    rep float-vector-rep? [
+        fp-temp SRC 4S vcc { vcc-all vcc-notall } member-eq? [ SMAXV ] [ SMINV ] if
+        TEMP >W fp-temp >S FMOV
+    ] [
+        fp-temp SRC 16B vcc { vcc-all vcc-notall } member-eq? [ SMAXV ] [ SMINV ] if
+        TEMP >W fp-temp 0 B[] SMOV
+    ] if
+    TEMP >W WZR CMP
     vcc vector-test-condition ;
 
 M:: arm.64 %test-vector ( DST SRC TEMP rep vcc -- )
@@ -954,6 +952,8 @@ M:: arm.64 %alien-global ( DST symbol library -- )
 
 M: arm.64 %vm-field [ VM ] dip [+] LDR ;
 M: arm.64 %set-vm-field [ VM ] dip [+] STR ;
+M: arm.64 %context-field [ CTX ] dip cells [+] LDR ;
+M: arm.64 %set-context-field drop [ CTX ] dip cells [+] STR ;
 
 M:: arm.64 %allot ( DST size class TEMP -- )
     DST VM vm-nursery-here-offset [+] LDR
@@ -1432,13 +1432,13 @@ M: arm.64 %unary-vector-function-reps
         [ fp-temp SRC rep [ SMAXV ] [ UMAXV ] signed/unsigned ] if
         DST fp-temp 0 rep >size <vector-element> rep >shape DUP
     ] [
-        fp-temp SRC 16B MOVv
-        rep rep-length 1 - <iota> [| i |
-            fp-temp2 SRC i 1 + rep >size <vector-element> rep >shape DUP
-            fp-temp fp-temp fp-temp2 rep
-            op "min-element" = [ %min-vector ] [ %max-vector ] if
-        ] each
-        DST fp-temp 16B MOVv
+        rep float-4-rep = [
+            fp-temp SRC 4S op "min-element" = [ FMINNMV ] [ FMAXNMV ] if
+            DST fp-temp 0 2 <vector-element> 4S DUP
+        ] [
+            fp-temp SRC 2D op "min-element" = [ FMINNMP ] [ FMAXNMP ] if
+            DST fp-temp 0 3 <vector-element> 2D DUP
+        ] if
     ] if ;
 
 M:: arm.64 %unary-vector-function ( DST SRC op rep -- )
