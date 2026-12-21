@@ -129,6 +129,12 @@ ERROR: invalid-allocation-operand-constraint insn ;
     state keys [ first "spill" = not ] filter
     [ state delete-at ] each ;
 
+:: value-flow-clobber-safepoint ( state -- )
+    safepoint-preserved-reg-classes :> preserved
+    state keys [
+        first dup "spill" = [ drop f ] [ preserved member? not ] if
+    ] filter [ state delete-at ] each ;
+
 :: value-flow-token ( operand snapshot -- value )
     operand value>> snapshot aliases>> value-flow-root ;
 
@@ -269,8 +275,12 @@ ERROR: invalid-allocation-operand-constraint insn ;
             ! do not themselves invalidate physical registers. In particular,
             ! a callback's raw result pointer must survive these calls in
             ! memory, never in an allocator register.
-            insn clobber-insn? insn gc-check-insn? or insn ##call? or
-            [ state value-flow-clobber ] when
+            insn ##safepoint? [
+                state value-flow-clobber-safepoint
+            ] [
+                insn clobber-insn? insn ##call-gc? or insn ##call? or
+                [ state value-flow-clobber ] when
+            ] if
             insn expected state forget-value-flow-temps
             insn expected state snapshot define-value-flow-outputs
         ] }

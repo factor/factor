@@ -56,7 +56,7 @@ big-endian off
 ] JIT-IF jit-define
 
 [
-    SAFEPOINT dup [] STR
+    XZR SAFEPOINT [] LDR
 ] JIT-SAFEPOINT jit-define
 
 [
@@ -307,7 +307,7 @@ CALLBACK-STUB special-objects get set-at
 \ inline-cache-miss-tail define-combinator-primitive
 
 : jit-compare ( cond -- )
-    t temp1 (LDR=) rel-literal
+    temp1 VM 76 vm-special-object-offset [+] LDR
     temp2 \ f type-number MOV
     ds-1 ds-0 DS -8 [pre] LDP
     ds-1 ds-0 CMP
@@ -332,10 +332,42 @@ CALLBACK-STUB special-objects get set-at
     X28 X29  SP -16 [pre] STP
     temp NZCV MRS
     X30 temp SP -16 [pre] STP
+    Q0  Q1   SP -32 [pre] STP
+    Q2  Q3   SP -32 [pre] STP
+    Q4  Q5   SP -32 [pre] STP
+    Q6  Q7   SP -32 [pre] STP
+    Q8  Q9   SP -32 [pre] STP
+    Q10 Q11  SP -32 [pre] STP
+    Q12 Q13  SP -32 [pre] STP
+    Q14 Q15  SP -32 [pre] STP
+    Q16 Q17  SP -32 [pre] STP
+    Q18 Q19  SP -32 [pre] STP
+    Q20 Q21  SP -32 [pre] STP
+    Q22 Q23  SP -32 [pre] STP
+    Q24 Q25  SP -32 [pre] STP
+    Q26 Q27  SP -32 [pre] STP
+    Q28 Q29  SP -32 [pre] STP
+    Q30 Q31  SP -32 [pre] STP
     FP CTX context-callstack-top-offset [+] STR
     DS RS CTX context-datastack-offset [+] STP
     IP0 VM vm-signal-handler-addr-offset [+] LDR
     TRAMPOLINE BLR
+    Q30 Q31  SP 32 [post] LDP
+    Q28 Q29  SP 32 [post] LDP
+    Q26 Q27  SP 32 [post] LDP
+    Q24 Q25  SP 32 [post] LDP
+    Q22 Q23  SP 32 [post] LDP
+    Q20 Q21  SP 32 [post] LDP
+    Q18 Q19  SP 32 [post] LDP
+    Q16 Q17  SP 32 [post] LDP
+    Q14 Q15  SP 32 [post] LDP
+    Q12 Q13  SP 32 [post] LDP
+    Q10 Q11  SP 32 [post] LDP
+    Q8  Q9   SP 32 [post] LDP
+    Q6  Q7   SP 32 [post] LDP
+    Q4  Q5   SP 32 [post] LDP
+    Q2  Q3   SP 32 [post] LDP
+    Q0  Q1   SP 32 [post] LDP
     X30 temp SP 16 [post] LDP
     NZCV temp MSR
     X28 X29  SP 16 [post] LDP

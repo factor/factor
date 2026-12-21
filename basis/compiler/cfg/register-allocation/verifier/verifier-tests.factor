@@ -266,6 +266,20 @@ IN: compiler.cfg.register-allocation.verifier.tests
     cfg snapshot check-value-flow
 ] ] [ bad-allocation-value? ] must-fail-with
 
+! Non-GC-root values in safepoint-preserved register classes survive ##safepoint without spilling.
+int-regs safepoint-preserved-reg-classes member? [
+    { } [
+        init-flow-reps int-rep 1 set-rep-of
+        ##load-integer new 1 >>dst 42 >>val :> definition
+        ##safepoint new <gc-map> >>gc-map :> sp
+        1 flow-use :> use
+        definition sp use 3array insns>cfg :> cfg
+        cfg snapshot-value-flow :> snapshot
+        definition 0 >>dst drop use 0 >>src drop
+        cfg snapshot check-value-flow
+    ] unit-test
+] when
+
 { } [ gc-fixture check-value-flow ] unit-test
 
 [ [let

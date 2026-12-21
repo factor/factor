@@ -8,7 +8,7 @@ compiler.cfg.linearization compiler.cfg.liveness
 compiler.cfg.register-allocation.rematerialization
 compiler.cfg.registers compiler.cfg.renaming.functor
 compiler.cfg.ssa.destruction.leaders compiler.cfg.utilities
-heaps kernel locals make math namespaces sequences ;
+cpu.architecture heaps kernel locals make math namespaces sequences ;
 IN: compiler.cfg.linear-scan.assignment
 QUALIFIED: sets
 
@@ -125,12 +125,23 @@ RENAMING: assign [ vreg>reg ] [ vreg>reg ] [ vreg>reg ]
     [ gc-map>> ] dip [ [ gc-roots>> ] dip map! drop ]
     [ '[ [ _ bi@ ] assoc-map ] change-derived-roots drop ] 2bi ; inline
 
-: spill-required? ( live-interval root-leaders n -- ? )
-    [ [ vreg>> ] dip sets:in? ] [ swap covers? ] bi-curry* bi or ;
+: gc-map-root-leaders ( gc-map -- leaders )
+    [ gc-roots>> ] [ derived-roots>> keys ] bi append ;
 
-: spill-intervals ( root-leaders n -- live-intervals )
-    [ pending-interval-heap get heap-members ] 2dip
-    '[ _ _ spill-required? ] filter ;
+: safepoint-clobbers-interval? ( live-interval -- ? )
+    interval-reg-class safepoint-preserved-reg-classes member? not ;
+
+:: spill-required? ( live-interval root-leaders n safepoint? -- ? )
+    live-interval vreg>> root-leaders sets:in?
+    [ t ] [
+        n live-interval covers?
+        [ safepoint? [ live-interval safepoint-clobbers-interval? ] [ t ] if ]
+        [ f ] if
+    ] if ;
+
+: spill-intervals ( root-leaders n safepoint? -- live-intervals )
+    [ pending-interval-heap get heap-members ] 3dip
+    '[ _ _ _ spill-required? ] filter ;
 
 ! Region fragments retain their incoming type in reload-rep even when
 ! edge transport supplies the register without an explicit reload.
@@ -158,9 +169,14 @@ M: constant-recipe emit-restore nip swap emit-rematerialization ;
 : spill/reloads ( n intervals -- spill/reloads )
     [ spill/reload ] with map ;
 
-: spill/reloads-for-call-gc ( insn -- spill-seq )
-    [ gc-map>> gc-roots>> ] [ insn#>> ] bi
-    [ spill-intervals ] 1check spill/reloads ;
+:: spill/reloads-for-call-gc ( insn -- spill-seq )
+    insn insn#>> :> n
+    n
+    insn gc-map>> gc-map-root-leaders
+    n
+    insn ##safepoint?
+    spill-intervals
+    spill/reloads ;
 
 : emit-##call-gc ( insn -- )
     dup spill/reloads-for-call-gc
