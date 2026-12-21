@@ -501,7 +501,7 @@ struct factor_vm {
   void collect_code_sweep_impl();
   void collect_full();
   void collect_compact_impl();
-  void collect_compact();
+  void collect_compact(cell requested_size = 0);
   void collect_resize_data_heap(data_heap* new_data);
   void collect_growing_data_heap(cell requested_size);
   void gc(gc_op op, cell requested_size);

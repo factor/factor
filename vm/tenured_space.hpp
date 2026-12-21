@@ -13,8 +13,13 @@ struct tenured_space : free_list_allocator<object> {
     if (starts_valid)
       return;
     starts.clear_object_start_offsets();
+    cell next_card_boundary = this->start;
     auto recorder = [&](object* obj, cell) {
-      starts.record_object_start_offset(obj);
+      cell addr = (cell)obj;
+      if (FACTOR_UNLIKELY(addr >= next_card_boundary)) {
+        starts.set_object_start_offset(addr);
+        next_card_boundary = (addr & ~addr_card_mask) + card_size;
+      }
     };
     iterate(recorder, no_fixup());
     starts_valid = true;
@@ -48,13 +53,14 @@ struct tenured_space : free_list_allocator<object> {
   }
 
   void sweep() {
-    if (starts_valid && this->state.bits_size >= gc_par_min_words) {
+    cell hw_words = this->high_water_words();
+    if (starts_valid && hw_words >= gc_par_min_words) {
       gc_worker_pool& pool = gc_worker_pool::instance();
       if (auto guard = pool.try_acquire()) {
-        cell chunk = this->state.bits_size / gc_par_workers;
+        cell chunk = hw_words / gc_par_workers;
         for (int w = 0; w < gc_par_workers; w++) {
           cell st = (cell)w * chunk;
-          cell en = (w == gc_par_workers - 1) ? this->state.bits_size : st + chunk;
+          cell en = (w == gc_par_workers - 1) ? hw_words : st + chunk;
           pool.jobs[w + 1] = {&starts, &this->state, st, en, 0};
         }
         pool.dispatch(object_start_map::sweep_job);
@@ -65,7 +71,7 @@ struct tenured_space : free_list_allocator<object> {
     }
     free_list_allocator<object>::sweep();
     if (starts_valid)
-      starts.update_for_sweep(&this->state);
+      starts.update_for_sweep(&this->state, hw_words);
   }
 };
 

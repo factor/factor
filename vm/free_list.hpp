@@ -68,8 +68,17 @@ template <typename Block> struct free_list_allocator {
 
   cell free_block_count;
   cell free_space;
+  cell high_water;
 
   mark_bits state;
+
+  inline cell high_water_words() const {
+    if (high_water <= start)
+      return 0;
+    cell lines = (high_water - start + data_alignment - 1) / data_alignment;
+    cell words = (lines + mark_bits_granularity - 1) / mark_bits_granularity;
+    return words < state.bits_size ? words : state.bits_size;
+  }
 
   // Initializing & freeing
   free_list_allocator(cell size, cell start);
@@ -178,6 +187,7 @@ void free_list_allocator<Block>::add_to_free_list(free_heap_block* block) {
 template <typename Block>
 void free_list_allocator<Block>::initial_free_list(cell occupied) {
   clear_free_list();
+  high_water = start + occupied;
   if (occupied != end - start) {
     free_heap_block* last_block = (free_heap_block*)(start + occupied);
     last_block->make_free(end - (cell)last_block);
@@ -191,6 +201,7 @@ free_list_allocator<Block>::free_list_allocator(cell size, cell start)
       end(start + size),
       size(size),
       fl_bitmap(0),
+      high_water(start),
       state(size, start) {
   memset(sl_bitmap, 0, sizeof(sl_bitmap));
   memset(large_blocks, 0, sizeof(large_blocks));
@@ -390,6 +401,9 @@ Block* free_list_allocator<Block>::allot(cell requested_size) {
         small_non_empty_mask &= ~((uint32_t)1 << bucket);
       free_block_count--;
       free_space -= requested_size;
+      cell block_end = (cell)block + requested_size;
+      if (block_end > high_water)
+        high_water = block_end;
       return (Block*)block;
     }
   }
@@ -397,6 +411,9 @@ Block* free_list_allocator<Block>::allot(cell requested_size) {
   free_heap_block* block = find_free_block(requested_size);
   if (block) {
     block = split_free_block(block, requested_size);
+    cell block_end = (cell)block + requested_size;
+    if (block_end > high_water)
+      high_water = block_end;
     return (Block*)block;
   }
   return NULL;
@@ -470,7 +487,8 @@ void free_list_allocator<Block>::sweep(Iterator& iter) {
   clear_free_list();
 
   const cell* bits = state.marked;
-  const cell nwords = state.bits_size;
+  const cell nwords = high_water_words();
+  const cell total_lines = state.bits_size * mark_bits_granularity;
   cell run_start_line = 0;
   bool in_run = false;
 
@@ -521,8 +539,17 @@ void free_list_allocator<Block>::sweep(Iterator& iter) {
       bit += zero_off;
     }
   }
-  if (in_run)
-    finish_run(nwords * mark_bits_granularity);
+  if (in_run) {
+    high_water = this->start + run_start_line * data_alignment;
+    finish_run(total_lines);
+  } else {
+    cell tail_start_line = nwords * mark_bits_granularity;
+    high_water = this->start + tail_start_line * data_alignment;
+    if (tail_start_line < total_lines) {
+      run_start_line = tail_start_line;
+      finish_run(total_lines);
+    }
+  }
 }
 
 template <typename Block> void free_list_allocator<Block>::sweep() {
@@ -540,7 +567,7 @@ template <typename Iterator, typename Fixup>
 void free_list_allocator<Block>::compact(Iterator& iter, Fixup fixup,
                                          const Block** finger) {
   cell scan = this->start;
-  cell scan_end = this->end;
+  cell scan_end = this->high_water;
   cell dest_addr = this->start;
   while (scan < scan_end) {
     if (!state.marked_p(scan)) {
@@ -563,7 +590,8 @@ void free_list_allocator<Block>::compact(Iterator& iter, Fixup fixup,
   }
 
   // Now update the free list; there will be a single free block at
-  // the end
+  // the end. Callers still reading state.marked for forwarding lookups must
+  // clear stale mark bits above the new high-water mark once forwarding ends.
   initial_free_list(dest_addr - start);
 }
 

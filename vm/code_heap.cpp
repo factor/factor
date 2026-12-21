@@ -204,11 +204,11 @@ void code_heap::set_safepoint_guard(bool locked) {
 }
 
 void code_heap::sweep() {
+  cell hw_words = allocator->high_water_words();
   allocator->sweep();
   const cell* marked = allocator->state.marked;
-  cell nwords = allocator->state.bits_size;
-  FACTOR_ASSERT(nwords <= block_starts_size);
-  for (cell i = 0; i < nwords; i++)
+  FACTOR_ASSERT(hw_words <= block_starts_size);
+  for (cell i = 0; i < hw_words; i++)
     block_starts[i] &= marked[i];
   size_t write_idx = 0;
   for (size_t i = 0; i < live_pics.size(); i++) {

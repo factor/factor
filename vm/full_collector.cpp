@@ -86,8 +86,8 @@ void factor_vm::collect_mark_impl() {
 
   mark_stack.clear();
 
-  code->allocator->state.clear_mark_bits();
-  data->tenured->state.clear_mark_bits();
+  code->allocator->state.clear_mark_bits(code->allocator->high_water_words());
+  data->tenured->state.clear_mark_bits(data->tenured->high_water_words());
 
   visitor.visit_all_roots();
   visitor.visit_context_code_blocks();
@@ -139,7 +139,8 @@ void factor_vm::collect_full() {
   cell live_bytes = 0;
   bool has_large_gap = false;
   data->tenured->state.marked_stats(data->high_water_mark(), live_bytes,
-                                    has_large_gap);
+                                    has_large_gap,
+                                    data->tenured->high_water_words());
   cell free_bytes = data->tenured->size - live_bytes;
   bool low_memory = free_bytes <= data->high_water_mark() ||
                     free_bytes < data->tenured->size / 4;

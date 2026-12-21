@@ -107,9 +107,12 @@ void factor_vm::collect_compact_impl() {
   mark_bits* data_forwarding_map = &tenured->state;
   mark_bits* code_forwarding_map = &code->allocator->state;
 
+  cell tenured_hw_words = tenured->high_water_words();
+  cell code_hw_words = code->allocator->high_water_words();
+
   // Figure out where blocks are going to go
-  data_forwarding_map->compute_forwarding();
-  code_forwarding_map->compute_forwarding();
+  data_forwarding_map->compute_forwarding(tenured_hw_words);
+  code_forwarding_map->compute_forwarding(code_hw_words);
 
   cell first_free_data =
       data_forwarding_map->next_unmarked_block_after(tenured->start);
@@ -216,7 +219,8 @@ void factor_vm::collect_compact_impl() {
 
     // Slide everything in the code heap up, update data and code heap
     // pointers inside code blocks, and rebuild block_starts in one pass.
-    memset(code->block_starts, 0, code->block_starts_size * sizeof(cell));
+    if (code_hw_words > 0)
+      memset(code->block_starts, 0, code_hw_words * sizeof(cell));
     code->live_pics.clear();
     auto compact_code_func = [&](code_block* old_addr,
                                  code_block* new_addr,
@@ -237,6 +241,19 @@ void factor_vm::collect_compact_impl() {
   data_forwarding_map->free_forwarding();
   code_forwarding_map->free_forwarding();
 
+  // Clear stale mark bits above the new post-compaction high-water marks now
+  // that all forwarding lookups (roots, code blocks, code_roots) are done.
+  cell new_tenured_hw_words = tenured->high_water_words();
+  if (tenured_hw_words > new_tenured_hw_words) {
+    memset(&data_forwarding_map->marked[new_tenured_hw_words], 0,
+           (tenured_hw_words - new_tenured_hw_words) * sizeof(cell));
+  }
+  cell new_code_hw_words = code->allocator->high_water_words();
+  if (code_hw_words > new_code_hw_words) {
+    memset(&code_forwarding_map->marked[new_code_hw_words], 0,
+           (code_hw_words - new_code_hw_words) * sizeof(cell));
+  }
+
   // Each callback has a relocation with a pointer to a code block in
   // the code heap. Since the code heap has now been compacted, those
   // pointers are invalid and we need to update them.
@@ -251,22 +268,67 @@ void factor_vm::collect_compact_impl() {
     event->ended_phase(PHASE_DATA_COMPACTION);
 }
 
-void factor_vm::collect_compact() {
+void factor_vm::collect_compact(cell requested_size) {
   collect_mark_impl();
+
+  tenured_space* ten = data->tenured;
+  cell tsz = ten->size;
+  cell live_bytes = 0;
+  bool dummy_gap = false;
+  ten->state.marked_stats(0, live_bytes, dummy_gap, ten->high_water_words());
+
+  cell hwm = data->high_water_mark();
+  cell required_free =
+      requested_size > 0 ? (requested_size + hwm + data_alignment) : (hwm + 1);
+  bool need_grow = (tsz < live_bytes) || (tsz - live_bytes < required_free);
+
+  cell headroom = 2 * hwm + (cell)32 * 1024 * 1024;
+  cell half_sz = align(tsz / 2, deck_size);
+  bool need_shrink = !need_grow && requested_size == 0 &&
+                     tsz >= (cell)256 * 1024 * 1024 && live_bytes < tsz / 3 &&
+                     half_sz >= headroom && live_bytes <= half_sz - headroom;
+
+  if (need_grow || need_shrink) {
+    // Check whether code heap is already contiguously packed with no dead blocks
+    // (required by save_image/allot_code_block when requested_size == 0).
+    cell code_live_bytes = 0;
+    code->allocator->state.marked_stats(0, code_live_bytes, dummy_gap,
+                                        code->allocator->high_water_words());
+    bool code_already_compact =
+        (code_live_bytes == code->allocator->occupied_space()) &&
+        (code->allocator->high_water ==
+         code->allocator->start + code_live_bytes);
+
+    if (requested_size > 0 || code_already_compact) {
+      // Skip tenured compaction completely: sweep dead code blocks first so
+      // collect_resize_data_heap does not copy dead code literals, then resize.
+      if (!code_already_compact)
+        collect_code_sweep_impl();
+      if (need_grow) {
+        set_current_gc_op(COLLECT_GROWING_DATA_HEAP_OP);
+        collect_growing_data_heap(requested_size);
+      } else {
+        collect_resize_data_heap(data->resize(&nursery, half_sz));
+      }
+      return;
+    }
+  }
+
   collect_compact_impl();
 
   // Compaction did not free up enough memory. Grow the data heap.
-  if (data->high_fragmentation_p()) {
+  if (data->high_fragmentation_p() ||
+      (requested_size > 0 && !data->tenured->can_allot_p(required_free))) {
     set_current_gc_op(COLLECT_GROWING_DATA_HEAP_OP);
-    collect_growing_data_heap(0);
+    collect_growing_data_heap(requested_size);
   } else {
     // Shrink oversized tenured space with strong hysteresis:
     // only shrink when size >= 256MB, occupied < size/3, and half fits with >= 2*hwm + 32MB headroom.
-    tenured_space* ten = data->tenured;
-    cell tsz = ten->size;
+    ten = data->tenured;
+    tsz = ten->size;
     cell occ = ten->occupied_space();
-    cell headroom = 2 * data->high_water_mark() + (cell)32 * 1024 * 1024;
-    cell half_sz = align(tsz / 2, deck_size);
+    headroom = 2 * data->high_water_mark() + (cell)32 * 1024 * 1024;
+    half_sz = align(tsz / 2, deck_size);
     if (tsz >= (cell)256 * 1024 * 1024 && occ < tsz / 3 &&
         half_sz >= headroom && occ <= half_sz - headroom) {
       collect_resize_data_heap(data->resize(&nursery, half_sz));
@@ -334,6 +396,7 @@ void factor_vm::collect_resize_data_heap(data_heap* new_data) {
 
   tenured_space* new_tenured = data->tenured;
   new_tenured->starts.clear_object_start_offsets();
+  new_tenured->starts_valid = true;
 
   slot_visitor<grow_heap_copier> visitor(this, grow_heap_copier(new_tenured));
 

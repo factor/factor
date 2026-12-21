@@ -156,7 +156,7 @@ void factor_vm::gc(gc_op op, cell requested_size) {
         }
         case COLLECT_COMPACT_OP: {
           jit_writable_scope jit_writable;
-          collect_compact();
+          collect_compact(requested_size);
           break;
         }
         case COLLECT_GROWING_DATA_HEAP_OP: {

@@ -10,7 +10,11 @@ struct mark_bits {
   cell* marked;
   cell* forwarding;
 
-  void clear_mark_bits() { memset(marked, 0, bits_size * sizeof(cell)); }
+  void clear_mark_bits(cell max_words = ~(cell)0) {
+    cell limit = max_words < bits_size ? max_words : bits_size;
+    if (limit > 0)
+      memset(marked, 0, limit * sizeof(cell));
+  }
 
   mark_bits(cell size, cell start)
       : size(size),
@@ -117,14 +121,16 @@ struct mark_bits {
   }
 
   // Compute live bytes and whether a contiguous unmarked gap strictly larger
-  // than min_gap_bytes exists (single linear scan over marked[]).
-  void marked_stats(cell min_gap_bytes, cell& live_bytes, bool& has_large_gap) {
+  // than min_gap_bytes exists (single linear scan over marked[0..limit)).
+  void marked_stats(cell min_gap_bytes, cell& live_bytes, bool& has_large_gap,
+                    cell max_words = ~(cell)0) {
     const cell min_gap_lines = min_gap_bytes / data_alignment;
+    const cell limit = max_words < bits_size ? max_words : bits_size;
     cell live_lines = 0;
     cell cur_zero_lines = 0;
     bool large_gap = false;
 
-    for (cell i = 0; i < bits_size; i++) {
+    for (cell i = 0; i < limit; i++) {
       cell w = marked[i];
       if (w == 0) {
         cur_zero_lines += mark_bits_granularity;
@@ -143,6 +149,8 @@ struct mark_bits {
         }
       }
     }
+    if (limit < bits_size)
+      cur_zero_lines += (bits_size - limit) * mark_bits_granularity;
     if (cur_zero_lines > min_gap_lines)
       large_gap = true;
 
@@ -170,19 +178,20 @@ struct mark_bits {
 
   // The eventual destination of a block after compaction is just the number
   // of marked blocks before it. Live blocks must be marked on entry.
-  void compute_forwarding() {
+  void compute_forwarding(cell max_words = ~(cell)0) {
+    const cell limit = max_words < bits_size ? max_words : bits_size;
     if (!forwarding) {
       forwarding = (cell*)malloc(bits_size * sizeof(cell));
       if (!forwarding)
         fatal_error("Out of memory in mark_bits", bits_size * sizeof(cell));
     }
-    if (bits_size >= gc_par_min_words) {
+    if (limit >= gc_par_min_words) {
       gc_worker_pool& pool = gc_worker_pool::instance();
       if (auto guard = pool.try_acquire()) {
-        cell chunk = bits_size / gc_par_threads;
+        cell chunk = limit / gc_par_threads;
         for (int t = 0; t < gc_par_threads; t++) {
           cell st = (cell)t * chunk;
-          cell en = (t == gc_par_threads - 1) ? bits_size : st + chunk;
+          cell en = (t == gc_par_threads - 1) ? limit : st + chunk;
           pool.jobs[t] = {marked, forwarding, st, en, 0};
         }
         // Pass 1: parallel popcount sums
@@ -204,7 +213,7 @@ struct mark_bits {
       }
     }
     cell accum = 0;
-    for (cell index = 0; index < bits_size; index++) {
+    for (cell index = 0; index < limit; index++) {
       forwarding[index] = accum;
       accum += popcount(marked[index]);
     }

@@ -85,13 +85,13 @@ data_heap* data_heap::grow(bump_allocator* vm_nursery, cell requested_bytes) {
     fatal_error("Out of memory growing data_heap", requested_bytes);
   cell new_tenured_size = base_size + extra;
   return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size,
-                       preferred_data_heap_base);
+                       preferred_data_heap_base, true);
 }
 
 data_heap* data_heap::resize(bump_allocator* vm_nursery, cell new_tenured_size) {
   FACTOR_ASSERT(vm_nursery->occupied_space() == 0);
   return new data_heap(vm_nursery, young_size, aging_size, new_tenured_size,
-                       preferred_data_heap_base);
+                       preferred_data_heap_base, true);
 }
 
 template <typename Generation> void data_heap::clear_cards(Generation* gen) {
@@ -118,8 +118,30 @@ void data_heap::reset_aging() {
 }
 
 void data_heap::reset_tenured() {
-  clear_cards(tenured);
-  clear_decks(tenured);
+  cell first_deck = addr_to_deck(tenured->start - start);
+  cell last_deck = addr_to_deck(tenured->end - start);
+  cell di = first_deck;
+  while (di + 8 <= last_deck) {
+    uint64_t w;
+    memcpy(&w, &decks[di], sizeof(w));
+    if (w == 0) {
+      di += 8;
+      continue;
+    }
+    for (cell j = 0; j < 8; j++) {
+      if (decks[di + j] != 0) {
+        decks[di + j] = 0;
+        memset(&cards[(di + j) * cards_per_deck], 0, cards_per_deck);
+      }
+    }
+    di += 8;
+  }
+  for (; di < last_deck; di++) {
+    if (decks[di] != 0) {
+      decks[di] = 0;
+      memset(&cards[di * cards_per_deck], 0, cards_per_deck);
+    }
+  }
 }
 
 bool data_heap::high_fragmentation_p() {
@@ -176,7 +198,7 @@ object* factor_vm::allot_large_object(cell type, cell size, bool mark_cards) {
   cell required_free = aligned_size + headroom;
   if (!data->tenured->can_allot_p(required_free)) {
     if (required_free <= data->tenured->size)
-      primitive_compact_gc();
+      gc(COLLECT_COMPACT_OP, aligned_size);
 
     // If it still won't fit, drain nursery (required by data_heap::grow) and grow.
     if (!data->tenured->can_allot_p(required_free)) {
