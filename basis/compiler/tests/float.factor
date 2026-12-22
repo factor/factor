@@ -1,5 +1,5 @@
 USING: compiler.cfg.debugger compiler.cfg.instructions
-compiler.cfg.utilities compiler.units compiler.test kernel
+compiler.cfg.linearization compiler.units compiler.test kernel
 kernel.private locals memory math math.private tools.test
 math.floats.private math.order fry specialized-arrays sequences
 math.functions layouts literals ;
