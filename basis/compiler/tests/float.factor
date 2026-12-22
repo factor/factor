@@ -1,6 +1,6 @@
-USING: compiler.units compiler.test kernel kernel.private memory
-math math.private tools.test math.floats.private math.order fry
-specialized-arrays sequences math.functions layouts literals ;
+USING: compiler.units compiler.test kernel kernel.private locals
+memory math math.private tools.test math.floats.private math.order
+fry specialized-arrays sequences math.functions layouts literals ;
 QUALIFIED-WITH: alien.c-types c
 SPECIALIZED-ARRAY: c:float
 SPECIALIZED-ARRAY: c:double
@@ -104,6 +104,61 @@ IN: compiler.tests.float
 { -11.3 } [ 17.5 -11.3 [ two-floats min ] compile-call ] unit-test
 { 17.5 } [ -11.3 17.5 [ two-floats max ] compile-call ] unit-test
 { 17.5 } [ 17.5 -11.3 [ two-floats max ] compile-call ] unit-test
+
+! Compiled float min/max must match float-min/float-max (second operand on ties/NaN),
+! preserving signed zeros and distinct NaN payloads.
+{ t } [
+    [let
+        {
+            -1/0. -11.3 -0.0 0.0 1.0 17.5 1/0.
+            $[ 0x7ff8000000000001 bits>double ]
+            $[ 0x7ff8000000000002 bits>double ]
+            $[ 0xfff8000000000003 bits>double ]
+        } :> xs
+        xs [| a |
+            xs [| b |
+                a b [ two-floats min ] compile-call double>bits
+                a b float-min double>bits =
+            ] all?
+        ] all?
+    ]
+] unit-test
+
+{ t } [
+    [let
+        {
+            -1/0. -11.3 -0.0 0.0 1.0 17.5 1/0.
+            $[ 0x7ff8000000000001 bits>double ]
+            $[ 0x7ff8000000000002 bits>double ]
+            $[ 0xfff8000000000003 bits>double ]
+        } :> xs
+        xs [| a |
+            xs [| b |
+                a b [ two-floats max ] compile-call double>bits
+                a b float-max double>bits =
+            ] all?
+        ] all?
+    ]
+] unit-test
+
+! Also verify register-aliasing forms (e.g. dup min / swap min) preserve bit-exact semantics.
+{ $[ 0x7ff8000000000002 ] } [
+    0x7ff8000000000001 bits>double 0x7ff8000000000002 bits>double
+    [ two-floats min ] compile-call double>bits
+] unit-test
+
+{ $[ 0x7ff8000000000001 ] } [
+    0x7ff8000000000001 bits>double 0x7ff8000000000002 bits>double
+    [ two-floats swap min ] compile-call double>bits
+] unit-test
+
+{ $[ 0.0 double>bits ] } [
+    -0.0 0.0 [ two-floats min ] compile-call double>bits
+] unit-test
+
+{ $[ -0.0 double>bits ] } [
+    0.0 -0.0 [ two-floats max ] compile-call double>bits
+] unit-test
 
 ! Test loops
 { 30.0 } [

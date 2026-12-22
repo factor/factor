@@ -451,8 +451,13 @@ M: arm.64 %add-float [ >D ] tri@ FADDs ;
 M: arm.64 %sub-float [ >D ] tri@ FSUBs ;
 M: arm.64 %mul-float [ >D ] tri@ FMULs ;
 M: arm.64 %div-float [ >D ] tri@ FDIVs ;
-M: arm.64 %min-float [ >D ] tri@ FMINNMs ;
-M: arm.64 %max-float [ >D ] tri@ FMAXNMs ;
+M:: arm.64 %min-float ( DST SRC1 SRC2 -- )
+    SRC1 >D SRC2 >D FCMP
+    DST >D SRC1 >D SRC2 >D MI FCSEL ;
+
+M:: arm.64 %max-float ( DST SRC1 SRC2 -- )
+    SRC1 >D SRC2 >D FCMP
+    DST >D SRC1 >D SRC2 >D GT FCSEL ;
 M: arm.64 %sqrt [ >D ] bi@ FSQRTs ;
 M: arm.64 %abs-float [ >D ] bi@ FABSs ;
 M:: arm.64 %float-sign-bit ( DST SRC -- )

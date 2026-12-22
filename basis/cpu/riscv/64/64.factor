@@ -128,8 +128,21 @@ M: riscv.64 %add-float FADD.D ;
 M: riscv.64 %sub-float FSUB.D ;
 M: riscv.64 %mul-float FMUL.D ;
 M: riscv.64 %div-float FDIV.D ;
-M: riscv.64 %min-float FMIN.D ;
-M: riscv.64 %max-float FMAX.D ;
+:: select-float ( DST SRC1 SRC2 -- )
+    {
+        { [ DST SRC1 eq? DST SRC2 eq? and ] [ ] }
+        { [ DST SRC1 eq? ] [ temp 8 BNEZ DST SRC2 FMV.D ] }
+        { [ DST SRC2 eq? ] [ temp 8 BEQZ DST SRC1 FMV.D ] }
+        [ DST SRC2 FMV.D temp 8 BEQZ DST SRC1 FMV.D ]
+    } cond ;
+
+M:: riscv.64 %min-float ( DST SRC1 SRC2 -- )
+    temp SRC1 SRC2 FLT.D
+    DST SRC1 SRC2 select-float ;
+
+M:: riscv.64 %max-float ( DST SRC1 SRC2 -- )
+    temp SRC2 SRC1 FLT.D
+    DST SRC1 SRC2 select-float ;
 M: riscv.64 %sqrt FSQRT.D ;
 M: riscv.64 %abs-float FABS.D ;
 M:: riscv.64 %float-sign-bit ( DST SRC -- )
