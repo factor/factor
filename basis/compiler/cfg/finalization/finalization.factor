@@ -3,8 +3,9 @@
 USING: accessors arrays assocs combinators compiler.cfg
 compiler.cfg.build-stack-frame compiler.cfg.def-use
 compiler.cfg.gc-checks compiler.cfg.instructions
-compiler.cfg.predecessors compiler.cfg.register-allocation
-compiler.cfg.representations compiler.cfg.rpo compiler.cfg.save-contexts
+compiler.cfg.linear-scan.live-intervals compiler.cfg.predecessors
+compiler.cfg.register-allocation compiler.cfg.representations
+compiler.cfg.rpo compiler.cfg.save-contexts
 compiler.cfg.stacks.clearing compiler.cfg.utilities
 compiler.cfg.write-barrier cpu.architecture kernel layouts
 locals math math.order ranges sequences system vectors ;
@@ -36,85 +37,309 @@ IN: compiler.cfg.finalization
 : dec-spill-count ( slot counts -- n )
     [ n>> ] dip [ [ 1 - ] change-at ] 2keep at ;
 
-! Instructions that never implicitly clobber allocatable registers outside
-! defs-vregs / temp-vregs and never overwrite spill slots (other than ##spill).
-UNION: spill-scan-safe-insn
-    ##spill ##save-context ##peek ##replace ##inc ##copy ##reload
-    ##sar-imm ##shl-imm ##shr-imm ##add-imm ##sub-imm ##and-imm ##or-imm ##xor-imm
-    ##load-integer ##load-reference ##load-tagged ##convert-integer
-    ##unbox-any-c-ptr ##unbox-alien
-    ##tagged>integer ##integer>scalar ##scalar>integer
-    ##single>double-float ##double>single-float
-    ##load-memory-imm ##store-memory-imm ##local-allot ;
+: phys-reg? ( obj -- ? )
+    dup [ spill-slot? not ] when ; inline
 
-: save-context-clobbers? ( reg save-ctx -- ? )
-    cpu arm.64? [ 2drop f ] [
-        [ temp1>> = ] [ temp2>> = ] 2bi or
-    ] if ;
+: offset-mask ( offset rep -- mask )
+    rep-size 2^ 1 - swap shift ; inline
 
-: record-insn-clobbers ( insn clobbered -- )
-    over ##save-context? cpu arm.64? and [ 2drop ] [
-        [ [ defs-vregs ] [ temp-vregs ] bi ] dip
-        [ '[ t swap _ set-at ] each ] curry bi@
-    ] if ;
+: slot-mask ( slot rep -- mask )
+    [ n>> ] dip offset-mask ; inline
 
-:: scan-call-spills ( out -- spill-map spill-indices )
-    H{ } clone :> clobbered
-    H{ } clone :> seen-slots
-    H{ } clone :> spill-map
-    H{ } clone :> spill-indices
-    out length 1 - :> k!
-    [ k 0 >= [ k out nth spill-scan-safe-insn? ] [ f ] if ] [
-        k out nth :> cur
-        cur ##spill? [
-            cur dst>> n>> :> slot
-            slot seen-slots key? [
-                t slot seen-slots set-at
-                cur src>> clobbered key? [
-                    cur [ src>> ] [ rep>> ] bi 2array slot spill-map set-at
-                    k slot spill-indices set-at
-                ] unless
+: gc-root-mask ( slot -- mask )
+    n>> cell 2^ 1 - swap shift ; inline
+
+: gc-map-live-mask ( gc-map/f -- mask )
+    [
+        0
+        over gc-roots>> [ dup spill-slot? [ gc-root-mask bitor ] [ drop ] if ] each
+        swap derived-roots>> [
+            [ dup spill-slot? [ gc-root-mask bitor ] [ drop ] if ] bi@
+        ] assoc-each
+    ] [ 0 ] if* ;
+
+: slot-list-mask ( items -- mask )
+    0 [
+        [ first ] [ second ] bi
+        over spill-slot? [ slot-mask bitor ] [ 2drop ] if
+    ] reduce ;
+
+:: kill-slot-overlap ( slot rep avail -- )
+    slot rep slot-mask :> mask
+    avail keys [| k |
+        k avail at second :> rrep
+        k rrep offset-mask mask bitand zero? [ k avail delete-at ] unless
+    ] each ;
+
+:: kill-reg ( reg avail -- )
+    avail keys [| k |
+        k avail at first reg = [ k avail delete-at ] when
+    ] each ;
+
+:: intersect-avail ( avail1 avail2 -- avail' )
+    H{ } clone :> out
+    avail1 [| k v |
+        k avail2 at v = [ v k out set-at ] when
+    ] assoc-each
+    out ;
+
+:: transfer-avail-insn ( insn avail -- )
+    {
+        { [ insn ##spill? ] [
+            insn dst>> spill-slot? [
+                insn dst>> insn rep>> avail kill-slot-overlap
+                insn src>> phys-reg? [
+                    insn [ src>> ] [ rep>> ] bi 2array
+                    insn dst>> n>> avail set-at
+                ] when
+            ] when
+        ] }
+        { [ insn ##reload? ] [
+            insn dst>> phys-reg? [ insn dst>> avail kill-reg ] when
+            insn dst>> phys-reg? insn src>> spill-slot? and [
+                insn [ dst>> ] [ rep>> ] bi 2array
+                insn src>> n>> avail set-at
+            ] when
+        ] }
+        { [ insn ##safepoint? ] [
+            safepoint-preserved-reg-classes :> preserved
+            insn gc-map>> gc-map-live-mask :> gc-mask
+            avail keys [| k |
+                k avail at second :> rep
+                rep tagged-rep?
+                rep reg-class-of preserved member? not or
+                k rep offset-mask gc-mask bitand zero? not or [
+                    k avail delete-at
+                ] when
+            ] each
+        ] }
+        { [ insn alien-call-insn? ] [
+            avail clear-assoc
+            cpu x86.32? [
+                insn reg-outputs>> dup [ first spill-slot? ] all? [
+                    [| item |
+                        item third phys-reg? [
+                            item third item second 2array
+                            item first n>> avail set-at
+                        ] when
+                    ] each
+                ] [ drop ] if
             ] unless
-        ] [
-            cur clobbered record-insn-clobbers
-        ] if
-        k 1 - k!
-    ] while
-    spill-map spill-indices ;
+        ] }
+        { [ insn clobber-insn? insn ##call-gc? or insn ##call? or
+            insn ##prologue? or insn ##epilogue? or insn ##callback-stack? or ] [
+            avail clear-assoc
+        ] }
+        [
+            insn ##save-context? cpu arm.64? and [
+                insn defs-vregs [
+                    dup phys-reg? [ avail kill-reg ] [
+                        spill-slot? [ avail clear-assoc ] when
+                    ] if
+                ] each
+                insn temp-vregs [
+                    dup phys-reg? [ avail kill-reg ] [ drop ] if
+                ] each
+            ] unless
+            insn gc-map-insn? [
+                insn gc-map>> gc-map-live-mask :> gc-mask
+                avail keys [| k |
+                    k avail at second :> rep
+                    rep tagged-rep?
+                    k rep offset-mask gc-mask bitand zero? not or [
+                        k avail delete-at
+                    ] when
+                ] each
+            ] when
+        ]
+    } cond ;
 
-:: forward-input-list ( inputs spill-map counts -- inputs' )
+:: compute-available-spills ( cfg -- avail-in )
+    cfg needs-predecessors
+    cfg post-order reverse :> rpo
+    H{ } clone :> avail-in
+    H{ } clone :> avail-out
+    t :> changed!
+    [ changed ] [
+        f changed!
+        rpo [| bb |
+            bb predecessors>> :> preds
+            preds empty? [
+                H{ } clone
+            ] [
+                f :> acc!
+                preds [| p |
+                    p avail-out at [| pout |
+                        acc [ pout intersect-avail ] [ pout clone ] if* acc!
+                    ] when*
+                ] each
+                acc [ H{ } clone ] unless*
+            ] if :> in-state
+            in-state bb avail-in set-at
+            in-state clone :> state
+            bb instructions>> [ state transfer-avail-insn ] each
+            bb avail-out at state = [
+                state bb avail-out set-at
+                t changed!
+            ] unless
+        ] each
+    ] while
+    avail-in ;
+
+:: insn-spill-uses-mask ( insn -- mask )
+    0 :> m!
+    {
+        { [ insn ##reload? ] [
+            insn src>> spill-slot? [
+                m insn src>> insn rep>> slot-mask bitor m!
+            ] when
+        ] }
+        { [ insn ##box? ] [
+            insn src>> spill-slot? [
+                m insn src>> insn rep>> slot-mask bitor m!
+            ] when
+        ] }
+        { [ insn ##unbox? ] [
+            insn src>> spill-slot? [
+                m insn src>> tagged-rep slot-mask bitor m!
+            ] when
+        ] }
+        { [ insn ##box-long-long? ] [
+            insn src1>> spill-slot? [ m insn src1>> int-rep slot-mask bitor m! ] when
+            insn src2>> spill-slot? [ m insn src2>> int-rep slot-mask bitor m! ] when
+        ] }
+        { [ insn ##unbox-long-long? ] [
+            insn src>> spill-slot? [ m insn src>> tagged-rep slot-mask bitor m! ] when
+        ] }
+        { [ insn alien-call-insn? ] [
+            m insn reg-inputs>> slot-list-mask bitor m!
+            m insn stack-inputs>> slot-list-mask bitor m!
+            insn ##alien-indirect? [
+                insn src>> spill-slot? [
+                    m insn src>> int-rep slot-mask bitor m!
+                ] when
+            ] when
+        ] }
+        { [ insn ##callback-outputs? ] [
+            m insn reg-inputs>> slot-list-mask bitor m!
+        ] }
+        [
+            insn uses-vregs [
+                dup spill-slot? [ char-16-rep slot-mask m swap bitor m! ] [ drop ] if
+            ] each
+            insn temp-vregs [
+                dup spill-slot? [ char-16-rep slot-mask m swap bitor m! ] [ drop ] if
+            ] each
+        ]
+    } cond
+    insn gc-map-insn? [
+        m insn gc-map>> gc-map-live-mask bitor m!
+    ] when
+    m ;
+
+: insn-spill-defs-mask ( insn -- mask )
+    {
+        { [ dup ##spill? ] [ dup dst>> spill-slot? [ [ dst>> ] [ rep>> ] bi slot-mask ] [ drop 0 ] if ] }
+        { [ dup alien-call-insn? ] [ reg-outputs>> slot-list-mask ] }
+        { [ dup ##callback-inputs? ] [ [ reg-outputs>> slot-list-mask ] [ stack-outputs>> slot-list-mask ] bi bitor ] }
+        [ drop 0 ]
+    } cond ;
+
+:: compute-spill-liveness ( cfg -- live-in live-out )
+    cfg post-order :> po
+    H{ } clone :> live-in
+    H{ } clone :> live-out
+    t :> changed!
+    [ changed ] [
+        f changed!
+        po [| bb |
+            0 bb successors>> [ live-in at 0 or bitor ] each :> out-mask
+            out-mask bb live-out set-at
+            out-mask :> live!
+            bb instructions>> <reversed> [| insn |
+                live insn insn-spill-defs-mask bitnot bitand
+                insn insn-spill-uses-mask bitor live!
+            ] each
+            bb live-in at live = [
+                live bb live-in set-at
+                t changed!
+            ] unless
+        ] each
+    ] while
+    live-in live-out ;
+
+: block-reloads-slot? ( bb slot rep -- ? )
+    [ instructions>> ] 2dip '[
+        dup ##reload? [
+            [ src>> ] [ rep>> ] bi
+            over spill-slot? [ [ n>> _ = ] [ _ = ] bi* and ] [ 2drop f ] if
+        ] [ drop f ] if
+    ] any? ;
+
+! If a cold nursery-overflow ##call-gc block receives a non-tagged spill slot
+! that is already available in a register on entry, sink the spill and restore
+! into the cold GC block so the hot path before and after the check can keep
+! the value in the register.
+:: sink-call-gc-spills ( cfg avail-in -- pinned )
+    cfg compute-spill-liveness nip :> live-out
+    H{ } clone :> pinned
+    cfg post-order [| bb |
+        bb instructions>> :> insns
+        insns length 2 =
+        bb predecessors>> length 1 = and
+        bb successors>> length 1 = and [
+            insns first2 :> ( gc-insn br-insn )
+            gc-insn ##call-gc? br-insn ##branch? and [
+                bb predecessors>> first :> pred
+                bb successors>> first :> succ
+                succ pred successors>> member-eq? [
+                    bb avail-in at :> avail
+                    bb live-out at 0 or :> out-mask
+                    gc-insn gc-map>> gc-map-live-mask :> gc-mask
+                    V{ } clone :> saves
+                    V{ } clone :> restores
+                    H{ } clone :> used-regs
+                    avail [| slot pair |
+                        pair first2 :> ( reg rep )
+                        slot rep offset-mask :> mask
+                        rep tagged-rep? not
+                        reg used-regs key? not and
+                        mask gc-mask bitand zero? and
+                        mask out-mask bitand zero? not and
+                        succ slot rep block-reloads-slot? and [
+                            t reg used-regs set-at
+                            T{ ##spill f reg rep T{ spill-slot f slot } } clone
+                            dup t swap pinned set-at saves push
+                            T{ ##reload f reg rep T{ spill-slot f slot } } clone restores push
+                        ] when
+                    ] assoc-each
+                    saves empty? [
+                        V{ } clone :> new-insns
+                        saves [ new-insns push ] each
+                        gc-insn new-insns push
+                        restores [ new-insns push ] each
+                        br-insn new-insns push
+                        new-insns bb instructions<<
+                    ] unless
+                ] when
+            ] when
+        ] when
+    ] each
+    pinned ;
+
+:: forward-avail-input-list ( inputs avail -- inputs' )
     inputs [| item |
         item first :> loc
         loc spill-slot? [
-            loc n>> spill-map at [| pair |
+            loc n>> avail at [| pair |
                 pair second item second = [
-                    loc counts dec-spill-count drop
                     item clone pair first 0 pick set-nth
                 ] [ item ] if
             ] [ item ] if*
         ] [ item ] if
     ] map ;
 
-:: remove-dead-spills ( out spill-indices counts -- )
-    H{ } clone :> dead-idx
-    spill-indices [| slot idx |
-        slot counts at 1 <= [
-            t idx dead-idx set-at
-            0 slot counts set-at
-        ] when
-    ] assoc-each
-    dead-idx assoc-empty? [
-        0 :> write!
-        out length <iota> [| read |
-            read dead-idx key? [
-                read out nth write out set-nth
-                write 1 + write!
-            ] unless
-        ] each
-        write out set-length
-    ] unless ;
-
-:: forward-call-inputs ( insn out counts -- )
+:: forward-avail-call-inputs ( insn avail -- )
     cpu arm.64? :> allow-stack?
     cpu arm.64?
     cpu x86.64? insn stack-inputs>> empty? and or :> allow-multi?
@@ -122,83 +347,127 @@ UNION: spill-scan-safe-insn
     insn ##alien-assembly? or
     insn ##alien-indirect? [ insn src>> spill-slot? ] [ f ] if or
     allow-multi? insn [ reg-inputs>> length 1 <= ] [ stack-inputs>> empty? ] bi and or and [
-        out scan-call-spills :> ( spill-map spill-indices )
-        spill-map assoc-empty? [
-            insn [ spill-map counts forward-input-list ] change-reg-inputs drop
-            allow-stack? [
-                insn [ spill-map counts forward-input-list ] change-stack-inputs drop
-            ] when
-            out spill-indices counts remove-dead-spills
-        ] unless
-    ] when ;
-
-:: forward-box/unbox-input ( insn out counts -- )
-    out empty? not insn src>> spill-slot? and [
-        out length 1 - :> idx!
-        f :> save-ctx!
-        idx out nth ##save-context? idx 0 > and [
-            idx out nth save-ctx!
-            idx 1 - idx!
-        ] when
-        idx out nth :> prev
-        prev ##spill? [
-            prev dst>> insn src>> =
-            prev rep>> insn ##unbox? [ tagged-rep ] [ insn rep>> ] if = and
-            save-ctx [ prev src>> swap save-context-clobbers? not ] [ t ] if* and [
-                prev src>> insn src<<
-                prev dst>> counts dec-spill-count 1 <= [
-                    idx out remove-nth! drop
-                    0 prev dst>> n>> counts set-at
-                ] when
-            ] when
+        insn [ avail forward-avail-input-list ] change-reg-inputs drop
+        allow-stack? [
+            insn [ avail forward-avail-input-list ] change-stack-inputs drop
         ] when
     ] when ;
 
-:: forward-call-output ( insn next counts -- consumed? )
-    insn alien-call-insn? next ##reload? and [
-        insn reg-outputs>> dup length 1 = [
-            first :> out-item
-            out-item first :> out-loc
-            out-loc spill-slot?
-            out-loc next src>> = and
-            out-item second next rep>> = and
-            out-loc n>> counts at 2 = and [
-                out-item clone next dst>> 0 pick set-nth 1array
-                insn reg-outputs<<
-                0 out-loc n>> counts set-at
-                t
-            ] [ f ] if
-        ] [ drop f ] if
-    ] [ f ] if ;
+:: apply-available-spills ( cfg avail-in pinned -- )
+    cfg post-order [| bb |
+        bb avail-in at clone :> avail
+        bb instructions>> :> insns
+        insns length V{ } new-resizable :> out
+        insns [| insn |
+            {
+                { [ insn ##spill? ] [
+                    insn pinned key? not
+                    insn dst>> spill-slot? and insn src>> phys-reg? and
+                    [
+                        insn dst>> n>> avail at
+                        insn [ src>> ] [ rep>> ] bi 2array =
+                    ] [ f ] if [
+                        ! Slot already holds this register with the same rep.
+                    ] [
+                        insn out push
+                        insn avail transfer-avail-insn
+                    ] if
+                ] }
+                { [ insn ##reload? ] [
+                    insn src>> spill-slot? insn dst>> phys-reg? and [
+                        insn src>> n>> avail at
+                    ] [ f ] if dup [ second insn rep>> = ] [ f ] if* [
+                        first :> avail-reg
+                        avail-reg insn dst>> = [
+                            ! Register already holds this slot value.
+                        ] [
+                            T{ ##copy f } clone
+                                insn dst>> >>dst
+                                avail-reg >>src
+                                insn rep>> >>rep
+                            out push
+                            insn dst>> avail kill-reg
+                            insn [ dst>> ] [ rep>> ] bi 2array
+                            insn src>> n>> avail set-at
+                        ] if
+                    ] [
+                        drop
+                        insn out push
+                        insn avail transfer-avail-insn
+                    ] if
+                ] }
+                { [ insn alien-call-insn? ] [
+                    insn avail forward-avail-call-inputs
+                    insn out push
+                    insn avail transfer-avail-insn
+                ] }
+                { [ insn ##box? insn ##unbox? or ] [
+                    insn src>> spill-slot? [
+                        insn src>> n>> avail at [| pair |
+                            pair second insn ##unbox? [ tagged-rep ] [ insn rep>> ] if = [
+                                pair first insn src<<
+                            ] when
+                        ] when*
+                    ] when
+                    insn out push
+                    insn avail transfer-avail-insn
+                ] }
+                [
+                    insn out push
+                    insn avail transfer-avail-insn
+                ]
+            } cond
+        ] each
+        out bb instructions<<
+    ] each ;
 
-:: eliminate-block-clobber-spills ( bb counts -- )
-    bb instructions>> :> insns
-    insns length :> len
-    len V{ } new-resizable :> out
-    0 :> i!
-    [ i len < ] [
-        i insns nth :> insn
-        {
-            { [ insn ##alien-invoke? insn ##alien-indirect? insn ##alien-assembly? or or ] [
-                insn out counts forward-call-inputs
-            ] }
-            { [ insn ##box? insn ##unbox? or ] [
-                insn out counts forward-box/unbox-input
-            ] }
-            [ ]
-        } cond
-        insn out push
-        i 1 + len < [
-            insn i 1 + insns nth counts forward-call-output [
-                i 2 + i!
-            ] [
-                i 1 + i!
-            ] if
-        ] [
-            i 1 + i!
-        ] if
-    ] while
-    out bb instructions<< ;
+:: eliminate-dead-spills ( cfg -- )
+    cfg compute-spill-liveness nip :> live-out
+    cfg post-order [| bb |
+        bb live-out at 0 or :> live!
+        bb instructions>> :> insns
+        insns length V{ } new-resizable :> rev-out
+        insns <reversed> [| insn |
+            {
+                { [ insn ##spill? [ insn dst>> spill-slot? ] [ f ] if ] [
+                    insn [ dst>> ] [ rep>> ] bi slot-mask :> mask
+                    mask live bitand zero? [
+                        ! Dead spill store.
+                    ] [
+                        insn rev-out push
+                        live mask bitnot bitand live!
+                    ] if
+                ] }
+                { [ insn alien-call-insn? ] [
+                    cpu x86.32? not [
+                        insn [
+                            [| item |
+                                item first spill-slot? [
+                                    item [ first ] [ second ] bi slot-mask :> mask
+                                    mask live bitand zero? item third phys-reg? and [
+                                        item clone item third 0 pick set-nth
+                                    ] [
+                                        live mask bitnot bitand live!
+                                        item
+                                    ] if
+                                ] [ item ] if
+                            ] map
+                        ] change-reg-outputs drop
+                    ] [
+                        live insn insn-spill-defs-mask bitnot bitand live!
+                    ] if
+                    live insn insn-spill-uses-mask bitor live!
+                    insn rev-out push
+                ] }
+                [
+                    live insn insn-spill-defs-mask bitnot bitand
+                    insn insn-spill-uses-mask bitor live!
+                    insn rev-out push
+                ]
+            } cond
+        ] each
+        rev-out reverse! bb instructions<<
+    ] each ;
 
 UNION: clobber-spill-insn ##alien-invoke ##alien-indirect ##alien-assembly ##box ##unbox ;
 
@@ -210,73 +479,6 @@ UNION: clobber-spill-insn ##alien-invoke ##alien-indirect ##alien-assembly ##box
         dup stack-frame>> [ spill-area-size>> 0 > ] [ f ] if*
         [ post-order [ block-has-clobber-spill? ] any? ] [ drop f ] if
     ] if ;
-
-! Linear scan may insert a spill on the edge to the integer boxing
-! slow path. ARM64 ##clear uses a reserved temporary and neither
-! ##branch nor ##save-context changes an allocatable register.
-: edge-spill ( bb -- spill/f )
-    predecessors>> dup length 1 = [
-        first instructions>> dup length 2 = [
-            first2 ##branch? over ##spill? and [ drop f ] unless
-        ] [ drop f ] if
-    ] [ drop f ] if ;
-
-:: forward-edge-box ( bb counts candidates -- )
-    bb instructions>> [ ##clear? ] trim-head-slice :> insns
-    insns length 2 >= [
-        insns first2 :> ( save box )
-        save ##save-context? box ##box? and [
-            bb edge-spill [| spill |
-                spill dst>> box src>> =
-                spill rep>> int-rep = and box rep>> int-rep = and [
-                    spill src>> box src<<
-                    spill dst>> counts dec-spill-count
-                    spill dst>> n>> candidates set-at
-                ] when
-            ] when*
-        ] when
-    ] when ;
-
-:: forward-return-reloads ( bb candidates -- )
-    bb instructions>> [ alien-call-insn? ] any? [
-        f :> prev!
-        bb [
-            [| insn |
-                prev insn candidates forward-call-output
-                insn prev!
-            ] reject
-        ] change-instructions drop
-    ] when ;
-
-! Count every remaining reference except plain stores. If only the
-! call and its immediate reload remain, all stores to that slot are
-! dead. Other uses (including GC maps) must keep the slot alive.
-:: eliminate-boxed-return-spills ( cfg counts -- )
-    H{ } clone :> candidates
-    cfg needs-predecessors
-    cfg [ counts candidates forward-edge-box ] each-basic-block
-    candidates assoc-empty? [
-        cfg [
-            instructions>> [| insn |
-                insn ##spill? [
-                    insn dst>> n>> candidates key? [
-                        insn dst>> candidates dec-spill-count drop
-                    ] when
-                ] when
-            ] each
-        ] each-basic-block
-        cfg [ candidates forward-return-reloads ] each-basic-block
-        cfg [
-            [
-                [| insn |
-                    insn ##spill? [
-                        insn dst>> n>> candidates at 0 =
-                    ] [ f ] if
-                ] reject
-            ] change-instructions drop
-        ] each-basic-block
-        candidates [| slot n | n zero? [ 0 slot counts set-at ] when ] assoc-each
-    ] unless ;
 
 ! Slot starts are allocation boundaries. Trim only a dead suffix so
 ! live offsets, alignment, and GC maps are unchanged.
@@ -298,22 +500,21 @@ UNION: clobber-spill-insn ##alien-invoke ##alien-indirect ##alien-assembly ##box
 
 PRIVATE>
 
-: eliminate-clobber-spills ( cfg -- )
-    dup cfg-has-clobber-spill? [
-        dup cfg-spill-counts
-        cpu arm.64? [
-            over post-order [ instructions>> [ ##box? ] any? ] any?
-            [ 2dup eliminate-boxed-return-spills ] when
-        ] when
-        [
-            '[
-                dup block-has-clobber-spill?
-                [ _ eliminate-block-clobber-spills ] [ drop ] if
-            ] each-basic-block
-        ]
-        [ trim-spill-area ]
-        2bi
-    ] [ drop ] if ;
+:: merge-spill-counts ( initial final -- counts )
+    initial keys [ dup final at 0 or ] H{ } map>assoc ;
+
+:: eliminate-clobber-spills ( cfg -- )
+    cfg cfg-has-clobber-spill? [
+        cfg cfg-spill-counts :> initial
+        cfg compute-available-spills :> avail!
+        cfg avail sink-call-gc-spills :> pinned
+        pinned assoc-empty? [
+            cfg compute-available-spills avail!
+        ] unless
+        cfg avail pinned apply-available-spills
+        cfg eliminate-dead-spills
+        cfg initial cfg cfg-spill-counts merge-spill-counts trim-spill-area
+    ] when ;
 
 : finalize-cfg ( cfg -- )
     {
