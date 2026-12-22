@@ -164,6 +164,131 @@ static void test_gc_events() {
   vm.gc(COLLECT_NURSERY_OP, 0);
 }
 
+#ifndef WINDOWS
+static void test_image_start_map_serialization() {
+  char tmpl[] = "/tmp/factor-start-map-XXXXXX";
+  int fd = mkstemp(tmpl);
+  check(fd >= 0, "mkstemp failed for start map test");
+  close(fd);
+  std::string path(tmpl);
+  std::string tmp_path = path + ".tmp";
+
+  std::vector<card> expected_offsets;
+  cell expected_cards = 0;
+
+  // Build a small tenured heap with mixed object sizes spanning multiple cards,
+  // compact it, and save an image (which should serialize the start map).
+  {
+    test_vm vm;
+    data_root<factor::array> root(vm.allot_array(32, false_object), &vm);
+    for (cell i = 0; i < 32; i++) {
+      cell sz = (i % 5 == 0) ? 400 : (16 * (i % 7 + 1));
+      byte_array* ba = vm.allot_byte_array(sz);
+      vm.set_array_nth(root.untagged(), i, tag<byte_array>(ba));
+    }
+    vm.special_objects[OBJ_CANONICAL_TRUE] = root.value();
+    vm.gc(COLLECT_COMPACT_OP, 0);
+    // Simulate a VM that hasn't initialized tenured starts yet before save_image.
+    vm.data->tenured->starts_valid = false;
+    check(vm.save_image(tmp_path.c_str(), path.c_str(), false),
+          "save_image failed in start map test");
+    cell occupied = vm.data->tenured->occupied_space();
+    expected_cards = (occupied + card_size - 1) / card_size;
+    check(expected_cards > 1, "start map test image too small");
+    expected_offsets.assign(vm.data->tenured->starts.object_start_offsets,
+                            vm.data->tenured->starts.object_start_offsets +
+                                expected_cards);
+  }
+
+  // Verify the saved header sets image_flag_start_map.
+  image_header hdr = {};
+  {
+    FILE* f = fopen(path.c_str(), "rb");
+    check(f != NULL, "failed to open saved test image");
+    check(fread(&hdr, sizeof(hdr), 1, f) == 1, "failed to read saved header");
+    fclose(f);
+    check((hdr.reserved_4 & image_flag_start_map) != 0,
+          "save_image did not set image_flag_start_map");
+  }
+
+  // Reload the image and verify starts_valid is already true (when loaded at
+  // preferred base) and matches a freshly reconstructed map byte-for-byte.
+  auto reload_and_verify = [&](const std::string& img_path, bool expect_preloaded) {
+    factor_vm vm{THREADHANDLE()};
+    vm_parameters p;
+    p.image_path = safe_strdup(img_path.c_str());
+    p.young_size = deck_size;
+    p.aging_size = deck_size;
+    p.tenured_size = 16 * deck_size;
+    p.code_size = deck_size;
+    vm.load_image(&p);
+    bool at_preferred = (vm.data->tenured->start == hdr.data_relocation_base &&
+                         vm.code->allocator->start == hdr.code_relocation_base);
+    if (at_preferred && expect_preloaded) {
+      check(vm.data->tenured->starts_valid,
+            "serialized start map was not loaded eagerly");
+      check(memcmp(vm.data->tenured->starts.object_start_offsets,
+                   expected_offsets.data(), expected_cards) == 0,
+            "loaded start map differs from saved start map");
+      cell total_cards = vm.data->tenured->size / card_size;
+      for (cell i = expected_cards; i < total_cards; i++) {
+        check(vm.data->tenured->starts.object_start_offsets[i] ==
+                  card_starts_inside_object,
+              "tail card in loaded start map was not cleared");
+      }
+      // Reconstruct from scratch and compare byte-for-byte.
+      std::vector<card> loaded(
+          vm.data->tenured->starts.object_start_offsets,
+          vm.data->tenured->starts.object_start_offsets + total_cards);
+      vm.data->tenured->starts_valid = false;
+      vm.data->tenured->ensure_starts_valid();
+      check(memcmp(loaded.data(), vm.data->tenured->starts.object_start_offsets,
+                   total_cards) == 0,
+            "loaded start map differs from reconstructed start map");
+    } else if (at_preferred && !expect_preloaded) {
+      check(!vm.data->tenured->starts_valid,
+            "fallback image unexpectedly marked starts_valid");
+      vm.data->tenured->ensure_starts_valid();
+      check(memcmp(vm.data->tenured->starts.object_start_offsets,
+                   expected_offsets.data(), expected_cards) == 0,
+            "reconstructed fallback start map differs");
+    }
+  };
+
+  reload_and_verify(path, true);
+
+  // Test fallback when image_flag_start_map is absent (older v5 image).
+  {
+    FILE* f = fopen(path.c_str(), "r+b");
+    check(f != NULL, "failed to reopen test image for old-flag test");
+    image_header old_hdr = hdr;
+    old_hdr.reserved_4 &= ~image_flag_start_map;
+    check(fwrite(&old_hdr, sizeof(old_hdr), 1, f) == 1,
+          "failed to write old-flag header");
+    fclose(f);
+    reload_and_verify(path, false);
+  }
+
+  // Test fallback when start map contains an invalid (unaligned) offset byte.
+  {
+    FILE* f = fopen(path.c_str(), "r+b");
+    check(f != NULL, "failed to reopen test image for corrupt-map test");
+    check(fwrite(&hdr, sizeof(hdr), 1, f) == 1, "failed to restore header");
+    check(fseek(f, (long)(sizeof(hdr) + hdr.compressed_data_size +
+                          hdr.compressed_code_size),
+                SEEK_SET) == 0,
+          "fseek to start map failed");
+    unsigned char bad = 1; // unaligned offset (< card_starts_inside_object)
+    check(fwrite(&bad, 1, 1, f) == 1, "failed to corrupt start map byte");
+    fclose(f);
+    reload_and_verify(path, false);
+  }
+
+  unlink(path.c_str());
+  unlink(tmp_path.c_str());
+}
+#endif
+
 static void test_gc_event_retry_telemetry() {
   test_vm vm;
 
@@ -910,6 +1035,8 @@ int main(int argc, char** argv) {
 #ifndef WINDOWS
   if (argc == 1 || strcmp(argv[1], "image-code-heap") == 0)
     test_image_code_heap_capacity();
+  if (argc == 1 || strcmp(argv[1], "image-start-map") == 0)
+    test_image_start_map_serialization();
 #endif
 #ifdef WINDOWS
   if (argc == 1 || strcmp(argv[1], "windows-exceptions") == 0)

@@ -564,9 +564,11 @@ void factor_vm::load_image(vm_parameters* p) {
     fatal_error("Bad image: version number check failed", h.version);
 
   bool pre_fixed = false;
+  bool has_start_map = false;
   if (!h.version4_escape) {
     h.data_size = h.escaped_data_size;
     pre_fixed = (h.reserved_4 & image_flag_pre_fixed) != 0;
+    has_start_map = (h.reserved_4 & image_flag_start_map) != 0;
   } else {
     h.compressed_data_size = h.data_size;
     h.compressed_code_size = h.code_size;
@@ -578,13 +580,43 @@ void factor_vm::load_image(vm_parameters* p) {
     load_code_heap(file, &h, p, pre_fixed, &zstd);
   }
 
+  cell data_offset = data->tenured->start - h.data_relocation_base;
+  cell code_offset = code->allocator->start - h.code_relocation_base;
+
+  if (has_start_map && pre_fixed && data_offset == 0 && code_offset == 0 &&
+      h.data_size > 0) {
+    cell start_map_cards = (h.data_size + card_size - 1) / card_size;
+    cell total_cards = data->tenured->size / card_size;
+    if (start_map_cards <= total_cards) {
+      card* offsets = data->tenured->starts.object_start_offsets;
+      if (raw_fread(offsets, 1, start_map_cards, file) == start_map_cards) {
+        bool valid = true;
+        cell last_card_limit = h.data_size - (start_map_cards - 1) * card_size;
+        for (cell i = 0; i < start_map_cards; i++) {
+          card b = offsets[i];
+          if (b != card_starts_inside_object &&
+              ((b & (data_alignment - 1)) != 0 ||
+               (i == start_map_cards - 1 && b >= last_card_limit))) {
+            valid = false;
+            break;
+          }
+        }
+        if (valid) {
+          if (start_map_cards < total_cards) {
+            memset(offsets + start_map_cards, card_starts_inside_object,
+                   total_cards - start_map_cards);
+          }
+          data->tenured->starts_valid = true;
+        }
+      }
+    }
+  }
+
   raw_fclose(file);
 
   // Certain special objects in the image are known to the runtime
   memcpy(special_objects, h.special_objects, sizeof(special_objects));
 
-  cell data_offset = data->tenured->start - h.data_relocation_base;
-  cell code_offset = code->allocator->start - h.code_relocation_base;
   fixup_heaps(data_offset, code_offset, pre_fixed);
   if (h.code_size > 0)
     factor::flush_icache(code->allocator->start, h.code_size);
@@ -618,9 +650,12 @@ bool factor_vm::save_image(const vm_char* saving_filename,
   std::vector<alien*> newly_expired_aliens;
   std::vector<std::pair<dll*, void*>> saved_dll_handles;
 
+  cell start_map_cards = 0;
   if (h.escaped_data_size > 0) {
     pre_fix = true;
-    h.reserved_4 = image_flag_pre_fixed;
+    data->tenured->ensure_starts_valid();
+    start_map_cards = (h.escaped_data_size + card_size - 1) / card_size;
+    h.reserved_4 = image_flag_pre_fixed | image_flag_start_map;
     if (preferred_data_heap_base != 0) {
       data_delta = preferred_data_heap_base - data->tenured->start;
       h.data_relocation_base = preferred_data_heap_base;
@@ -709,7 +744,9 @@ bool factor_vm::save_image(const vm_char* saving_filename,
       (h.escaped_data_size > 0 &&
        raw_fwrite((void*)data->tenured->start, 1, h.escaped_data_size, file) != h.escaped_data_size) ||
       (h.code_size > 0 &&
-       raw_fwrite((void*)code->allocator->start, 1, h.code_size, file) != h.code_size)) {
+       raw_fwrite((void*)code->allocator->start, 1, h.code_size, file) != h.code_size) ||
+      (start_map_cards > 0 &&
+       raw_fwrite(data->tenured->starts.object_start_offsets, 1, start_map_cards, file) != start_map_cards)) {
     saved_errno = errno;
     write_ok = false;
   }
