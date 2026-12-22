@@ -219,8 +219,12 @@ SYMBOL: gc-events
         { "Decks scanned:" [ [ decks-scanned>> ] map-sum commas ] }
         { "Code blocks scanned:" [ [ code-blocks-scanned>> ] map-sum commas ] }
         { "Total time:" [ [ total-time>> ] map-sum nanos>string ] }
+        { "Root scan time:" [ [ root-scan-time>> ] map-sum nanos>string ] }
         { "Card scan time:" [ PHASE-CARD-SCAN sum-phase-times ] }
+        { "Start map init time:" [ [ starts-init-time>> ] map-sum nanos>string ] }
         { "Code block scan time:" [ PHASE-CODE-SCAN sum-phase-times ] }
+        { "Cheney copy time:" [ [ cheney-copy-time>> ] map-sum nanos>string ] }
+        { "Interrupted phase time:" [ [ interrupted-time>> ] map-sum nanos>string ] }
         { "Marking time:" [ PHASE-MARKING sum-phase-times ] }
         { "Data heap sweep time:" [ PHASE-DATA-SWEEP sum-phase-times ] }
         { "Code heap sweep time:" [ PHASE-CODE-SWEEP sum-phase-times ] }

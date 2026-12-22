@@ -9,9 +9,10 @@ struct tenured_space : free_list_allocator<object> {
         starts(size, start, !lazy_starts),
         starts_valid(!lazy_starts) {}
 
-  void ensure_starts_valid() {
+  cell ensure_starts_valid(bool measure = false) {
     if (starts_valid)
-      return;
+      return 0;
+    uint64_t t0 = measure ? nano_count() : 0;
     starts.clear_object_start_offsets();
     cell next_card_boundary = this->start;
     auto recorder = [&](object* obj, cell) {
@@ -23,6 +24,7 @@ struct tenured_space : free_list_allocator<object> {
     };
     iterate(recorder, no_fixup());
     starts_valid = true;
+    return measure ? (cell)(nano_count() - t0) : 0;
   }
 
   object* allot(cell dsize) {

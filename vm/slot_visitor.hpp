@@ -1016,7 +1016,11 @@ void slot_visitor<Fixup>::visit_cards(SourceGeneration* gen,
           } else if (cached_start != 0 && cached_end == start_addr) {
             start = gen->next_allocated_object_after(cached_end);
           } else {
-            gen->ensure_starts_valid();
+            gc_event* event =
+                (parent && parent->current_gc) ? parent->current_gc->event : NULL;
+            cell init_ns = gen->ensure_starts_valid(event != NULL);
+            if (FACTOR_UNLIKELY(init_ns != 0) && event)
+              event->starts_init_time += init_ns;
             start = gen->starts.find_object_containing_card(
                 idx - gen_start_card);
           }

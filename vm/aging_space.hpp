@@ -9,7 +9,7 @@ struct aging_space : bump_allocator {
         starts(size, start),
         next_card_boundary(start) {}
 
-  void ensure_starts_valid() {}
+  cell ensure_starts_valid(bool = false) { return 0; }
 
   void flush() {
     bump_allocator::flush();

@@ -39,31 +39,41 @@ void factor_vm::collect_nursery() {
       visitor(this, nursery_copier(data->nursery, data->aging));
 
   cell scan = data->aging->start + data->aging->occupied_space();
-
-  visitor.visit_all_roots();
   gc_event* event = current_gc->event;
 
-  if (event)
-    event->reset_timer();
-  visitor.template visit_cards<true>(data->tenured, card_points_to_nursery,
-                                     card_points_to_nursery,
-                                     data->aging->start, data->aging->end);
-  visitor.visit_cards(data->aging, card_points_to_nursery, 0xff);
-  if (event) {
-    event->ended_phase(PHASE_CARD_SCAN);
-    event->cards_scanned += visitor.cards_scanned;
-    event->decks_scanned += visitor.decks_scanned;
+  {
+    gc_phase_scope scope(event, event ? &event->root_scan_time : NULL);
+    visitor.visit_all_roots();
+    scope.finish();
   }
 
-  if (event)
-    event->reset_timer();
-  visitor.visit_code_heap_roots(&code->points_to_nursery);
-  if (event) {
-    event->ended_phase(PHASE_CODE_SCAN);
-    event->code_blocks_scanned += code->points_to_nursery.size();
+  {
+    gc_phase_scope scope(event, event ? &event->times[PHASE_CARD_SCAN] : NULL);
+    visitor.template visit_cards<true>(data->tenured, card_points_to_nursery,
+                                       card_points_to_nursery,
+                                       data->aging->start, data->aging->end);
+    visitor.visit_cards(data->aging, card_points_to_nursery, 0xff);
+    scope.finish();
+    if (event) {
+      event->cards_scanned += visitor.cards_scanned;
+      event->decks_scanned += visitor.decks_scanned;
+    }
   }
 
-  visitor.cheneys_algorithm(data->aging, scan);
+  {
+    gc_phase_scope scope(event, event ? &event->times[PHASE_CODE_SCAN] : NULL);
+    visitor.visit_code_heap_roots(&code->points_to_nursery);
+    scope.finish();
+    if (event) {
+      event->code_blocks_scanned += code->points_to_nursery.size();
+    }
+  }
+
+  {
+    gc_phase_scope scope(event, event ? &event->cheney_copy_time : NULL);
+    visitor.cheneys_algorithm(data->aging, scan);
+    scope.finish();
+  }
 
   data->reset_nursery();
   code->clear_points_to_nursery();

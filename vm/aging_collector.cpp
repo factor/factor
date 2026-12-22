@@ -58,23 +58,31 @@ void factor_vm::collect_aging() {
 
     gc_event* event = current_gc->event;
 
-    if (event)
-      event->reset_timer();
-    visitor.visit_cards(data->tenured, card_points_to_aging, 0xff);
-    if (event) {
-      event->ended_phase(PHASE_CARD_SCAN);
-      event->cards_scanned += visitor.cards_scanned;
-      event->decks_scanned += visitor.decks_scanned;
+    {
+      gc_phase_scope scope(event,
+                           event ? &event->times[PHASE_CARD_SCAN] : NULL);
+      visitor.visit_cards(data->tenured, card_points_to_aging, 0xff);
+      scope.finish();
+      if (event) {
+        event->cards_scanned += visitor.cards_scanned;
+        event->decks_scanned += visitor.decks_scanned;
+      }
     }
 
-    if (event)
-      event->reset_timer();
-    visitor.visit_code_heap_roots(&code->points_to_aging);
-    if (event) {
-      event->ended_phase(PHASE_CODE_SCAN);
-      event->code_blocks_scanned += code->points_to_aging.size();
+    {
+      gc_phase_scope scope(event,
+                           event ? &event->times[PHASE_CODE_SCAN] : NULL);
+      visitor.visit_code_heap_roots(&code->points_to_aging);
+      scope.finish();
+      if (event) {
+        event->code_blocks_scanned += code->points_to_aging.size();
+      }
     }
-    visitor.visit_mark_stack(&mark_stack);
+    {
+      gc_phase_scope scope(event, event ? &event->cheney_copy_time : NULL);
+      visitor.visit_mark_stack(&mark_stack);
+      scope.finish();
+    }
   }
   {
     // If collection fails here, do a to_tenured collection.
@@ -88,9 +96,18 @@ void factor_vm::collect_aging() {
         visitor(this, to_aging_copier(aging, data->tenured));
 
     cell scan = aging->start + aging->occupied_space();
+    gc_event* event = current_gc->event;
 
-    visitor.visit_all_roots();
-    visitor.cheneys_algorithm(aging, scan);
+    {
+      gc_phase_scope scope(event, event ? &event->root_scan_time : NULL);
+      visitor.visit_all_roots();
+      scope.finish();
+    }
+    {
+      gc_phase_scope scope(event, event ? &event->cheney_copy_time : NULL);
+      visitor.cheneys_algorithm(aging, scan);
+      scope.finish();
+    }
 
     data->reset_nursery();
     code->clear_remembered_set();

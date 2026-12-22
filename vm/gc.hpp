@@ -35,11 +35,41 @@ struct gc_event {
   cell total_time;
   cell times[6];
   uint64_t temp_time;
+  cell root_scan_time;
+  cell cheney_copy_time;
+  cell starts_init_time;
+  cell interrupted_time;
 
   gc_event(gc_op op, factor_vm* parent);
   void reset_timer();
   void ended_phase(gc_phase phase);
   void ended_gc(factor_vm* parent);
+};
+
+struct gc_phase_scope {
+  gc_event* event;
+  cell* target;
+  uint64_t start;
+  bool completed;
+
+  gc_phase_scope(gc_event* event, cell* target)
+      : event(event),
+        target(target),
+        start(event ? nano_count() : 0),
+        completed(false) {}
+
+  void finish() {
+    if (event && !completed) {
+      *target += (cell)(nano_count() - start);
+      completed = true;
+    }
+  }
+
+  ~gc_phase_scope() {
+    if (event && !completed) {
+      event->interrupted_time += (cell)(nano_count() - start);
+    }
+  }
 };
 
 struct gc_state {

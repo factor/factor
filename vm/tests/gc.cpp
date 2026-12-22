@@ -164,6 +164,76 @@ static void test_gc_events() {
   vm.gc(COLLECT_NURSERY_OP, 0);
 }
 
+static void test_gc_event_retry_telemetry() {
+  test_vm vm;
+
+  // 1. Direct accumulation check for ended_phase across retries.
+  gc_event direct(COLLECT_NURSERY_OP, &vm);
+  direct.reset_timer();
+  direct.temp_time -= 50000;
+  direct.ended_phase(PHASE_CARD_SCAN);
+  cell first_scan = direct.times[PHASE_CARD_SCAN];
+  check(first_scan >= 50000, "ended_phase did not record first phase duration");
+  direct.reset_timer();
+  direct.temp_time -= 25000;
+  direct.ended_phase(PHASE_CARD_SCAN);
+  check(direct.times[PHASE_CARD_SCAN] >= first_scan + 25000,
+        "ended_phase overwrote instead of accumulating on retry");
+
+  // 2. Force nursery -> aging -> to_tenured retries with a small heap,
+  // triggering mid-phase interruption during card scanning and Cheney copy.
+  data_root<factor::array> holder(vm.allot_array(128, false_object), &vm);
+  // Move holder to tenured space so its mutated slots dirty tenured cards.
+  vm.gc(COLLECT_FULL_OP, 0);
+  // Mark tenured starts lazy to also exercise starts_init_time accounting.
+  vm.data->tenured->starts_valid = false;
+
+  // Fill aging space nearly completely so the next nursery collection overflows
+  // aging mid-collection and retries into aging / to_tenured.
+  std::vector<data_root<byte_array>*> pinned;
+  const cell chunk = 16384;
+  while (vm.data->aging->free_space() > chunk) {
+    byte_array* ba = vm.allot_byte_array(chunk - sizeof(byte_array));
+    pinned.push_back(new data_root<byte_array>(ba, &vm));
+    vm.gc(COLLECT_NURSERY_OP, 0);
+  }
+  // Allocate nursery objects referenced only via dirty tenured cards in holder
+  // so that visit_cards / cheneys_algorithm runs out of aging space and throws
+  // must_start_gc_again.
+  for (cell i = 0; i < 64; i++) {
+    cell ba = tag<byte_array>(vm.allot_byte_array(2048));
+    if (vm.nursery.here + 4096 >= vm.nursery.end)
+      break;
+    vm.set_array_nth(holder.untagged(), i, ba);
+  }
+
+  vm.primitive_enable_gc_events();
+  vm.gc(COLLECT_NURSERY_OP, 0);
+  check(vm.gc_events && vm.gc_events->size() == 1,
+        "expected a single GC event for retried collection");
+  gc_event ev = (*vm.gc_events)[0];
+  check(ev.op == COLLECT_AGING_OP || ev.op == COLLECT_TO_TENURED_OP,
+        "forced promotion did not trigger retry");
+  check(ev.total_time > 0, "retried GC event missing total_time");
+  check(ev.starts_init_time > 0, "lazy tenured starts init was not timed");
+  check(ev.interrupted_time > 0, "interrupted retry phase was not timed");
+  check(ev.times[PHASE_CARD_SCAN] > 0, "completed card scan was not timed");
+  check(ev.starts_init_time <= ev.times[PHASE_CARD_SCAN] + ev.interrupted_time,
+        "starts_init_time exceeded card scan + interrupted time");
+  cell phase_sum = ev.root_scan_time + ev.times[PHASE_CARD_SCAN] +
+                   ev.times[PHASE_CODE_SCAN] + ev.cheney_copy_time +
+                   ev.interrupted_time + ev.times[PHASE_MARKING] +
+                   ev.times[PHASE_DATA_SWEEP] + ev.times[PHASE_CODE_SWEEP] +
+                   ev.times[PHASE_DATA_COMPACTION];
+  check(phase_sum <= ev.total_time,
+        "accumulated GC phase times exceeded total_time");
+  vm.primitive_disable_gc_events();
+  vm.ctx->pop();
+
+  for (data_root<byte_array>* r : pinned)
+    delete r;
+}
+
 static void test_code_blocks_retry() {
   test_vm vm;
   const cell block_count = vm.nursery.size / (6 * sizeof(cell)) + 2;
@@ -819,8 +889,10 @@ int main(int argc, char** argv) {
     test_tuple_bounds(2);
     test_tuple_bounds(3);
   }
-  if (argc == 1 || strcmp(argv[1], "events") == 0)
+  if (argc == 1 || strcmp(argv[1], "events") == 0) {
     test_gc_events();
+    test_gc_event_retry_telemetry();
+  }
   if (argc == 1 || strcmp(argv[1], "code-blocks") == 0)
     test_code_blocks_retry();
   if (argc == 1 || strcmp(argv[1], "gc-worker-pool") == 0)

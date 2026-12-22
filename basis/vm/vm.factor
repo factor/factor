@@ -102,7 +102,11 @@ STRUCT: gc-event
     { start-time ulonglong }
     { total-time cell_t }
     { times cell_t[6] }
-    { temp-time ulonglong } ;
+    { temp-time ulonglong }
+    { root-scan-time cell_t }
+    { cheney-copy-time cell_t }
+    { starts-init-time cell_t }
+    { interrupted-time cell_t } ;
 
 ! gc-info should be kept in sync with:
 !   vm/gc_info.hpp

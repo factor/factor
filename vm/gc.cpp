@@ -12,7 +12,11 @@ gc_event::gc_event(gc_op op, factor_vm* parent)
       start_time(0),
       total_time(0),
       times{0},
-      temp_time(0) {
+      temp_time(0),
+      root_scan_time(0),
+      cheney_copy_time(0),
+      starts_init_time(0),
+      interrupted_time(0) {
   data_heap_before = parent->data_room();
   code_heap_before = parent->code->allocator->as_allocator_room();
   start_time = nano_count();
@@ -21,7 +25,7 @@ gc_event::gc_event(gc_op op, factor_vm* parent)
 void gc_event::reset_timer() { temp_time = nano_count(); }
 
 void gc_event::ended_phase(gc_phase phase) {
-  times[phase] = (cell)(nano_count() - temp_time);
+  times[phase] += (cell)(nano_count() - temp_time);
 }
 
 void gc_event::ended_gc(factor_vm* parent) {
