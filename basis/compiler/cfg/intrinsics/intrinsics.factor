@@ -112,7 +112,7 @@ ERROR: inline-intrinsics-not-supported word quot ;
         { math.private:float-u>= [ drop cc>= emit-float-unordered-comparison ] }
         { math.private:float-u> [ drop cc> emit-float-unordered-comparison ] }
         { math.private:float= [ drop cc= emit-float-unordered-comparison ] }
-        { math.private:float>fixnum [ drop [ ^^float>integer ] unary-op ] }
+        { math.private:float>fixnum [ emit-float>fixnum ] }
         { math.private:fixnum>float [ drop [ ^^integer>float ] unary-op ] }
         { math.floats.private:float-unordered? [ drop cc/<>= emit-float-unordered-comparison ] }
         { alien.accessors:alien-float [ float-rep f emit-load-memory ] }

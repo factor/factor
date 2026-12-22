@@ -470,6 +470,16 @@ M: arm.64 %double>single-float [ >S ] [ >D ] bi* FCVT ;
 M: arm.64 %integer>float [ >D ] dip SCVTFsi ;
 M: arm.64 %float>integer >D FCVTZSsi ;
 
+M: arm.64 has-float>fixnum? t ;
+M:: arm.64 %float>fixnum ( DST SRC TEMP -- )
+    DST SRC >D FCVTZSsi
+    TEMP most-positive-fixnum %load-immediate
+    DST TEMP CMP
+    DST TEMP DST GT CSEL
+    TEMP most-negative-fixnum %load-immediate
+    DST TEMP CMP
+    DST TEMP DST LT CSEL ;
+
 M: arm.64 %zero-vector drop dup dup 16B EORv ;
 M: arm.64 %fill-vector drop dup dup 16B ORNv ;
 

@@ -325,6 +325,9 @@ HOOK: integer-float-needs-stack-frame? cpu ( -- ? )
 
 HOOK: %integer>float cpu ( dst src -- )
 HOOK: %float>integer cpu ( dst src -- )
+HOOK: %float>fixnum cpu ( dst src temp -- )
+HOOK: has-float>fixnum? cpu ( -- ? )
+M: object has-float>fixnum? f ;
 
 HOOK: %zero-vector cpu ( dst rep -- )
 HOOK: %fill-vector cpu ( dst rep -- )

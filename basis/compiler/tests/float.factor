@@ -1,6 +1,8 @@
-USING: compiler.units compiler.test kernel kernel.private locals
-memory math math.private tools.test math.floats.private math.order
-fry specialized-arrays sequences math.functions layouts literals ;
+USING: compiler.cfg.debugger compiler.cfg.instructions
+compiler.cfg.utilities compiler.units compiler.test kernel
+kernel.private locals memory math math.private tools.test
+math.floats.private math.order fry specialized-arrays sequences
+math.functions layouts literals ;
 QUALIFIED-WITH: alien.c-types c
 SPECIALIZED-ARRAY: c:float
 SPECIALIZED-ARRAY: c:double
@@ -85,6 +87,66 @@ IN: compiler.tests.float
 { -313 } [ -313.5 [ float>fixnum ] compile-call ] unit-test
 { 313 } [ 313.5 [ float>fixnum ] compile-call ] unit-test
 { 315 315.0 } [ 313 [ 2 fixnum+fast dup fixnum>float ] compile-call ] unit-test
+
+! Compiled float>fixnum / >fixnum must match the VM primitive at bounds,
+! neighboring representable doubles, infinities, signed zeros, and NaNs,
+! including when the result is consumed as an untagged integer.
+{ t } [
+    {
+        -1/0.
+        $[ most-negative-fixnum >float prev-float ]
+        $[ most-negative-fixnum >float ]
+        $[ most-negative-fixnum >float next-float ]
+        -313.5 -0.0 0.0 313.5
+        $[ most-positive-fixnum 1 + >float prev-float ]
+        $[ most-positive-fixnum 1 + >float ]
+        $[ most-positive-fixnum 1 + >float next-float ]
+        1/0.
+        0/0.
+        $[ 0xfff8000000000001 bits>double ]
+    } [| x |
+        x float>fixnum :> expected
+        x [ float>fixnum ] compile-call expected =
+        x [ { float } declare >fixnum ] compile-call expected = and
+    ] all?
+] unit-test
+
+! Untagged consumer (int-rep) must still clamp rather than wrapping high bits.
+{ $[ most-positive-fixnum 1 - ] } [
+    1/0. [ float>fixnum 1 fixnum-fast ] compile-call
+] unit-test
+
+{ $[ most-negative-fixnum 1 + ] } [
+    -1/0. [ float>fixnum 1 fixnum+fast ] compile-call
+] unit-test
+
+{ $[ most-positive-fixnum 1 - ] } [
+    most-positive-fixnum 1 + >float [ float>fixnum 1 fixnum-fast ] compile-call
+] unit-test
+
+{ 1 } [
+    0/0. [ float>fixnum 1 fixnum+fast ] compile-call
+] unit-test
+
+! Interval propagation must not fold >= +inf / <= -inf to 0.
+{ $[ most-positive-fixnum ] } [
+    1/0. [ dup 1/0. float>= [ float>fixnum ] [ drop -99 ] if ] compile-call
+] unit-test
+
+{ $[ most-negative-fixnum ] } [
+    -1/0. [ dup -1/0. float<= [ float>fixnum ] [ drop -99 ] if ] compile-call
+] unit-test
+
+! Proven in-range non-NaN floats still use the unchecked ##float>integer conversion.
+: bounded-float>fixnum ( x -- n )
+    { float } declare dup 0.0 >= [ dup 100.0 <= [ >fixnum ] [ drop 0 ] if ] [ drop 0 ] if ;
+
+{ 42 } [ 42.7 bounded-float>fixnum ] unit-test
+{ 1 0 } [
+    \ bounded-float>fixnum test-regs first cfg>insns
+    [ [ ##float>integer? ] count ]
+    [ [ ##float>fixnum? ] count ] bi
+] unit-test
 
 { t } [ 0/0. 0/0. [ float-unordered? ] compile-call ] unit-test
 { t } [ 0/0. 1.0 [ float-unordered? ] compile-call ] unit-test

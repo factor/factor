@@ -149,6 +149,21 @@ M: riscv.32 %single>double-float FCVT.D.S ;
 M: riscv.32 %double>single-float FCVT.S.D ;
 M: riscv.32 %integer>float 7 FCVT.D.W ;
 M: riscv.32 %float>integer 1 FCVT.W.D ;
+
+M: riscv.32 has-float>fixnum? t ;
+M:: riscv.32 %float>fixnum ( DST SRC TEMP -- )
+    temp SRC SRC FEQ.D
+    DST SRC 1 FCVT.W.D
+    temp2 most-positive-fixnum LI
+    TEMP temp2 DST SLT
+    TEMP 8 BEQZ
+    DST temp2 MV
+    temp2 most-negative-fixnum LI
+    TEMP DST temp2 SLT
+    TEMP 8 BEQZ
+    DST temp2 MV
+    temp 8 BNEZ
+    DST ZERO MV ;
 M: riscv.32 %integer>scalar
     drop FMV.W.X ;
 M: riscv.32 %scalar>integer

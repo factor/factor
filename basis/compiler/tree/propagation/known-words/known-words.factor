@@ -9,7 +9,7 @@ compiler.tree.propagation.info compiler.tree.propagation.simple
 compiler.tree.propagation.slots fry generic generic.math hashtables
 kernel kernel.private layouts locals math math.floats.private
 math.functions math.integers.private math.intervals math.libm
-math.parser math.partial-dispatch math.private namespaces sbufs
+math.order math.parser math.partial-dispatch math.private namespaces sbufs
 sequences slots.private splitting stack-checker.dependencies
 strings strings.private vectors words ;
 FROM: alien.c-types => (signed-interval) (unsigned-interval) ;
@@ -391,9 +391,38 @@ generic-comparison-ops [
         [ from>> float-endpoint ] [ to>> float-endpoint ] bi <interval>
     ] when ;
 
+: clamp-fixnum-endpoint ( endpoint -- endpoint' )
+    first {
+        { [ dup 1/0. = ] [ drop most-positive-fixnum ] }
+        { [ dup -1/0. = ] [ drop most-negative-fixnum ] }
+        [ truncate >integer most-negative-fixnum most-positive-fixnum clamp ]
+    } cond t 2array ;
+
+: float>fixnum-interval ( info -- interval' )
+    dup interval>> dup interval? [
+        [ from>> clamp-fixnum-endpoint ] [ to>> clamp-fixnum-endpoint ] bi <interval>
+        swap non-nan-info? [ 0 [a,a] interval-union ] unless
+    ] [ nip ] if ;
+
+: >fixnum-interval ( info -- interval' )
+    dup class>> float class<= [
+        float>fixnum-interval
+    ] [
+        dup interval>> dup interval? [
+            [ from>> first fp-infinity? ] [ to>> first fp-infinity? ] bi or
+            [ drop fixnum-interval ] [ truncate-interval ] if
+        ] [ drop truncate-interval ] if
+    ] if ;
+
+\ float>fixnum [
+    fixnum swap float>fixnum-interval <class/interval-info>
+] "outputs" set-word-prop
+
+\ >fixnum [
+    fixnum swap >fixnum-interval <class/interval-info>
+] "outputs" set-word-prop
+
 AL{
-    { >fixnum fixnum }
-    { float>fixnum fixnum }
     { bignum>fixnum fixnum }
     { bignum>fixnum-strict fixnum }
     { integer>fixnum fixnum }

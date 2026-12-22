@@ -5,8 +5,9 @@ classes.algebra.private classes.maybe classes.tuple.private
 combinators combinators.private combinators.short-circuit compiler.tree
 compiler.tree.propagation.constraints compiler.tree.propagation.info
 compiler.tree.propagation.inlining compiler.tree.propagation.nodes
-compiler.tree.propagation.slots continuations fry kernel make
-sequences sequences.private sets stack-checker.dependencies words ;
+compiler.tree.propagation.slots continuations fry kernel layouts make
+math math.intervals math.private sequences sequences.private sets
+stack-checker.dependencies words ;
 IN: compiler.tree.propagation.simple
 
 M: #introduce propagate-before
@@ -189,8 +190,21 @@ M: #call propagate-before
         [ [ output-value-infos ] [ drop out-d>> ] 2bi set-value-infos ]
     } cond ;
 
+: float>fixnum-in-range-value? ( value -- ? )
+    dup value-non-nan? [
+        value-non-nan-interval dup interval? [
+            most-negative-fixnum >float
+            most-positive-fixnum 1 + >float [a,b) interval-subset?
+        ] [ drop f ] if
+    ] [ drop f ] if ;
+
 M: #call annotate-node
-    dup [ in-d>> ] [ out-d>> ] bi append (annotate-node) ;
+    [ dup [ in-d>> ] [ out-d>> ] bi append (annotate-node) ] keep
+    dup word>> \ float>fixnum eq? [
+        dup in-d>> first float>fixnum-in-range-value? [
+            t "float>fixnum-in-range?" rot info>> set-at
+        ] [ drop ] if
+    ] [ drop ] if ;
 
 : propagate-input-infos ( node infos/f -- )
     [ swap in-d>> refine-value-infos ] [ drop ] if* ;

@@ -1,4 +1,4 @@
-USING: help.markup help.syntax kernel math math.private ;
+USING: help.markup help.syntax kernel layouts math math.private ;
 IN: math.integers
 
 ARTICLE: "integers" "Integers"
@@ -27,7 +27,7 @@ HELP: fixnum
 
 HELP: >fixnum
 { $values { "x" real } { "n" fixnum } }
-{ $description "Converts a real number to a fixnum, with a possible loss of precision and overflow." } ;
+{ $description "Converts a real number to a fixnum, truncating any fractional part. Floating-point values outside the fixnum range are clamped to " { $link most-negative-fixnum } " or " { $link most-positive-fixnum } ", and NaN converts to " { $snippet "0" } ". Integers outside the fixnum range may overflow." } ;
 
 HELP: bignum
 { $class-description "The class of bignums, which are heap-allocated arbitrary-precision integers." } ;

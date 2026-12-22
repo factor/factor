@@ -286,6 +286,11 @@ FOLDABLE-INSN: ##float>integer
 def: dst/int-rep
 use: src/double-rep ;
 
+FOLDABLE-INSN: ##float>fixnum
+def: dst/int-rep
+use: src/double-rep
+temp: temp/int-rep ;
+
 FOLDABLE-INSN: ##integer>float
 def: dst/double-rep
 use: src/int-rep ;

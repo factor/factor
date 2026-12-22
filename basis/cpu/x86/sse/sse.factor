@@ -1,9 +1,10 @@
 ! Copyright (C) 2009, 2010 Joe Groff, Slava Pestov.
 ! See https://factorcode.org/license.txt for BSD license.
 USING: alien.data arrays assocs combinators compiler.cfg.comparisons
-compiler.cfg.intrinsics cpu.architecture cpu.x86 cpu.x86.assembler
-cpu.x86.assembler.operands cpu.x86.features fry kernel locals macros
-math math.order math.vectors quotations sequences system ;
+compiler.cfg.intrinsics compiler.codegen.labels cpu.architecture cpu.x86
+cpu.x86.assembler cpu.x86.assembler.operands cpu.x86.features fry kernel
+layouts locals macros math math.order math.vectors quotations sequences
+system ;
 QUALIFIED-WITH: alien.c-types c
 IN: cpu.x86.sse
 
@@ -40,6 +41,35 @@ M: x86 %double>single-float [ %clear-unless-in-place ] [ CVTSD2SS ] 2bi ;
 M: x86 integer-float-needs-stack-frame? f ;
 M: x86 %integer>float [ drop dup XORPS ] [ CVTSI2SD ] 2bi ;
 M: x86 %float>integer CVTTSD2SI ;
+
+M: x86 has-float>fixnum? t ;
+M:: x86 %float>fixnum ( dst src temp -- )
+    dst src CVTTSD2SI
+    temp 1 cell-bits 1 - shift neg MOV
+    dst temp CMP
+    <label> :> done
+    <label> :> normal
+    normal JNE
+    src src UCOMISD
+    <label> :> not-nan
+    not-nan JNP
+    dst dst XOR
+    done JMP
+    not-nan resolve-label
+    temp 32-bit-version-of src MOVMSKPD
+    temp 32-bit-version-of 1 TEST
+    dst most-positive-fixnum MOV
+    temp most-negative-fixnum MOV
+    dst temp CMOVNE
+    done JMP
+    normal resolve-label
+    temp most-positive-fixnum MOV
+    dst temp CMP
+    dst temp CMOVG
+    temp most-negative-fixnum MOV
+    dst temp CMP
+    dst temp CMOVL
+    done resolve-label ;
 
 M: x86 %compare-float-ordered
     [ COMISD ] (%compare-float) ;

@@ -37,6 +37,9 @@ M: ##reload compute-stack-frame* drop t ;
 M: ##float>integer compute-stack-frame*
     drop integer-float-needs-stack-frame? ;
 
+M: ##float>fixnum compute-stack-frame*
+    drop integer-float-needs-stack-frame? ;
+
 M: ##integer>float compute-stack-frame*
     drop integer-float-needs-stack-frame? ;
 
