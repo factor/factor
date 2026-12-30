@@ -104,6 +104,66 @@ struct mark_bits {
     return true;
   }
 
+  static inline cell atomic_load_word(const cell* ptr) {
+#if defined(_MSC_VER)
+#ifdef FACTOR_64
+    return (cell)__iso_volatile_load64((const volatile __int64*)ptr);
+#else
+    return (cell)__iso_volatile_load32((const volatile __int32*)ptr);
+#endif
+#else
+    return __atomic_load_n(ptr, __ATOMIC_RELAXED);
+#endif
+  }
+
+  static inline cell atomic_fetch_or_word(cell* ptr, cell mask) {
+#if defined(_MSC_VER)
+#ifdef FACTOR_64
+    return (cell)_InterlockedOr64((volatile __int64*)ptr, (__int64)mask);
+#else
+    return (cell)_InterlockedOr((volatile long*)ptr, (long)mask);
+#endif
+#else
+    return __atomic_fetch_or(ptr, mask, __ATOMIC_RELAXED);
+#endif
+  }
+
+  inline bool atomic_test_and_set_start_bit(const cell address) {
+    FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
+    cell line = block_line(address);
+    cell word_index = line / mark_bits_granularity;
+    cell mask = (cell)1 << (line & mark_bits_mask);
+    if (atomic_load_word(&marked[word_index]) & mask)
+      return false;
+    return (atomic_fetch_or_word(&marked[word_index], mask) & mask) == 0;
+  }
+
+  inline void atomic_set_marked_p(const cell address, const cell dsize) {
+    FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
+    cell start_line = block_line(address);
+    cell nlines = dsize / data_alignment;
+    cell word_idx = start_line / mark_bits_granularity;
+    cell bit_off = start_line & mark_bits_mask;
+    if (FACTOR_LIKELY(bit_off + nlines <= mark_bits_granularity)) {
+      cell mask = (nlines == mark_bits_granularity)
+                      ? ~(cell)0
+                      : (((cell)1 << nlines) - 1) << bit_off;
+      atomic_fetch_or_word(&marked[word_idx], mask);
+      return;
+    }
+    cell end_line = start_line + nlines;
+    cell end_word = end_line / mark_bits_granularity;
+    cell end_bit = end_line & mark_bits_mask;
+    cell start_mask = ((cell)1 << bit_off) - 1;
+    cell end_mask = ((cell)1 << end_bit) - 1;
+    atomic_fetch_or_word(&marked[word_idx], ~start_mask);
+    if (end_word > word_idx + 1)
+      memset(&marked[word_idx + 1], 0xff,
+             (end_word - word_idx - 1) * sizeof(cell));
+    if (end_mask != 0)
+      atomic_fetch_or_word(&marked[end_word], end_mask);
+  }
+
   inline void set_marked_p(const cell address, const cell dsize) {
     FACTOR_ASSERT((address & (data_alignment - 1)) == 0);
     cell start_line = block_line(address);

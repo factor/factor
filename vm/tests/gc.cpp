@@ -16,10 +16,10 @@ static void check(bool condition, const char* message) {
 
 // No image or Factor code is needed to exercise the collector.
 struct test_vm : factor_vm {
-  test_vm() : factor_vm(THREADHANDLE()) {
+  explicit test_vm(cell tenured_size = 16 * deck_size) : factor_vm(THREADHANDLE()) {
     std::fill(special_objects, special_objects + special_object_count,
               false_object);
-    set_data_heap(new data_heap(&nursery, deck_size, deck_size, 16 * deck_size));
+    set_data_heap(new data_heap(&nursery, deck_size, deck_size, tenured_size));
     jit_writable_scope writable;
     code = new code_heap(deck_size);
     callbacks = new callback_heap(deck_size, this);
@@ -982,6 +982,76 @@ static void test_bignum_ops() {
   }
 }
 
+static void test_parallel_full_gc_mark() {
+  test_vm vm(20 * 1024 * 1024);
+  // Build a > 5 MB tenured object graph (exceeding the 4 MB parallel mark
+  // threshold) mixing live arrays, byte arrays, and unreachable garbage, plus
+  // live nursery roots pointing into tenured space.
+  const cell num_live_groups = 128;
+  const cell num_dead_groups = 64;
+  data_root<factor::array> root_arr(vm.allot_array(num_live_groups, false_object), &vm);
+
+  for (cell i = 0; i < num_live_groups; i++) {
+    data_root<factor::array> node(vm.allot_array(4, false_object), &vm);
+    data_root<byte_array> payload(vm.allot_byte_array(32768), &vm);
+    payload->data<uint8_t>()[0] = (uint8_t)(i & 0xff);
+    payload->data<uint8_t>()[32767] = (uint8_t)((i * 7 + 3) & 0xff);
+    vm.set_array_nth(node.untagged(), 0, tag_fixnum(i));
+    vm.set_array_nth(node.untagged(), 1, payload.value());
+    vm.set_array_nth(node.untagged(), 2, tag_fixnum(i * 13 + 5));
+    vm.set_array_nth(root_arr.untagged(), i, node.value());
+  }
+  data_root<factor::array> dead_arr(vm.allot_array(num_dead_groups, false_object), &vm);
+  for (cell i = 0; i < num_dead_groups; i++) {
+    byte_array* garbage = vm.allot_byte_array(32768);
+    garbage->data<uint8_t>()[0] = 0xaa;
+    vm.set_array_nth(dead_arr.untagged(), i, tag<byte_array>(garbage));
+  }
+
+  // Push everything to tenured first, then drop dead_arr so those tenured
+  // byte arrays become unreachable garbage, and add fresh nursery links.
+  vm.gc(COLLECT_TO_TENURED_OP, 0);
+  dead_arr.set_value(false_object);
+  check(vm.data->tenured->occupied_space() >= 4 * 1024 * 1024,
+        "expected >= 4 MB tenured occupancy for parallel mark test");
+
+  data_root<factor::array> nursery_arr(vm.allot_array(4, false_object), &vm);
+  vm.set_array_nth(nursery_arr.untagged(), 0,
+                   array_nth(root_arr.untagged(), 0));
+  vm.set_array_nth(nursery_arr.untagged(), 1,
+                   array_nth(root_arr.untagged(), num_live_groups - 1));
+
+  cell before_occ = vm.data->tenured->occupied_space();
+  vm.gc(COLLECT_FULL_OP, 0);
+  cell after_occ = vm.data->tenured->occupied_space();
+  check(after_occ < before_occ,
+        "parallel full GC did not reclaim unreachable tenured garbage");
+
+  for (cell i = 0; i < num_live_groups; i++) {
+    factor::array* node = untag<factor::array>(array_nth(root_arr.untagged(), i));
+    check(untag_fixnum(array_nth(node, 0)) == (fixnum)i,
+          "parallel full GC corrupted live array tag slot");
+    check(untag_fixnum(array_nth(node, 2)) == (fixnum)(i * 13 + 5),
+          "parallel full GC corrupted live array value slot");
+    byte_array* payload = untag<byte_array>(array_nth(node, 1));
+    check(payload->data<uint8_t>()[0] == (uint8_t)(i & 0xff) &&
+              payload->data<uint8_t>()[32767] == (uint8_t)((i * 7 + 3) & 0xff),
+          "parallel full GC corrupted live byte_array payload");
+  }
+  check(array_nth(nursery_arr.untagged(), 0) == array_nth(root_arr.untagged(), 0),
+        "parallel full GC lost nursery-to-tenured reference");
+
+  // Also verify compacting GC using parallel mark + fused compaction pass.
+  vm.gc(COLLECT_COMPACT_OP, 0);
+  for (cell i = 0; i < num_live_groups; i++) {
+    factor::array* node = untag<factor::array>(array_nth(root_arr.untagged(), i));
+    byte_array* payload = untag<byte_array>(array_nth(node, 1));
+    check(payload->data<uint8_t>()[0] == (uint8_t)(i & 0xff) &&
+              payload->data<uint8_t>()[32767] == (uint8_t)((i * 7 + 3) & 0xff),
+          "compacting GC after parallel mark corrupted live payload");
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc == 1 || strcmp(argv[1], "full-gc-code-root") == 0)
     test_full_gc_code_root_alignment();
@@ -991,6 +1061,8 @@ int main(int argc, char** argv) {
     test_check_datastack_underflow();
   if (argc == 1 || strcmp(argv[1], "bignum-ops") == 0)
     test_bignum_ops();
+  if (argc == 1 || strcmp(argv[1], "parallel-full-gc") == 0)
+    test_parallel_full_gc_mark();
   if (argc == 1 || strcmp(argv[1], "arm64-relocations") == 0)
     test_arm64_relocations();
   if (argc == 1 || strcmp(argv[1], "stack-frame-size") == 0)
