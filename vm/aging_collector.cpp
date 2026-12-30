@@ -16,17 +16,13 @@ struct to_aging_copier : no_fixup {
         tenured_start(tenured->start),
         tenured_size(tenured->size) {}
 
-  inline object* fixup_data(object* obj) {
-    if (((cell)obj - aging_start) < aging_size ||
-        ((cell)obj - tenured_start) < tenured_size) {
-      return obj;
-    }
-
-    // Is there another forwarding pointer?
-    if (obj->forwarding_pointer_p()) {
+  FACTOR_NOINLINE object* copy_object(object* obj) {
+    cell hdr = obj->header;
+    if (hdr & 2) {
       do {
-        obj = obj->forwarding_pointer();
-      } while (obj->forwarding_pointer_p());
+        obj = (object*)UNTAG(hdr);
+        hdr = obj->header;
+      } while (hdr & 2);
 
       if (((cell)obj - aging_start) < aging_size ||
           ((cell)obj - tenured_start) < tenured_size) {
@@ -34,15 +30,24 @@ struct to_aging_copier : no_fixup {
       }
     }
 
-    cell size = obj->size();
-    object* newpointer = aging->allot(size);
-    if (!newpointer)
+    cell size = object_size_no_fixup(obj, (hdr >> 2) & TAG_MASK);
+    object* newpointer = aging->allot_aligned(size);
+    if (FACTOR_UNLIKELY(!newpointer))
       throw must_start_gc_again();
 
     copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
 
     return newpointer;
+  }
+
+  FACTOR_ALWAYS_INLINE object* fixup_data(object* obj) {
+    if (FACTOR_LIKELY(((cell)obj - aging_start) < aging_size ||
+                      ((cell)obj - tenured_start) < tenured_size)) {
+      return obj;
+    }
+
+    return copy_object(obj);
   }
 };
 

@@ -13,33 +13,42 @@ struct from_tenured_refs_copier : no_fixup {
         tenured_start(tenured->start),
         tenured_size(tenured->size) {}
 
-  inline object* fixup_data(object* obj) {
-    if (((cell)obj - tenured_start) < tenured_size) {
-      return obj;
-    }
-
-    // Is there another forwarding pointer?
-    if (obj->forwarding_pointer_p()) {
+  FACTOR_NOINLINE object* copy_object(object* obj) {
+    cell hdr = obj->header;
+    if (hdr & 2) {
       do {
-        obj = obj->forwarding_pointer();
-      } while (obj->forwarding_pointer_p());
+        obj = (object*)UNTAG(hdr);
+        hdr = obj->header;
+      } while (hdr & 2);
 
-      if (((cell)obj - tenured_start) < tenured_size) {
+      if (((cell)obj - tenured_start) < tenured_size)
         return obj;
-      }
     }
 
-    cell size = obj->size();
-    object* newpointer = tenured->allot(size);
-    if (!newpointer)
+    cell obj_type = (hdr >> 2) & TAG_MASK;
+    cell size = object_size_no_fixup(obj, obj_type);
+    object* newpointer = tenured->allot_aligned(size);
+    if (FACTOR_UNLIKELY(!newpointer))
       throw must_start_gc_again();
 
     copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
 
-    if (!newpointer->leaf_p())
+    bool is_leaf = (obj_type == FLOAT_TYPE || obj_type == BIGNUM_TYPE ||
+                    obj_type == BYTE_ARRAY_TYPE ||
+                    (obj_type == STRING_TYPE &&
+                     newpointer->slots()[2] == false_object &&
+                     immediate_p(newpointer->slots()[3])));
+    if (!is_leaf)
       mark_stack->push_back((cell)newpointer);
     return newpointer;
+  }
+
+  FACTOR_ALWAYS_INLINE object* fixup_data(object* obj) {
+    if (FACTOR_LIKELY(((cell)obj - tenured_start) < tenured_size))
+      return obj;
+
+    return copy_object(obj);
   }
 };
 

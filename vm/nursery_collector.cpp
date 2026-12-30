@@ -12,23 +12,26 @@ struct nursery_copier : no_fixup {
         nursery_size(nursery->size),
         aging(aging) {}
 
-  inline object* fixup_data(object* obj) {
-    if (((cell)obj - nursery_start) >= nursery_size) {
-      return obj;
-    }
-
-    if (obj->forwarding_pointer_p()) {
-      return obj->forwarding_pointer();
-    }
-
-    cell size = obj->size();
-    object* newpointer = aging->allot(size);
-    if (!newpointer)
+  FACTOR_NOINLINE object* copy_object(object* obj, cell hdr) {
+    cell size = object_size_no_fixup(obj, (hdr >> 2) & TAG_MASK);
+    object* newpointer = aging->allot_aligned(size);
+    if (FACTOR_UNLIKELY(!newpointer))
       throw must_start_gc_again();
 
     copy_aligned_object(newpointer, obj, size);
     obj->forward_to(newpointer);
     return newpointer;
+  }
+
+  FACTOR_ALWAYS_INLINE object* fixup_data(object* obj) {
+    if (FACTOR_LIKELY(((cell)obj - nursery_start) >= nursery_size))
+      return obj;
+
+    cell hdr = obj->header;
+    if (hdr & 2)
+      return (object*)UNTAG(hdr);
+
+    return copy_object(obj, hdr);
   }
 };
 

@@ -27,6 +27,16 @@ struct tenured_space : free_list_allocator<object> {
     return measure ? (cell)(nano_count() - t0) : 0;
   }
 
+  inline object* allot_aligned(cell aligned_size) {
+    object* obj = free_list_allocator<object>::allot_aligned(aligned_size);
+    if (FACTOR_LIKELY(obj != NULL)) {
+      if (starts_valid)
+        starts.record_object_start_offset(obj);
+      return obj;
+    }
+    return NULL;
+  }
+
   object* allot(cell dsize) {
     object* obj = free_list_allocator<object>::allot(dsize);
     if (obj) {

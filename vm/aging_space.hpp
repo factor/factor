@@ -16,8 +16,8 @@ struct aging_space : bump_allocator {
     next_card_boundary = start;
   }
 
-  object* allot(cell dsize) {
-    cell aligned = align(dsize, data_alignment);
+  inline object* allot_aligned(cell aligned) {
+    FACTOR_ASSERT((aligned & (data_alignment - 1)) == 0);
     cell h = here;
     if (FACTOR_UNLIKELY(h + aligned > end))
       return NULL;
@@ -28,6 +28,10 @@ struct aging_space : bump_allocator {
       next_card_boundary = (h & ~addr_card_mask) + card_size;
     }
     return (object*)h;
+  }
+
+  object* allot(cell dsize) {
+    return allot_aligned(align(dsize, data_alignment));
   }
 
   inline cell next_allocated_object_after(cell addr) {

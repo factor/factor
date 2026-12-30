@@ -168,12 +168,13 @@ template <typename Fixup> struct slot_visitor {
 };
 
 template <typename Fixup>
-cell slot_visitor<Fixup>::visit_pointer(cell pointer) {
+FACTOR_ALWAYS_INLINE cell slot_visitor<Fixup>::visit_pointer(cell pointer) {
   object* untagged = fixup.fixup_data(untag<object>(pointer));
   return RETAG(untagged, TAG(pointer));
 }
 
-template <typename Fixup> void slot_visitor<Fixup>::visit_handle(cell* handle) {
+template <typename Fixup>
+FACTOR_ALWAYS_INLINE void slot_visitor<Fixup>::visit_handle(cell* handle) {
   cell value = *handle;
   if (!immediate_p(value)) {
     if constexpr (Fixup::deferred_range_mark) {
@@ -188,7 +189,7 @@ template <typename Fixup> void slot_visitor<Fixup>::visit_handle(cell* handle) {
 }
 
 template <typename Fixup>
-void slot_visitor<Fixup>::visit_object_array(cell* start, cell* end) {
+inline void slot_visitor<Fixup>::visit_object_array(cell* start, cell* end) {
   while (start < end)
     visit_handle(start++);
 }

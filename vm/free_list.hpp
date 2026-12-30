@@ -118,6 +118,7 @@ template <typename Block> struct free_list_allocator {
   // Allocating
   free_heap_block* find_free_block(cell requested_size);
   free_heap_block* split_free_block(free_heap_block* block, cell requested_size);
+  Block* allot_aligned(cell aligned_size);
   Block* allot(cell requested_size);
 
   // Data
@@ -386,13 +387,12 @@ free_heap_block* free_list_allocator<Block>::find_free_block(cell requested_size
 }
 
 template <typename Block>
-Block* free_list_allocator<Block>::allot(cell requested_size) {
-  requested_size = align(requested_size, data_alignment);
-  if (requested_size < data_alignment)
-    requested_size = data_alignment;
+inline Block* free_list_allocator<Block>::allot_aligned(cell aligned_size) {
+  FACTOR_ASSERT(aligned_size >= data_alignment &&
+                (aligned_size & (data_alignment - 1)) == 0);
 
-  if (requested_size <= small_block_max_size) {
-    cell bucket = (requested_size / data_alignment) - 1;
+  if (FACTOR_LIKELY(aligned_size <= small_block_max_size)) {
+    cell bucket = (aligned_size / data_alignment) - 1;
     free_heap_block* block = small_blocks[bucket];
     if (FACTOR_LIKELY(block != NULL)) {
       free_heap_block* next = block->small_next();
@@ -400,23 +400,31 @@ Block* free_list_allocator<Block>::allot(cell requested_size) {
       if (!next)
         small_non_empty_mask &= ~((uint32_t)1 << bucket);
       free_block_count--;
-      free_space -= requested_size;
-      cell block_end = (cell)block + requested_size;
+      free_space -= aligned_size;
+      cell block_end = (cell)block + aligned_size;
       if (block_end > high_water)
         high_water = block_end;
       return (Block*)block;
     }
   }
 
-  free_heap_block* block = find_free_block(requested_size);
+  free_heap_block* block = find_free_block(aligned_size);
   if (block) {
-    block = split_free_block(block, requested_size);
-    cell block_end = (cell)block + requested_size;
+    block = split_free_block(block, aligned_size);
+    cell block_end = (cell)block + aligned_size;
     if (block_end > high_water)
       high_water = block_end;
     return (Block*)block;
   }
   return NULL;
+}
+
+template <typename Block>
+Block* free_list_allocator<Block>::allot(cell requested_size) {
+  requested_size = align(requested_size, data_alignment);
+  if (requested_size < data_alignment)
+    requested_size = data_alignment;
+  return allot_aligned(requested_size);
 }
 
 template <typename Block>
