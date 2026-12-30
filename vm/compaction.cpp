@@ -135,81 +135,128 @@ void factor_vm::collect_compact_impl() {
     data->tenured->starts.clear_object_start_offsets();
 
     // Slide everything in tenured space up, and update data and code heap
-    // pointers inside objects.
+    // pointers inside objects in a single fused pass (avoiding separate
+    // base_size calls and duplicate tuple-layout translations).
+    cell scan = tenured->start;
+    cell scan_end = tenured->high_water;
+    cell dest_addr = tenured->start;
     cell next_card_boundary = tenured->start;
-    auto compact_object_func = [&](object* old_addr, object* new_addr, cell size) {
-      (void)old_addr;
-      (void)size;
-      cell obj_type = new_addr->type();
+    while (scan < scan_end) {
+      if (!data_forwarding_map->marked_p(scan)) {
+        scan = data_forwarding_map->next_marked_block_after(scan);
+        if (scan >= scan_end)
+          break;
+      }
+      object* old_obj = (object*)scan;
+      cell obj_type = old_obj->type();
+      cell block_size;
+      cell first_slot = 1;
+      cell slot_end = 1;
       switch (obj_type) {
         case ARRAY_TYPE: {
-          cell cap = array_capacity((array*)new_addr);
-          cell* st = (cell*)new_addr + 2;
-          forwarder.visit_object_array(st, st + cap);
+          cell cap = array_capacity((array*)old_obj);
+          block_size =
+              align(sizeof(array) + cap * sizeof(cell), data_alignment);
+          first_slot = 2;
+          slot_end = 2 + cap;
           break;
         }
         case TUPLE_TYPE: {
           tuple_layout* lay = (tuple_layout*)fixup.translate_data(
-              untag<object>(((tuple*)new_addr)->layout));
-          cell* st = (cell*)new_addr + 1;
-          forwarder.visit_object_array(st, st + 1 + tuple_capacity(lay));
+              untag<object>(((tuple*)old_obj)->layout));
+          cell tsz = untag_fixnum(lay->size);
+          block_size =
+              align(sizeof(tuple) + tsz * sizeof(cell), data_alignment);
+          first_slot = 1;
+          slot_end = 2 + tsz;
           break;
         }
-        case STRING_TYPE: {
-          cell* st = (cell*)new_addr + 2;
-          forwarder.visit_object_array(st, st + 2);
+        case STRING_TYPE:
+          block_size = align(
+              sizeof(string) + untag_fixnum(((string*)old_obj)->length),
+              data_alignment);
+          first_slot = 2;
+          slot_end = 4;
           break;
-        }
-        case WORD_TYPE: {
-          cell* st = (cell*)new_addr + 1;
-          forwarder.visit_object_array(st, st + 8);
-          word* w = (word*)new_addr;
-          if (w->entry_point)
-            w->entry_point = fixup.fixup_code(w->code())->entry_point();
-          break;
-        }
-        case QUOTATION_TYPE: {
-          cell* st = (cell*)new_addr + 1;
-          forwarder.visit_object_array(st, st + 3);
-          quotation* q = (quotation*)new_addr;
-          if (q->entry_point)
-            q->entry_point = fixup.fixup_code(q->code())->entry_point();
-          break;
-        }
-        case WRAPPER_TYPE:
-        case DLL_TYPE: {
-          cell* st = (cell*)new_addr + 1;
-          forwarder.visit_object_array(st, st + 1);
-          break;
-        }
-        case ALIEN_TYPE: {
-          cell* st = (cell*)new_addr + 1;
-          forwarder.visit_object_array(st, st + 2);
-          ((alien*)new_addr)->update_address();
-          break;
-        }
-        case CALLSTACK_TYPE: {
-          callstack* stack = (callstack*)new_addr;
-          forwarder.visit_callstack_object(stack);
-          call_frame_code_block_visitor<compaction_fixup> call_frame_visitor(fixup);
-          iterate_callstack_object(stack, call_frame_visitor, fixup);
-          break;
-        }
-        case FLOAT_TYPE:
-        case BIGNUM_TYPE:
         case BYTE_ARRAY_TYPE:
+          block_size = align(
+              sizeof(byte_array) + array_capacity((byte_array*)old_obj),
+              data_alignment);
+          break;
+        case BIGNUM_TYPE:
+          block_size = align(
+              sizeof(bignum) + array_capacity((bignum*)old_obj) * sizeof(cell),
+              data_alignment);
+          break;
+        case FLOAT_TYPE:
+          block_size = align(sizeof(boxed_float), data_alignment);
+          break;
+        case WORD_TYPE:
+          block_size = align(sizeof(word), data_alignment);
+          slot_end = 9;
+          break;
+        case QUOTATION_TYPE:
+          block_size = align(sizeof(quotation), data_alignment);
+          slot_end = 4;
+          break;
+        case WRAPPER_TYPE:
+          block_size = align(sizeof(wrapper), data_alignment);
+          slot_end = 2;
+          break;
+        case DLL_TYPE:
+          block_size = align(sizeof(dll), data_alignment);
+          slot_end = 2;
+          break;
+        case ALIEN_TYPE:
+          block_size = align(sizeof(alien), data_alignment);
+          slot_end = 3;
+          break;
+        case CALLSTACK_TYPE:
+          block_size = align(
+              sizeof(callstack) + untag_fixnum(((callstack*)old_obj)->length),
+              data_alignment);
           break;
         default:
-          critical_error("Invalid header in compact_object_func", (cell)new_addr);
+          critical_error("Invalid header in collect_compact_impl", scan);
+          block_size = data_alignment;
           break;
       }
-      cell addr = (cell)new_addr;
-      if (FACTOR_UNLIKELY(addr >= next_card_boundary)) {
-        tenured->starts.set_object_start_offset(addr);
-        next_card_boundary = (addr & ~addr_card_mask) + card_size;
+      data_finger = (object*)(scan + block_size);
+      object* new_addr = (object*)dest_addr;
+      if (dest_addr != scan) {
+        if (dest_addr + block_size <= scan)
+          copy_aligned_object(new_addr, old_obj, block_size);
+        else
+          memmove(new_addr, old_obj, block_size);
       }
-    };
-    tenured->compact(compact_object_func, fixup, &data_finger);
+      if (slot_end > first_slot) {
+        cell* base = (cell*)new_addr;
+        forwarder.visit_object_array(base + first_slot, base + slot_end);
+      }
+      if (obj_type == WORD_TYPE) {
+        word* w = (word*)new_addr;
+        if (w->entry_point)
+          w->entry_point = fixup.fixup_code(w->code())->entry_point();
+      } else if (obj_type == QUOTATION_TYPE) {
+        quotation* q = (quotation*)new_addr;
+        if (q->entry_point)
+          q->entry_point = fixup.fixup_code(q->code())->entry_point();
+      } else if (obj_type == ALIEN_TYPE) {
+        ((alien*)new_addr)->update_address();
+      } else if (obj_type == CALLSTACK_TYPE) {
+        callstack* stack = (callstack*)new_addr;
+        forwarder.visit_callstack_object(stack);
+        call_frame_code_block_visitor<compaction_fixup> call_frame_visitor(fixup);
+        iterate_callstack_object(stack, call_frame_visitor, fixup);
+      }
+      if (FACTOR_UNLIKELY(dest_addr >= next_card_boundary)) {
+        tenured->starts.set_object_start_offset(dest_addr);
+        next_card_boundary = (dest_addr & ~addr_card_mask) + card_size;
+      }
+      dest_addr += block_size;
+      scan += block_size;
+    }
+    tenured->initial_free_list(dest_addr - tenured->start);
 
     // Visit roots and active callstack code blocks while code->block_starts
     // still reflects the pre-compaction code block addresses, so we can
@@ -355,19 +402,18 @@ struct grow_heap_copier : no_fixup {
         bump_here(new_tenured->start),
         next_card_boundary(new_tenured->start) {}
 
-  inline object* fixup_data(object* obj) {
-    if (((cell)obj - new_start) < new_size)
-      return obj;
-
-    if (obj->forwarding_pointer_p()) {
+  FACTOR_NOINLINE object* copy_object(object* obj) {
+    cell hdr = obj->header;
+    if (hdr & 2) {
       do {
-        obj = obj->forwarding_pointer();
-      } while (obj->forwarding_pointer_p());
+        obj = (object*)UNTAG(hdr);
+        hdr = obj->header;
+      } while (hdr & 2);
       if (((cell)obj - new_start) < new_size)
         return obj;
     }
 
-    cell size = obj->size();
+    cell size = object_size_no_fixup(obj, (hdr >> 2) & TAG_MASK);
     cell dest = bump_here;
     FACTOR_ASSERT(dest + size <= new_tenured->end);
     bump_here = dest + size;
@@ -380,6 +426,12 @@ struct grow_heap_copier : no_fixup {
       next_card_boundary = (dest & ~addr_card_mask) + card_size;
     }
     return newpointer;
+  }
+
+  FACTOR_ALWAYS_INLINE object* fixup_data(object* obj) {
+    if (FACTOR_LIKELY(((cell)obj - new_start) < new_size))
+      return obj;
+    return copy_object(obj);
   }
 };
 
