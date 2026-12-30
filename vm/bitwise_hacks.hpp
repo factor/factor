@@ -81,12 +81,22 @@ inline bool bitmap_p(uint8_t* bitmap, cell index) {
 }
 
 inline cell gcd_cell(cell u, cell v) {
-  while (v != 0) {
-    cell t = v;
-    v = u % v;
-    u = t;
-  }
-  return u;
+  if (u == 0)
+    return v;
+  if (v == 0)
+    return u;
+  cell shift = rightmost_set_bit(u | v);
+  u >>= rightmost_set_bit(u);
+  do {
+    v >>= rightmost_set_bit(v);
+    if (u > v) {
+      cell t = u;
+      u = v;
+      v = t;
+    }
+    v -= u;
+  } while (v != 0);
+  return u << shift;
 }
 
 }

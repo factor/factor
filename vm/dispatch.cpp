@@ -123,8 +123,11 @@ void factor_vm::update_method_cache(cell cache, cell klass, cell method) {
   vslot[0] = klass;
   vslot[1] = method;
   // Skip card marking when both stored values are immediates or already tenured.
-  if ((!immediate_p(klass) && !data->tenured->contains_p(untag<object>(klass))) ||
-      (!immediate_p(method) && !data->tenured->contains_p(untag<object>(method))))
+  tenured_space* ten = data->tenured;
+  cell t_start = ten->start;
+  cell t_size = ten->size;
+  if ((!immediate_p(klass) && (UNTAG(klass) - t_start) >= t_size) ||
+      (!immediate_p(method) && (UNTAG(method) - t_start) >= t_size))
     write_barrier(slot);
 }
 

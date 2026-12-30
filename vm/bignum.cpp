@@ -1919,8 +1919,7 @@ bignum* factor_vm::allot_bignum_zeroed(bignum_length_type length,
                                        int negative_p) {
   bignum* result = allot_bignum(length, negative_p);
   if (length > 0)
-    memset(BIGNUM_START_PTR(result), 0,
-           (size_t)length * sizeof(bignum_digit_type));
+    memset_cells((cell*)BIGNUM_START_PTR(result), 0, (cell)length);
   return (result);
 }
 
@@ -2560,7 +2559,44 @@ bignum* factor_vm::bignum_gcd(bignum* a_, bignum* b_) {
         break;
 
       cell num = x_c + (A_c - 1);
-      cell q_c = (num - yc < yc) ? 1 : (num / yc);
+      cell r = num - yc;
+      if (r < yc) {
+        // q_c == 1 (~41.5% of Lehmer steps): no division and no multiplies.
+        // Since x_c, y_c < 2^(word_bits - 1) and x_k >= y_k >= 1, B_c + D_c
+        // and A_c + C_c cannot overflow cell.
+        if (y_c > x_c)
+          break;
+        cell t_c = x_c - y_c;
+        cell s_c = B_c + D_c;
+        if (s_c > t_c)
+          break;
+        cell t2 = A_c + C_c;
+        x_c = y_c;
+        y_c = t_c;
+        A_c = D_c;
+        B_c = C_c;
+        C_c = s_c;
+        D_c = t2;
+        continue;
+      }
+
+      cell q_c;
+      r -= yc;
+      if (r < yc) {
+        q_c = 2;
+      } else {
+        r -= yc;
+        if (r < yc) {
+          q_c = 3;
+        } else {
+          r -= yc;
+          if (r < yc) {
+            q_c = 4;
+          } else {
+            q_c = num / yc;
+          }
+        }
+      }
       bignum_utwodigit_type qy = (bignum_utwodigit_type)q_c * y_c;
       if (qy > x_c)
         break;

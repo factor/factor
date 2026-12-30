@@ -980,6 +980,45 @@ static void test_bignum_ops() {
     check(vm.bignum_equal_p(big.untagged(), recon.untagged()),
           "multi-digit division q*d+r != n");
   }
+
+  // gcd_cell edge cases and bignum_gcd algebraic identities
+  check(gcd_cell(0, 0) == 0, "gcd_cell(0, 0) != 0");
+  check(gcd_cell(0, 42) == 42, "gcd_cell(0, 42) != 42");
+  check(gcd_cell(42, 0) == 42, "gcd_cell(42, 0) != 42");
+  check(gcd_cell(1, 999999937ULL) == 1, "gcd_cell(1, p) != 1");
+  check(gcd_cell(48, 18) == 6, "gcd_cell(48, 18) != 6");
+  check(gcd_cell(1073741824ULL, 536870912ULL) == 536870912ULL,
+        "gcd_cell powers of 2 mismatch");
+  check(gcd_cell(123456789012345ULL * 3, 123456789012345ULL * 5) ==
+            123456789012345ULL,
+        "gcd_cell large 64-bit mismatch");
+
+  {
+    data_root<bignum> g(vm.bignum_gcd(big.untagged(), med.untagged()), &vm);
+    data_root<bignum> scale(vm.allot_bignum(20, 0), &vm);
+    for (fixnum i = 0; i < 20; i++)
+      BIGNUM_REF(scale.untagged(), i) =
+          ((i * 2862933555777941757ULL + 17) & BIGNUM_DIGIT_MASK);
+    data_root<bignum> s_big(vm.bignum_multiply(big.untagged(), scale.untagged()), &vm);
+    data_root<bignum> s_med(vm.bignum_multiply(med.untagged(), scale.untagged()), &vm);
+    data_root<bignum> sg(vm.bignum_gcd(s_big.untagged(), s_med.untagged()), &vm);
+    data_root<bignum> expected(vm.bignum_multiply(g.untagged(), scale.untagged()), &vm);
+    check(vm.bignum_equal_p(sg.untagged(), expected.untagged()),
+          "bignum_gcd(k*a, k*b) != k*gcd(a, b)");
+
+    // Consecutive large Fibonacci numbers exercise q_c == 1 heavily and have gcd == 1.
+    data_root<bignum> f0(vm.fixnum_to_bignum(1), &vm);
+    data_root<bignum> f1(vm.fixnum_to_bignum(1), &vm);
+    for (int i = 0; i < 400; i++) {
+      data_root<bignum> f2(vm.bignum_add(f0.untagged(), f1.untagged()), &vm);
+      f0.set_value(f1.value());
+      f1.set_value(f2.value());
+    }
+    data_root<bignum> fg(vm.bignum_gcd(f1.untagged(), f0.untagged()), &vm);
+    check(vm.bignum_equal_p(fg.untagged(),
+                            untag<bignum>(vm.special_objects[OBJ_BIGNUM_POS_ONE])),
+          "bignum_gcd(F_401, F_400) != 1");
+  }
 }
 
 static void test_parallel_full_gc_mark() {
