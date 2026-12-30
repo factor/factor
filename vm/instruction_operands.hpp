@@ -112,11 +112,13 @@ struct instruction_operand {
                       cell index);
 
   fixnum load_value_masked(cell msb, cell lsb, cell scaling);
-  fixnum load_value(cell relative_to);
-  code_block* load_code_block();
+  FACTOR_NOINLINE fixnum load_value_slow(cell relative_to);
+  inline fixnum load_value(cell relative_to);
+  inline code_block* load_code_block();
 
   void store_value_masked(fixnum value, cell mask, cell lsb, cell scaling);
-  void store_value(fixnum value);
+  FACTOR_NOINLINE void store_value_slow(fixnum absolute_value);
+  inline void store_value(fixnum value);
   cell store_byte_width() const;
 };
 
