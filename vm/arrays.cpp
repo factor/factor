@@ -3,22 +3,64 @@
 namespace factor {
 
 // Allocates memory
-array* factor_vm::allot_array(cell capacity, cell fill_) {
+array* factor_vm::allot_array_slow(cell capacity, cell fill_) {
   if (immediate_p(fill_)) {
     array* new_array = allot_uninitialized_array<array>(capacity, false);
-    memset_cell(new_array->data(), fill_, capacity * sizeof(cell));
+    memset_cells(new_array->data(), fill_, capacity);
     return new_array;
   }
   data_root<object> fill(fill_, this);
   array* new_array = allot_uninitialized_array<array>(capacity);
-  memset_cell(new_array->data(), fill.value(), capacity * sizeof(cell));
+  memset_cells(new_array->data(), fill.value(), capacity);
   return new_array;
 }
 
 // Allocates memory
+array* factor_vm::allot_array(cell capacity, cell fill_) {
+  if (FACTOR_LIKELY(capacity < (cell)array_size_max)) {
+    cell aligned_size = align(sizeof(array) + capacity * sizeof(cell), data_alignment);
+    cell here = nursery.here;
+    if (FACTOR_LIKELY(aligned_size < (nursery.end - here))) {
+      nursery.here = here + aligned_size;
+      array* new_array = (array*)here;
+      new_array->initialize(ARRAY_TYPE);
+      new_array->capacity = tag_fixnum(capacity);
+      memset_cells(new_array->data(), fill_, capacity);
+      return new_array;
+    }
+  }
+  return allot_array_slow(capacity, fill_);
+}
+
+// Allocates memory
 void factor_vm::primitive_array() {
-  cell fill = ctx->pop();
-  cell capacity = unbox_array_size();
+  context* current_ctx = ctx;
+  cell* ds = (cell*)current_ctx->datastack;
+  cell fill = ds[0];
+  cell cap_obj = ds[-1];
+  if (FACTOR_LIKELY(TAG(cap_obj) == FIXNUM_TYPE)) {
+    cell capacity = cap_obj >> TAG_BITS;
+    if (FACTOR_LIKELY(capacity < (cell)array_size_max)) {
+      cell aligned_size = align(sizeof(array) + capacity * sizeof(cell), data_alignment);
+      cell here = nursery.here;
+      if (FACTOR_LIKELY(aligned_size < (nursery.end - here))) {
+        nursery.here = here + aligned_size;
+        array* new_array = (array*)here;
+        new_array->initialize(ARRAY_TYPE);
+        new_array->capacity = cap_obj;
+        memset_cells(new_array->data(), fill, capacity);
+        current_ctx->datastack = (cell)(ds - 1);
+        ds[-1] = tag<array>(new_array);
+        return;
+      }
+      current_ctx->datastack = (cell)(ds - 2);
+      array* new_array = allot_array_slow(capacity, fill);
+      ctx->push(tag<array>(new_array));
+      return;
+    }
+  }
+  current_ctx->datastack = (cell)(ds - 2);
+  cell capacity = unbox_array_size_slow(cap_obj);
   array* new_array = allot_array(capacity, fill);
   ctx->push(tag<array>(new_array));
 }

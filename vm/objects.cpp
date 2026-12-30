@@ -64,16 +64,27 @@ void factor_vm::primitive_set_slot() {
 
 // Allocates memory
 void factor_vm::primitive_clone() {
-  cell tagged = ctx->peek();
+  context* current_ctx = ctx;
+  cell* ds = (cell*)current_ctx->datastack;
+  cell tagged = *ds;
   if (immediate_p(tagged))
     return;
   cell type = TAG(tagged);
-  cell size = untag<object>(tagged)->size();
-  object* new_obj = allot_object(type, size);
-  object* old_obj = untag<object>(ctx->peek());
+  object* old_obj = untag<object>(tagged);
+  cell size = object_size_no_fixup(old_obj, type);
+  cell here = nursery.here;
+  object* new_obj;
+  if (FACTOR_LIKELY(size < (nursery.end - here))) {
+    nursery.here = here + size;
+    new_obj = (object*)here;
+  } else {
+    new_obj = allot_object_slow(type, size);
+    old_obj = untag<object>(ctx->peek());
+    ds = (cell*)ctx->datastack;
+  }
   copy_aligned_object(new_obj, old_obj, size);
   new_obj->set_hashcode(0);
-  ctx->replace(RETAG(new_obj, type));
+  *ds = RETAG(new_obj, type);
 }
 
 // Allocates memory

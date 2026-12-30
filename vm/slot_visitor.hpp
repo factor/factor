@@ -193,6 +193,48 @@ void slot_visitor<Fixup>::visit_object_array(cell* start, cell* end) {
     visit_handle(start++);
 }
 
+// Fast inline aligned size for a non-free object (no fixup needed).
+// Avoids out-of-line calls to object::size<no_fixup>() in hot GC & clone paths.
+inline cell object_size_no_fixup(const object* obj, cell obj_type) {
+  switch (obj_type) {
+    case ARRAY_TYPE:
+      return align(sizeof(array) + array_capacity((const array*)obj) * sizeof(cell),
+                   data_alignment);
+    case TUPLE_TYPE: {
+      tuple_layout* lay = (tuple_layout*)UNTAG(((const tuple*)obj)->layout);
+      return align(sizeof(tuple) + untag_fixnum(lay->size) * sizeof(cell),
+                   data_alignment);
+    }
+    case STRING_TYPE:
+      return align(sizeof(string) + untag_fixnum(((const string*)obj)->length),
+                   data_alignment);
+    case FLOAT_TYPE:
+      return align(sizeof(boxed_float), data_alignment);
+    case BYTE_ARRAY_TYPE:
+      return align(sizeof(byte_array) + array_capacity((const byte_array*)obj),
+                   data_alignment);
+    case BIGNUM_TYPE:
+      return align(sizeof(bignum) + array_capacity((const bignum*)obj) * sizeof(cell),
+                   data_alignment);
+    case QUOTATION_TYPE:
+      return align(sizeof(quotation), data_alignment);
+    case WORD_TYPE:
+      return align(sizeof(word), data_alignment);
+    case ALIEN_TYPE:
+      return align(sizeof(alien), data_alignment);
+    case WRAPPER_TYPE:
+      return align(sizeof(wrapper), data_alignment);
+    case DLL_TYPE:
+      return align(sizeof(dll), data_alignment);
+    case CALLSTACK_TYPE:
+      return align(sizeof(callstack) + untag_fixnum(((const callstack*)obj)->length),
+                   data_alignment);
+    default:
+      critical_error("Invalid header in object_size_no_fixup", (cell)obj);
+      return 0;
+  }
+}
+
 // Fused size + scannable slot range for a non-free object (no fixup needed).
 // first_slot and slot_end are cell offsets from obj; slots [first_slot, slot_end)
 // contain all pointer-bearing slots (skipping guaranteed-fixnum capacity/length).

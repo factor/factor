@@ -556,6 +556,7 @@ struct factor_vm {
 
   // arrays
   inline void set_array_nth(array* array, cell slot, cell value);
+  FACTOR_NOINLINE FACTOR_COLD array* allot_array_slow(cell capacity, cell fill_);
   array* allot_array(cell capacity, cell fill_);
   void primitive_array();
   cell allot_array_4(cell v1_, cell v2_, cell v3_, cell v4_);

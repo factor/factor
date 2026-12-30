@@ -9,7 +9,7 @@ void factor_vm::primitive_tuple() {
   tuple* t = allot<tuple>(sizeof(tuple) + cap * sizeof(cell));
   t->layout = ctx->peek();
 
-  memset_cell(t->data(), false_object, cap * sizeof(cell));
+  memset_cells(t->data(), false_object, cap);
 
   ctx->replace(tag<tuple>(t));
 }
