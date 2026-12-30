@@ -245,6 +245,10 @@ cell factor_vm::inline_cache_miss(cell return_address_) {
       // off-stack through inline-cache-miss-resume, so the PIC is not live.
       deallocate_inline_cache(old_target);
       set_call_target(return_address.value, xt);
+      if (FACTOR_UNLIKELY(code->call_graph_valid)) {
+        code_block* caller = code->code_block_for_address(return_address.value);
+        code->record_call_edge(((code_block*)xt) - 1, caller, false);
+      }
 
 #ifdef PIC_DEBUG
       FACTOR_PRINT("Updated " << (tail_call_site ? "tail" : "non-tail")

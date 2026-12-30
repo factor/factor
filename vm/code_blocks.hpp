@@ -236,4 +236,6 @@ inline void instruction_operand::store_value(fixnum absolute_value) {
   store_value_slow(absolute_value);
 }
 
+cell code_block_owner(code_block* compiled);
+
 }

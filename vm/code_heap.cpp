@@ -67,6 +67,7 @@ code_heap::code_heap(cell size, cell preferred_start) {
                 block_starts_size * sizeof(cell));
   memset(callsite_cache, 0, sizeof(callsite_cache));
   callsite_cache_epoch = 1;
+  call_graph_valid = false;
 }
 
 code_heap::~code_heap() {
@@ -180,6 +181,10 @@ void code_heap::free_without_pic_list_removal(code_block* compiled) {
   // sets so rapid PIC churn reusing this address does not append duplicates.
   // visit_code_heap_roots skips blocks where free_p() is true.
   block_starts[word] &= mask;
+  if (call_graph_valid) {
+    callers_of.erase(compiled);
+    cold_pic_targets.erase(compiled);
+  }
   // PIC blocks never push call frames onto the callstack, so freeing a PIC
   // cannot invalidate cached callsite entries.
   if (!compiled->pic_p())
@@ -217,6 +222,27 @@ void code_heap::sweep() {
       live_pics[write_idx++] = pic;
   }
   live_pics.resize(write_idx);
+  if (call_graph_valid) {
+    for (auto it = callers_of.begin(); it != callers_of.end();) {
+      if (!allocator->state.marked_p((cell)it->first))
+        it = callers_of.erase(it);
+      else
+        ++it;
+    }
+    for (auto it = cold_pic_targets.begin(); it != cold_pic_targets.end();) {
+      if (!allocator->state.marked_p((cell)*it))
+        it = cold_pic_targets.erase(it);
+      else
+        ++it;
+    }
+    size_t orphan_write = 0;
+    for (size_t i = 0; i < orphaned_word_blocks.size(); i++) {
+      code_block* orphan = orphaned_word_blocks[i];
+      if (allocator->state.marked_p((cell)orphan))
+        orphaned_word_blocks[orphan_write++] = orphan;
+    }
+    orphaned_word_blocks.resize(orphan_write);
+  }
   invalidate_callsite_cache();
 #ifdef FACTOR_DEBUG
   verify_all_blocks_set();
@@ -286,6 +312,7 @@ void code_heap::initialize_all_blocks_set() {
   };
   allocator->iterate(all_blocks_set_inserter, no_fixup());
   invalidate_callsite_cache();
+  invalidate_call_graph();
 #ifdef FACTOR_DEBUG
   verify_all_blocks_set();
 #endif
@@ -296,9 +323,11 @@ void code_heap::initialize_all_blocks_set() {
 // If generic words were redefined, inline caches need to be reset.
 // When redefined_words is given, only PICs referencing one of those words
 // are invalidated instead of every PIC in the code heap.
-void factor_vm::update_code_heap_words(bool reset_inline_caches,
-                                       const redefined_word_set* redefined_words) {
-  // Patches call sites in every existing code block.
+void factor_vm::update_code_heap_words(
+    bool reset_inline_caches,
+    const redefined_word_set* redefined_words,
+    const std::vector<code_block*>* old_targets) {
+  // Patches call sites in affected code blocks.
   jit_writable_scope jit_writable;
 
   // Initialize any newly-compiled blocks up front so the walk below does not
@@ -325,21 +354,107 @@ void factor_vm::update_code_heap_words(bool reset_inline_caches,
   }
 
   std::vector<std::pair<cell, cell>> dirty_ranges;
-  auto word_updater = [&](code_block* block, cell size) {
-    (void)size;
-    if (reset_inline_caches && !redefined_words && block->pic_p())
-      return;
-    if (stale_ptr && block->pic_p() && !stale_pics.empty() &&
-        stale_pics.count(block))
-      return;
-    cell dirty_start = 0, dirty_end = 0;
-    if (update_word_references(block, reset_inline_caches, stale_ptr,
-                               redefined_words, false, &dirty_start,
-                               &dirty_end)) {
-      dirty_ranges.emplace_back(dirty_start, dirty_end);
+  if (code->call_graph_valid && redefined_words && old_targets) {
+    // Indexed path: only visit code blocks with recorded call edges to an
+    // affected target (old entry points of redefined words, cold-PIC
+    // quotations of redefined words, orphaned word blocks, or stale PICs).
+    std::vector<code_block*> affected_targets;
+    affected_targets.reserve(old_targets->size() + stale_pics.size() + 8);
+
+    for (code_block* target : *old_targets) {
+      if (code->callers_of.find(target) != code->callers_of.end())
+        affected_targets.push_back(target);
     }
-  };
-  each_code_block(word_updater);
+    for (code_block* pic : stale_pics) {
+      if (code->callers_of.find(pic) != code->callers_of.end())
+        affected_targets.push_back(pic);
+    }
+    for (code_block* cold : code->cold_pic_targets) {
+      cell owner = code_block_owner(cold);
+      if (TAG(owner) == WORD_TYPE && redefined_words->contains(owner))
+        affected_targets.push_back(cold);
+    }
+    if (!code->orphaned_word_blocks.empty()) {
+      size_t write_idx = 0;
+      for (code_block* orphan : code->orphaned_word_blocks) {
+        if (!code->has_block_start((cell)orphan) || orphan->free_p())
+          continue;
+        cell owner = orphan->owner;
+        if (TAG(owner) == WORD_TYPE && redefined_words->contains(owner))
+          affected_targets.push_back(orphan);
+        code->orphaned_word_blocks[write_idx++] = orphan;
+      }
+      code->orphaned_word_blocks.resize(write_idx);
+    }
+
+    std::vector<code_block*> callers_to_visit;
+    for (code_block* target : affected_targets) {
+      auto it = code->callers_of.find(target);
+      if (it == code->callers_of.end())
+        continue;
+      auto& vec = it->second;
+      size_t write_idx = 0;
+      for (code_block* caller : vec) {
+        if (!code->has_block_start((cell)caller) || caller->free_p())
+          continue;
+        vec[write_idx++] = caller;
+        if (stale_ptr && caller->pic_p() && !stale_pics.empty() &&
+            stale_pics.count(caller))
+          continue;
+        callers_to_visit.push_back(caller);
+      }
+      vec.resize(write_idx);
+    }
+
+    if (callers_to_visit.size() > 1) {
+      std::sort(callers_to_visit.begin(), callers_to_visit.end());
+      callers_to_visit.erase(
+          std::unique(callers_to_visit.begin(), callers_to_visit.end()),
+          callers_to_visit.end());
+    }
+
+    for (code_block* caller : callers_to_visit) {
+      cell dirty_start = 0, dirty_end = 0;
+      if (update_word_references(caller, reset_inline_caches, stale_ptr,
+                                 redefined_words, false, &dirty_start,
+                                 &dirty_end)) {
+        dirty_ranges.emplace_back(dirty_start, dirty_end);
+      }
+    }
+#ifdef FACTOR_DEBUG
+    auto verifier = [&](code_block* block, cell size) {
+      (void)size;
+      if (stale_ptr && block->pic_p() && !stale_pics.empty() &&
+          stale_pics.count(block))
+        return;
+      FACTOR_ASSERT(!update_word_references(block, reset_inline_caches,
+                                            stale_ptr, redefined_words, false));
+    };
+    each_code_block(verifier);
+#endif
+  } else {
+    bool build_graph = (redefined_words != NULL);
+    code->invalidate_call_graph();
+    auto word_updater = [&](code_block* block, cell size) {
+      (void)size;
+      if (reset_inline_caches && !redefined_words && block->pic_p())
+        return;
+      if (stale_ptr && block->pic_p() && !stale_pics.empty() &&
+          stale_pics.count(block))
+        return;
+      cell dirty_start = 0, dirty_end = 0;
+      if (update_word_references(block, reset_inline_caches, stale_ptr,
+                                 redefined_words, false, &dirty_start,
+                                 &dirty_end)) {
+        dirty_ranges.emplace_back(dirty_start, dirty_end);
+      }
+      if (build_graph)
+        record_code_block_call_edges(block);
+    };
+    each_code_block(word_updater);
+    if (build_graph)
+      code->call_graph_valid = true;
+  }
   flush_icache_ranges(dirty_ranges);
 
   // Free invalidated PICs only after all call sites have been patched so
@@ -399,6 +514,20 @@ void factor_vm::primitive_modify_code_heap() {
     }
   }
 
+  // Capture pre-redefinition target code blocks before the compile loop
+  // overwrites word->entry_point. If a compaction happens during the loop,
+  // code->call_graph_valid becomes false and old_targets is ignored.
+  std::vector<code_block*> old_targets;
+  if (code->call_graph_valid) {
+    old_targets.reserve(count);
+    for (cell i = 0; i < count; i++) {
+      array* pair = untag<array>(array_nth(alist.untagged(), i));
+      word* w = untag<word>(array_nth(pair, 0));
+      if (w->entry_point)
+        old_targets.push_back(w->code());
+    }
+  }
+
   // Compiles and patches many blocks; hold one writable region across the
   // whole unit so the per-block funnel scopes below are flip-free no-ops.
   jit_writable_scope jit_writable;
@@ -445,9 +574,16 @@ void factor_vm::primitive_modify_code_heap() {
       redefined_words.words.push_back(array_nth(pair, 0));
     }
     redefined_words.finalize();
-    update_code_heap_words(reset_inline_caches, &redefined_words);
+    update_code_heap_words(reset_inline_caches, &redefined_words,
+                           code->call_graph_valid ? &old_targets : NULL);
   } else {
     // Fast path for compilation units that only define new words.
+    if (code->call_graph_valid && !old_targets.empty()) {
+      for (code_block* old_cb : old_targets) {
+        if (code->callers_of.find(old_cb) != code->callers_of.end())
+          code->orphaned_word_blocks.push_back(old_cb);
+      }
+    }
     initialize_uninitialized_code_blocks();
   }
   FACTOR_ASSERT(code->uninitialized_blocks.size() == 0);
@@ -466,6 +602,7 @@ void factor_vm::primitive_strip_stack_traces() {
     block->owner = false_object;
   };
   each_code_block(stack_trace_stripper);
+  code->invalidate_call_graph();
 }
 
 // Allocates memory

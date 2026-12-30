@@ -766,8 +766,11 @@ struct factor_vm {
     code->allocator->iterate(iter, no_fixup());
   }
 
-  void update_code_heap_words(bool reset_inline_caches,
-                              const redefined_word_set* redefined_words = NULL);
+  void update_code_heap_words(
+      bool reset_inline_caches,
+      const redefined_word_set* redefined_words = NULL,
+      const std::vector<code_block*>* old_targets = NULL);
+  void record_code_block_call_edges(code_block* block);
   void primitive_modify_code_heap();
   void primitive_code_room();
   void primitive_strip_stack_traces();

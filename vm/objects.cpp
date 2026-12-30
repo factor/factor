@@ -201,6 +201,7 @@ void factor_vm::primitive_become() {
     };
     each_code_block(code_block_become_func);
     flush_icache_ranges(dirty_ranges);
+    code->invalidate_call_graph();
   }
 }
 

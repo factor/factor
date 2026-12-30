@@ -2,7 +2,7 @@
 
 namespace factor {
 
-static cell code_block_owner(code_block* compiled) {
+cell code_block_owner(code_block* compiled) {
   cell owner = compiled->owner;
 
   // Cold generic word call sites point to quotations that call the
@@ -135,7 +135,9 @@ bool factor_vm::update_word_references(
   bool modified = false;
   cell min_dirty = ~(cell)0;
   cell max_dirty = 0;
-  auto store_if_changed = [&](instruction_operand& op, fixnum old_val, cell value) {
+  bool record_edges = code->call_graph_valid;
+  auto store_if_changed = [&](instruction_operand& op, fixnum old_val, cell value,
+                              bool maybe_cold_pic) {
     if (old_val != (fixnum)value) {
       op.store_value(value);
       modified = true;
@@ -145,6 +147,9 @@ bool factor_vm::update_word_references(
         min_dirty = op_start;
       if (op_end > max_dirty)
         max_dirty = op_end;
+      if (record_edges && value != 0)
+        code->record_call_edge(((code_block*)value) - 1, compiled,
+                               maybe_cold_pic);
     }
   };
   // With a stale_pics set (selective invalidation), a call site is reset
@@ -163,7 +168,8 @@ bool factor_vm::update_word_references(
           if (redefined_words && TAG(owner) == WORD_TYPE &&
               !redefined_words->contains(owner))
             break;
-          store_if_changed(op, old_val, compute_entry_point_address(owner));
+          store_if_changed(op, old_val, compute_entry_point_address(owner),
+                           false);
         }
         break;
       }
@@ -179,7 +185,8 @@ bool factor_vm::update_word_references(
             if (!is_pic && redefined_words && TAG(owner) == WORD_TYPE &&
                 !redefined_words->contains(owner))
               break;
-            store_if_changed(op, old_val, compute_entry_point_pic_address(owner));
+            store_if_changed(op, old_val, compute_entry_point_pic_address(owner),
+                             true);
           }
         }
         break;
@@ -196,7 +203,8 @@ bool factor_vm::update_word_references(
             if (!is_pic && redefined_words && TAG(owner) == WORD_TYPE &&
                 !redefined_words->contains(owner))
               break;
-            store_if_changed(op, old_val, compute_entry_point_pic_tail_address(owner));
+            store_if_changed(op, old_val,
+                             compute_entry_point_pic_tail_address(owner), true);
           }
         }
         break;
@@ -408,9 +416,14 @@ struct initial_code_block_visitor {
   factor_vm* parent;
   const cell* lit_data;
   cell literal_index;
+  bool record_edges;
 
-  initial_code_block_visitor(factor_vm* parent, const cell* lit_data)
-      : parent(parent), lit_data(lit_data), literal_index(0) {}
+  initial_code_block_visitor(factor_vm* parent, const cell* lit_data,
+                             bool record_edges)
+      : parent(parent),
+        lit_data(lit_data),
+        literal_index(0),
+        record_edges(record_edges) {}
 
   cell next_literal() {
     return lit_data[literal_index++];
@@ -436,9 +449,46 @@ struct initial_code_block_visitor {
   }
 
   void operator()(instruction_operand op) {
-    op.store_value(compute_operand_value(op));
+    fixnum val = compute_operand_value(op);
+    op.store_value(val);
+    if (record_edges && val != 0) {
+      relocation_type rtype = op.rel.type();
+      if (rtype == RT_ENTRY_POINT) {
+        parent->code->record_call_edge(((code_block*)val) - 1, op.compiled,
+                                       false);
+      } else if (rtype == RT_ENTRY_POINT_PIC ||
+                 rtype == RT_ENTRY_POINT_PIC_TAIL) {
+        parent->code->record_call_edge(((code_block*)val) - 1, op.compiled,
+                                       true);
+      }
+    }
   }
 };
+
+void factor_vm::record_code_block_call_edges(code_block* block) {
+  if (!to_boolean(block->relocation))
+    return;
+  byte_array* rels = untag<byte_array>(block->relocation);
+  const relocation_entry* entries = rels->data<relocation_entry>();
+  cell index = 0;
+  cell length = untag_fixnum(rels->capacity) / sizeof(relocation_entry);
+  for (cell i = 0; i < length; i++) {
+    relocation_entry rel = entries[i];
+    relocation_type rtype = rel.type();
+    if (rtype == RT_ENTRY_POINT) {
+      instruction_operand op(rel, block, index);
+      fixnum val = op.load_value(op.pointer);
+      if (val != 0)
+        code->record_call_edge(((code_block*)val) - 1, block, false);
+    } else if (rtype == RT_ENTRY_POINT_PIC || rtype == RT_ENTRY_POINT_PIC_TAIL) {
+      instruction_operand op(rel, block, index);
+      fixnum val = op.load_value(op.pointer);
+      if (val != 0)
+        code->record_call_edge(((code_block*)val) - 1, block, true);
+    }
+    index += rel.number_of_parameters();
+  }
+}
 
 // Perform all fixups on a code block from a raw literal slice.
 void factor_vm::initialize_code_block_literals(code_block* compiled,
@@ -446,7 +496,7 @@ void factor_vm::initialize_code_block_literals(code_block* compiled,
                                                bool flush_icache_p) {
   // Resolves relocations by writing instruction operands into the code heap.
   jit_writable_scope jit_writable;
-  initial_code_block_visitor visitor(this, lit_data);
+  initial_code_block_visitor visitor(this, lit_data, code->call_graph_valid);
   compiled->each_instruction_operand(visitor);
   if (flush_icache_p)
     compiled->flush_icache();

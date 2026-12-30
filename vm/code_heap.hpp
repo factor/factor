@@ -217,6 +217,31 @@ struct code_heap {
   // inspects only PICs rather than scanning the entire code heap.
   std::vector<code_block*> live_pics;
 
+  // Reverse call-site index (target code_block* -> caller code_blocks) built
+  // lazily on the first selective update_code_heap_words() and invalidated on
+  // compaction or image reload, turning O(N_units * N_blocks) word-reference
+  // scans during bootstrap into O(K + affected callers).
+  bool call_graph_valid;
+  std::unordered_map<code_block*, std::vector<code_block*>> callers_of;
+  std::unordered_set<code_block*> cold_pic_targets;
+  std::vector<code_block*> orphaned_word_blocks;
+
+  inline void invalidate_call_graph() {
+    call_graph_valid = false;
+    callers_of.clear();
+    cold_pic_targets.clear();
+    orphaned_word_blocks.clear();
+  }
+
+  inline void record_call_edge(code_block* target, code_block* caller,
+                               bool maybe_cold_pic) {
+    auto& callers = callers_of[target];
+    if (callers.empty() || callers.back() != caller)
+      callers.push_back(caller);
+    if (maybe_cold_pic && TAG(target->owner) == QUOTATION_TYPE)
+      cold_pic_targets.insert(target);
+  }
+
   inline void add_live_pic(code_block* block) {
     live_pics.push_back(block);
   }

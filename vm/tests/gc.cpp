@@ -1052,6 +1052,101 @@ static void test_parallel_full_gc_mark() {
   }
 }
 
+static void test_reverse_call_site_index() {
+  test_vm vm;
+
+  auto make_dummy_word = [&]() -> word* {
+    word* w = vm.allot<word>(sizeof(word));
+    w->hashcode = tag_fixnum(1);
+    w->name = false_object;
+    w->vocabulary = false_object;
+    w->def = false_object;
+    w->props = false_object;
+    w->pic_def = false_object;
+    w->pic_tail_def = false_object;
+    w->subprimitive = false_object;
+    w->entry_point = 0;
+    return w;
+  };
+
+  auto alloc_block = [&](cell owner, byte_array* reloc) -> code_block* {
+    jit_writable_scope writable;
+    code_block* cb = vm.code->allocator->allot(128);
+    check(cb != NULL, "test code block allocation failed");
+    cb->set_type(CODE_BLOCK_OPTIMIZED);
+    cb->owner = owner;
+    cb->parameters = false_object;
+    cb->relocation = reloc ? tag<byte_array>(reloc) : false_object;
+    memset(cb + 1, 0, cb->size() - sizeof(code_block));
+    vm.code->add_block_start((cell)cb);
+    return cb;
+  };
+
+  data_root<word> w1(make_dummy_word(), &vm);
+  data_root<word> w2(make_dummy_word(), &vm);
+  data_root<word> caller_word(make_dummy_word(), &vm);
+
+  code_block* cb1_v1 = alloc_block(w1.value(), NULL);
+  code_block* cb2_v1 = alloc_block(w2.value(), NULL);
+  w1->entry_point = cb1_v1->entry_point();
+  w2->entry_point = cb2_v1->entry_point();
+
+  // Build a caller block with an RC_ABSOLUTE_CELL RT_ENTRY_POINT pointing to cb1_v1.
+  // Relocation offsets point to the end of the operand, so offset == sizeof(cell).
+  data_root<byte_array> reloc(
+      vm.allot_uninitialized_array<byte_array>(sizeof(relocation_entry)), &vm);
+  relocation_entry entry(RT_ENTRY_POINT, RC_ABSOLUTE_CELL, sizeof(cell));
+  memcpy(reloc->data<uint8_t>(), &entry, sizeof(relocation_entry));
+
+  code_block* caller_cb = alloc_block(caller_word.value(), reloc.untagged());
+  caller_word->entry_point = caller_cb->entry_point();
+  {
+    jit_writable_scope writable;
+    instruction_operand op(entry, caller_cb, 0);
+    op.store_value(cb1_v1->entry_point());
+  }
+
+  // First selective update builds the reverse call graph.
+  check(!vm.code->call_graph_valid, "call_graph_valid should start false");
+  redefined_word_set rset1;
+  rset1.words.push_back(w2.value());
+  rset1.finalize();
+  vm.update_code_heap_words(false, &rset1, NULL);
+  check(vm.code->call_graph_valid,
+        "first selective update_code_heap_words did not build call graph");
+
+  // Now redefine w1 to cb1_v2 and run indexed update_code_heap_words.
+  code_block* cb1_v2 = alloc_block(w1.value(), NULL);
+  std::vector<code_block*> old_targets = { cb1_v1 };
+  w1->entry_point = cb1_v2->entry_point();
+  redefined_word_set rset2;
+  rset2.words.push_back(w1.value());
+  rset2.finalize();
+  vm.update_code_heap_words(false, &rset2, &old_targets);
+
+  {
+    instruction_operand op(entry, caller_cb, 0);
+    check((cell)op.load_value(op.pointer) == cb1_v2->entry_point(),
+          "indexed update_code_heap_words did not patch caller to cb1_v2");
+  }
+
+  // Redefine w1 a second time to verify the newly recorded edge cb1_v2 -> caller_cb works.
+  code_block* cb1_v3 = alloc_block(w1.value(), NULL);
+  old_targets = { cb1_v2 };
+  w1->entry_point = cb1_v3->entry_point();
+  vm.update_code_heap_words(false, &rset2, &old_targets);
+  {
+    instruction_operand op(entry, caller_cb, 0);
+    check((cell)op.load_value(op.pointer) == cb1_v3->entry_point(),
+          "second indexed update_code_heap_words did not patch caller to cb1_v3");
+  }
+
+  // Compaction must invalidate the call graph cleanly.
+  vm.gc(COLLECT_COMPACT_OP, 0);
+  check(!vm.code->call_graph_valid,
+        "compacting GC did not invalidate reverse call graph");
+}
+
 int main(int argc, char** argv) {
   if (argc == 1 || strcmp(argv[1], "full-gc-code-root") == 0)
     test_full_gc_code_root_alignment();
@@ -1063,6 +1158,8 @@ int main(int argc, char** argv) {
     test_bignum_ops();
   if (argc == 1 || strcmp(argv[1], "parallel-full-gc") == 0)
     test_parallel_full_gc_mark();
+  if (argc == 1 || strcmp(argv[1], "reverse-call-graph") == 0)
+    test_reverse_call_site_index();
   if (argc == 1 || strcmp(argv[1], "arm64-relocations") == 0)
     test_arm64_relocations();
   if (argc == 1 || strcmp(argv[1], "stack-frame-size") == 0)

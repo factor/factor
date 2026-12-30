@@ -307,6 +307,7 @@ void factor_vm::collect_compact_impl() {
   callbacks->update_all();
 
   code->invalidate_callsite_cache();
+  code->invalidate_call_graph();
 #ifdef FACTOR_DEBUG
   code->verify_all_blocks_set();
 #endif
